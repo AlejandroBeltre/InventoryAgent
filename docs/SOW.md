@@ -162,7 +162,7 @@ The system must fail visibly, keep tenants apart, and prove its approval rules w
 - **NFR-5** Secrets and encryption. Secrets live in a managed secret store. Data is encrypted in transit and at rest.
 - **NFR-6** Compute. Chronos-2 has 120M parameters, and its authors say it can run on standard CPU hardware, but the paper reports GPU timings only. The MVP assumes CPU and measures latency per SKU batch before launch.
 - **NFR-7** Licences. Only permissively licensed components ship. StatsForecast and the Chronos code are Apache-2.0 (StatsForecast, Chronos). The Chronos-2 weights licence must be checked on its model card before launch. TimesFM 3.0 weights are non-commercial and are not used. No code is copied from GPL-licensed projects.
-- **NFR-8** Hosting (proposed). AWS: containers on ECS Fargate, PostgreSQL on RDS, S3 for imports and PDFs, a job queue and workers for forecast runs, Terraform for infrastructure, GitHub Actions for CI/CD.
+- **NFR-8** Hosting. Railway for the MVP: separate services for the API, the worker and the web app, with managed PostgreSQL and Redis; GitHub Actions for CI/CD. No AWS and no Terraform. *(Amended from the PDF, which proposed AWS: ECS Fargate, RDS, S3, Terraform. Decision by the project owner. `SOW.pdf` still shows the original text.)* Imports and PDFs need a storage choice that the SOW does not yet make.
 - **NFR-9** Operations. Structured logs, error tracking, a job-health view, daily automated database backups. Retention periods for backups and the audit log are open items.
 - **NFR-10** Performance. Targets (SKUs per tenant, forecast run time, page latency) are set after the sizing question in Open questions is answered; none is promised yet.
 
@@ -225,7 +225,7 @@ The biggest risk is scope against one developer and about three months, and nine
 - Notifications are in-app and email only.
 - Holiday calendar and exchange rates come from free public sources, to be selected.
 - Tenant onboarding and billing are handled manually during the MVP.
-- Hosting is AWS, as in NFR-8.
+- Hosting is Railway, as in NFR-8 (amended from AWS).
 
 ### Risks
 
