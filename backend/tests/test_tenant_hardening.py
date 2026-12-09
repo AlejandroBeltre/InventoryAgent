@@ -7,8 +7,8 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import models
-from django.db.models import F
+from django.db import IntegrityError, models
+from django.db.models import F, Value
 from django.test import Client
 from django.test.utils import isolate_apps
 from tenants.checks import check_model_classified, check_tenant_owned_model
@@ -298,3 +298,70 @@ def test_integration_context_cleared_after_view_exception(stack: dict[str, Tenan
     with pytest.raises(RuntimeError):
         client.get("/boom/")
     assert get_current_tenant_or_none() is None
+
+
+# ---- N1: FK targets in QuerySet.update ----------------------------------------
+
+
+def test_scoped_update_foreign_fk_id_refused(tenant_a: Tenant, wb: Widget) -> None:
+    with tenant_context(tenant_a):
+        part = Part.objects.create(widget=Widget.objects.create(name="wa"), label="p")
+        with pytest.raises(TenantMismatch):
+            Part.objects.filter(pk=part.pk).update(widget_id=wb.pk)
+        with pytest.raises(TenantMismatch):
+            Part.objects.filter(pk=part.pk).update(widget=wb.pk)
+
+
+def test_scoped_update_foreign_fk_object_refused(tenant_a: Tenant, wb: Widget) -> None:
+    with tenant_context(tenant_a):
+        part = Part.objects.create(widget=Widget.objects.create(name="wa"), label="p")
+        with pytest.raises(TenantMismatch):
+            Part.objects.filter(pk=part.pk).update(widget=wb)
+        part.refresh_from_db()
+        assert part.widget.name == "wa"
+
+
+def test_scoped_update_own_fk_allowed(tenant_a: Tenant) -> None:
+    with tenant_context(tenant_a):
+        w1 = Widget.objects.create(name="w1")
+        w2 = Widget.objects.create(name="w2")
+        part = Part.objects.create(widget=w1, label="p")
+        assert Part.objects.filter(pk=part.pk).update(widget_id=w2.pk) == 1
+        assert Part.objects.filter(pk=part.pk).update(widget=w1) == 1
+        assert Part.objects.get(pk=part.pk).widget_id == w1.pk
+        assert Part.objects.filter(pk=part.pk).update(label="renamed") == 1
+
+
+def test_scoped_update_fk_none_passes_validation(tenant_a: Tenant) -> None:
+    # Part.widget is not nullable, so the database rejects None; validation must not.
+    with tenant_context(tenant_a):
+        part = Part.objects.create(widget=Widget.objects.create(name="w"), label="p")
+        with pytest.raises(IntegrityError):
+            Part.objects.filter(pk=part.pk).update(widget=None)
+
+
+def test_scoped_update_fk_expression_refused(tenant_a: Tenant) -> None:
+    with tenant_context(tenant_a):
+        part = Part.objects.create(widget=Widget.objects.create(name="w"), label="p")
+        with pytest.raises(TenantScopingError):
+            Part.objects.filter(pk=part.pk).update(widget_id=F("id"))
+        with pytest.raises(TenantScopingError):
+            Part.objects.filter(pk=part.pk).update(widget=Value(1))
+
+
+def test_unscoped_update_fk_refused(tenant_a: Tenant, wb: Widget) -> None:
+    with tenant_context(tenant_a):
+        part = Part.objects.create(widget=Widget.objects.create(name="wa"), label="p")
+        own = part.widget
+    qs = Part.objects.all_tenants().filter(pk=part.pk)
+    with pytest.raises(TenantScopingError):
+        qs.update(widget_id=wb.pk)
+    with pytest.raises(TenantScopingError):
+        qs.update(widget=wb)
+    with pytest.raises(TenantScopingError):
+        qs.update(widget=own)  # no tenant to validate against, so even own ids are refused
+    with pytest.raises(TenantScopingError):
+        qs.update(widget_id=F("id"))
+    assert qs.update(label="system") == 1
+    with pytest.raises(IntegrityError):
+        qs.update(widget=None)

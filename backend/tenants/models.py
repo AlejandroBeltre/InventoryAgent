@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 
+from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
 from .context import get_current_tenant
@@ -64,18 +65,52 @@ def _validate_foreign_keys(
             values = {getattr(o, field.attname) for o in group} - {None}
             if not values:
                 continue
-            target = cast(Any, field).target_field.name
-            found = set(
-                related._default_manager.filter(**{f"{target}__in": values}).values_list(
-                    target, flat=True
-                )
-            )
-            missing = values - found
-            if missing:
-                raise TenantMismatch(
-                    f"{model.__name__}.{field.name} points at {related.__name__} "
-                    f"{sorted(map(str, missing))}, not found in the current tenant"
-                )
+            _assert_targets_in_tenant(model, field, values)
+
+
+def _assert_targets_in_tenant(model: type[models.Model], field: Any, values: set[Any]) -> None:
+    """Raise TenantMismatch unless every value is a current-tenant target of `field`."""
+    related = field.related_model
+    target = field.target_field.name
+    found = set(
+        related._default_manager.filter(**{f"{target}__in": values}).values_list(target, flat=True)
+    )
+    missing = values - found
+    if missing:
+        raise TenantMismatch(
+            f"{model.__name__}.{field.name} points at {related.__name__} "
+            f"{sorted(map(str, missing))}, not found in the current tenant"
+        )
+
+
+def _tenant_fk_updates(model: type[models.Model], kwargs: dict[str, Any]) -> list[tuple[Any, Any]]:
+    """Return (field, value) for update() kwargs naming an FK to a tenant-owned model."""
+    result: list[tuple[Any, Any]] = []
+    for key, value in kwargs.items():
+        try:
+            field = model._meta.get_field(key)
+        except FieldDoesNotExist:
+            continue
+        if not (field.concrete and (field.many_to_one or field.one_to_one)):
+            continue
+        related = field.related_model
+        if isinstance(related, type) and issubclass(related, TenantOwnedModel):
+            result.append((field, value))
+    return result
+
+
+def _update_fk_values(field: Any, value: Any) -> set[Any]:
+    """The target values an update() kwarg would store; expressions are refused."""
+    if value is None:
+        return set()
+    if hasattr(value, "resolve_expression"):
+        raise TenantScopingError(
+            f"update({field.name}=<expression>) cannot be tenant-validated; "
+            "assign a plain id or instance."
+        )
+    if isinstance(value, models.Model):
+        value = getattr(value, field.target_field.attname)
+    return {value}
 
 
 class TenantQuerySet(models.QuerySet[_M]):
@@ -102,6 +137,10 @@ class TenantQuerySet(models.QuerySet[_M]):
     def update(self, **kwargs: Any) -> int:
         if "tenant" in kwargs or "tenant_id" in kwargs:
             raise TenantScopingError("The tenant field cannot be updated")
+        for field, value in _tenant_fk_updates(self.model, kwargs):
+            values = _update_fk_values(field, value)
+            if values:
+                _assert_targets_in_tenant(self.model, field, values)
         return super().update(**kwargs)
 
 
@@ -114,6 +153,13 @@ class UnscopedTenantQuerySet(models.QuerySet[_M]):
     def update(self, **kwargs: Any) -> int:
         if "tenant" in kwargs or "tenant_id" in kwargs:
             raise TenantScopingError("The tenant field cannot be updated")
+        # No current tenant to validate against, so FK targets cannot be checked.
+        for field, value in _tenant_fk_updates(self.model, kwargs):
+            if value is not None:
+                raise TenantScopingError(
+                    f"Unscoped update({field.name}=...) cannot validate the target's tenant; "
+                    "only None is allowed. Use scoped save() inside tenant_context."
+                )
         return super().update(**kwargs)
 
 
