@@ -119,3 +119,91 @@ File: `backend/tests/test_tenant_scoping.py`.
 Rule 9 flag: an FK-validation approach that adds a DB-level composite constraint (F1 alternative) is a design choice the SOW does not make; the human decides if wanted.
 
 Verification note: I ran the repo tests and probes with `python -m pytest`. The probe files were kept in the session scratchpad and are not part of the repo. No application code was changed.
+
+---
+
+# Re-review of fix commit dc108a9 (2026-12-09)
+
+This section supersedes the verdict above.
+
+## Verdict: BLOCKED (one small item left; everything else accepted)
+
+Test suite: 44 passed. I re-ran the original probes plus new ones from a scratch file outside the repo.
+
+### Original findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| F1 cross-tenant FK | Fixed for save, create, bulk_create, bulk_update, get_or_create, `save(update_fields=["widget"])` | All raise TenantMismatch (probes). Still open via `QuerySet.update`, see N1. |
+| F2 enforcement | Fixed | `tenants/checks.py`: E001 managers, E002 implicit M2M, E003 global uniqueness, E004 unclassified models; real-project check test runs in pytest, so it runs in CI. Probe `run_checks()` on the project returns no errors. |
+| F3 all_tenants | Fixed | Refused on related managers; `all_tenants().update(tenant=...)` refused; AST allowlist test. |
+| F4 extra/RawSQL/cursor | Fixed | `extra()` raises; AST test bans extra, cursor, RawSQL, RawQuerySet, all_tenants outside the allowlist. Only entry: `core/health.py` (SELECT 1). Note: the allowlist is per file, so a later unscoped use in that file would be exempt; low, keep the file trivial. The AST test is static and cannot catch `getattr` tricks; acceptable as a review aid. |
+| F7 tests | Fixed | Integration tests through the real middleware stack, middleware order test, per-method scoping tests, check tests. |
+| F5, F6, F8 | Deferral accepted | F5 to S1-07 (with the S1-06 non-session-auth test), F6 to the first Celery task, F8 to S1-08 (E003 now enforces it structurally). |
+
+### N1. HIGH (the self-reported `QuerySet.update(widget_id=<foreign pk>)` hole). Must fix in S1-05.
+
+File: `backend/tenants/models.py`, `TenantQuerySet.update` (the version that only checks for `tenant`/`tenant_id`).
+
+Confirmed by probe in tenant A's context, with `wb` owned by tenant B:
+
+```
+Part.objects.filter(pk=pa.pk).update(widget_id=wb.pk)   -> 1 row updated
+Part.objects.filter(pk=pa.pk).update(widget=wb)         -> 1 row updated
+Part.objects.select_related("widget").get(pk=pa.pk).widget.name -> "wb"   (LEAK, same as original F1)
+```
+
+This is the original F1 exploit through a different write path, and `qs.update(**validated_data)` is a common pattern in DRF views and import code, so it cannot be accepted or deferred: the guarantee "a link to another tenant's row is never stored" is false while it stays open. It is cheap to close.
+
+Required fix: in `TenantQuerySet.update`, for every kwarg naming a forward FK/OneToOne to a TenantOwnedModel (by `name` or `attname`), validate the value with the same scoped existence check used by `_validate_foreign_keys` (accept None; accept model instances by their pk). If the value is an expression (F, Subquery, Case, Value of a foreign pk), refuse it with TenantScopingError for FK fields rather than evaluating it. Add tests: update with a foreign id, a foreign instance, an own id (allowed), None (allowed if nullable), and an F() expression (refused). `UnscopedTenantQuerySet.update` should apply the same rule for FK fields, or at least refuse FK kwargs.
+
+### Self-reported remaining holes, judged
+
+1. Self-referential FK in the same `bulk_create` batch rejected (the target row does not exist yet). Accept. It fails closed and loudly, with no leak. Defer to S1-08, or to the first model with a self-referential FK (for example a category tree), which must create parents first or use `save()`. Name this in the PR. If a self-referencing batch is ever needed, the fix is to also accept values that match the pk of an earlier object in the same checked batch whose tenant was already verified.
+2. FK validation costs one query per FK field. Accept. `bulk_create` and `bulk_update` batch it as one query per FK field per model, not per row. `save()` adds one query per FK per save. The Sprint 2 import must use `bulk_create`, not per-row `save()`. Note this in the import task. Correctness over speed (rule 3); the cost is a performance issue only.
+
+### Other observations (no action required)
+
+- A foreign pk passed as a type that does not equal the stored type (for example a string id) is rejected as missing. That fails closed.
+- E004 treats any installed third-party app not starting with `django.` or `rest_framework` as a project app, so adding one will fail the check until it is listed. That is the intended loud failure, but the human or backend-dev must list it deliberately.
+
+## Required to approve
+
+1. N1: validate or refuse FK kwargs in `TenantQuerySet.update` (and the unscoped update), with the tests above.
+
+After N1 is fixed and its tests pass, I expect to approve without further changes. Then the human line-by-line review can proceed.
+
+---
+
+# Re-review of fix commit 9d33154 (N1)
+
+This section supersedes the verdict in the dc108a9 section.
+
+## Verdict: APPROVED (security review). Human line-by-line review may proceed.
+
+Test suite: 50 passed. Probes run in tenant A's context against a tenant B widget `wb`:
+
+| Probe | Result |
+|---|---|
+| `update(widget_id=<B pk>)` | TenantMismatch |
+| `update(widget=<B object>)` | TenantMismatch |
+| `update(widget_id="<B pk as string>")` | TenantMismatch |
+| `update(widget=Value(<B pk>))`, `Subquery(...)`, `F("widget_id")` | TenantScopingError (expressions on FK fields refused) |
+| `update(widget_id=<own pk>)`, `update(widget=<own object>)` | allowed, 1 row |
+| `wa.parts.update(widget_id=<B pk>)` (related manager) | TenantMismatch |
+| `update_or_create(defaults={"widget_id": <B pk>})` | TenantMismatch (goes through `save()`) |
+| `update_or_create(defaults={"widget": <own>})` | allowed |
+| `all_tenants().update(widget_id=<B or own pk>)` | TenantScopingError (only None allowed) |
+
+N1 is closed. The FK-to-tenant-owned check now covers every write path I could find: save, create, get_or_create, update_or_create, bulk_create, bulk_update (validated before the write), scoped `update()` and unscoped `update()`.
+
+### N2. LOW, functional and fail-closed (not blocking; assigned to the Sprint 2 import task)
+
+`Part.objects.bulk_update([p], ["widget"])` with a valid own-tenant FK now raises TenantScopingError. Django's `bulk_update` calls `update()` internally with a `Case` expression for each field, and the new rule refuses expressions on FK fields. A foreign FK is still rejected earlier with TenantMismatch, so there is no leak and no silent bypass. The cost is that FK columns cannot be changed through `bulk_update`.
+
+Decision: accept for S1-05. It fails loudly, which matches rule 3. Backend-dev should add a test that pins the behaviour (so a later change is deliberate) and note it in the PR. The import task (Sprint 2) must either update FK columns with `save()` or lift the restriction deliberately: after `bulk_update` has validated the batch, pass a private internal flag so that `update()` accepts the `Case` expression it generated. Any such change needs a security re-review.
+
+### Carried forward (no change)
+
+- F5 to S1-07 (plus the S1-06 non-session-auth test), F6 to the first Celery task, F8 enforced by E003, self-referential bulk_create FK to S1-08 or the first model that needs it, per-row `save()` query cost to the import task.
+- Probes ran from a scratch file outside the repo. No application code was modified.

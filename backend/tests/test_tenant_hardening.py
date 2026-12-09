@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from django.contrib.auth.models import User
 from django.core.management import call_command
-from django.db import IntegrityError, models
+from django.db import IntegrityError, models, transaction
 from django.db.models import F, Value
 from django.test import Client
 from django.test.utils import isolate_apps
@@ -365,3 +365,28 @@ def test_unscoped_update_fk_refused(tenant_a: Tenant, wb: Widget) -> None:
     assert qs.update(label="system") == 1
     with pytest.raises(IntegrityError):
         qs.update(widget=None)
+
+
+# ---- N2: bulk_update on FK columns fails closed ---------------------------------
+
+
+def test_bulk_update_of_own_tenant_fk_is_refused(tenant_a: Tenant) -> None:
+    """Pins current behaviour: bulk_update(..., ["widget"]) raises even for a valid FK.
+
+    Django's bulk_update calls update() with a Case expression, and update() refuses
+    expressions on FK fields (N1). It fails closed. The Sprint 2 import task must use
+    save() for FK columns, or lift this restriction deliberately with a security
+    re-review. Non-FK fields are unaffected.
+    """
+    with tenant_context(tenant_a):
+        w1 = Widget.objects.create(name="w1")
+        w2 = Widget.objects.create(name="w2")
+        parts = Part.objects.bulk_create([Part(widget=w1, label="p")])
+        parts[0].widget = w2
+        # bulk_update uses atomic(savepoint=False); wrap so the test transaction survives.
+        with pytest.raises(TenantScopingError), transaction.atomic():
+            Part.objects.bulk_update(parts, ["widget"])
+        assert Part.objects.get(pk=parts[0].pk).widget_id == w1.pk
+        parts[0].label = "renamed"
+        assert Part.objects.bulk_update(parts, ["label"]) == 1
+        assert Part.objects.get(pk=parts[0].pk).label == "renamed"
