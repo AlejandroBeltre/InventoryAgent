@@ -1,0 +1,75 @@
+name: backend
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend (ruff, mypy, pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: inventory
+          POSTGRES_PASSWORD: inventory
+          POSTGRES_DB: inventory
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inventory -d inventory"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DJANGO_DEBUG: "1"
+      DATABASE_URL: postgres://inventory:inventory@localhost:5432/inventory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            engine/pyproject.toml
+      - name: Install
+        run: pip install -e "engine[dev]" -e "backend[dev]"
+      - name: ruff check
+        run: ruff check backend engine
+      - name: ruff format
+        run: ruff format --check backend engine
+      - name: mypy (backend)
+        working-directory: backend
+        run: mypy .
+      - name: pytest (backend)
+        working-directory: backend
+        run: pytest
+
+  engine:
+    name: engine (mypy, pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/pyproject.toml
+      - name: Install
+        run: pip install -e "engine[dev]"
+      - name: mypy (engine)
+        working-directory: engine
+        run: mypy src tests
+      - name: pytest (engine)
+        working-directory: engine
+        run: pytest
