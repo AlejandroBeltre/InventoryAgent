@@ -111,7 +111,7 @@ The MVP has 38 requirements in eight groups, all required for the first release 
 - **FR-F1** A proposal moves through these states: proposed, approved, rejected, expired, cancelled, ordered. Only listed transitions are allowed; any other is refused with an error.
 - **FR-F2** An approver approves or rejects with a reason. The person who created or edited a proposal cannot approve it.
 - **FR-F3** An approval is bound to a hash of the proposal's contents. Any change after approval voids the approval.
-- **FR-F4** A risky PO needs an approver with elevated permission and a written justification. The exact rule (elevated role or second approver) is an open question.
+- **FR-F4** A risky PO needs an approver with elevated permission and a written justification. *Decided: one elevated approver plus justification, not a second approver. Needs one permission level above the four base roles.*
 - **FR-F5** Approving requires a fresh MFA check.
 - **FR-F6** Proposals expire after a configurable period, and an expired proposal cannot be approved.
 - **FR-F7** An approved PO produces a printable PDF record. A buyer then marks it ordered and enters the order reference, since the system does not contact suppliers.
@@ -162,7 +162,7 @@ The system must fail visibly, keep tenants apart, and prove its approval rules w
 - **NFR-5** Secrets and encryption. Secrets live in a managed secret store. Data is encrypted in transit and at rest.
 - **NFR-6** Compute. Chronos-2 has 120M parameters, and its authors say it can run on standard CPU hardware, but the paper reports GPU timings only. The MVP assumes CPU and measures latency per SKU batch before launch.
 - **NFR-7** Licences. Only permissively licensed components ship. StatsForecast and the Chronos code are Apache-2.0 (StatsForecast, Chronos). The Chronos-2 weights licence must be checked on its model card before launch. TimesFM 3.0 weights are non-commercial and are not used. No code is copied from GPL-licensed projects.
-- **NFR-8** Hosting. Railway for the MVP: separate services for the API, the worker and the web app, with managed PostgreSQL and Redis; GitHub Actions for CI/CD. No AWS and no Terraform. *(Amended from the PDF, which proposed AWS: ECS Fargate, RDS, S3, Terraform. Decision by the project owner. `SOW.pdf` still shows the original text.)* Imports and PDFs need a storage choice that the SOW does not yet make.
+- **NFR-8** Hosting. Railway for the MVP: separate services for the API, the worker and the web app, with managed PostgreSQL and Redis; GitHub Actions for CI/CD. No AWS and no Terraform. *(Amended from the PDF, which proposed AWS: ECS Fargate, RDS, S3, Terraform. Decision by the project owner. `SOW.pdf` still shows the original text.)* Imports and PDFs are stored on a Railway volume (about 5 GB per instance) for the MVP. Decision by the project owner.
 - **NFR-9** Operations. Structured logs, error tracking, a job-health view, daily automated database backups. Retention periods for backups and the audit log are open items.
 - **NFR-10** Performance. Targets (SKUs per tenant, forecast run time, page latency) are set after the sizing question in Open questions is answered; none is promised yet.
 
@@ -241,7 +241,7 @@ The biggest risk is scope against one developer and about three months, and nine
 
 ### Open questions
 
-1. Risky-PO rule. Elevated approver plus justification, or a second approver?
+1. Risky-PO rule. Elevated approver plus justification, or a second approver? **Decided: elevated approver plus justification.**
 2. Sizing. Typical SKUs per tenant, tenants at launch and sales volume, to set performance targets.
 3. Data sources. Which free sources for holidays and exchange rates?
 4. Pilot client. Who is first, and how much history do they actually have?
