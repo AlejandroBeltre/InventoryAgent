@@ -1,0 +1,62 @@
+# Inventory Decision Engine MVP
+
+Multi-tenant web app that forecasts demand, proposes purchase orders, and lets a human approver release each one. The system never places an order itself. Project rules and the agent team are in `CLAUDE.md`; requirements are in `docs/SOW.md`.
+
+## Layout
+
+| Path | Contents |
+|---|---|
+| `backend/` | Django, Django REST Framework, Celery |
+| `engine/` | Pure Python forecasting and policy package (no Django imports) |
+| `frontend/` | React, TypeScript, Vite |
+| `docs/` | SOW, backlog, design and runbooks |
+
+## Run the whole stack (Docker Compose)
+
+Requires Docker with Compose v2.
+
+```
+cp .env.example .env     # optional: compose already carries dev defaults
+docker compose up --build
+```
+
+| Service | URL / port | Notes |
+|---|---|---|
+| `api` | http://localhost:8000 | Runs migrations on start, then the Django dev server |
+| `worker` | none | Celery worker on the same image as `api` |
+| `web` | http://localhost:5173 | Vite dev server |
+| `db` | localhost:5432 | PostgreSQL 16, user/password/db `inventory` (dev only) |
+| `redis` | localhost:6379 | Celery broker and result backend |
+
+Check it is up:
+
+```
+curl http://localhost:8000/health
+# {"status": "ok", "checks": {"database": "ok", "redis": "ok"}}
+```
+
+`/health` returns HTTP 503 and names the failing dependency if the database or Redis does not answer.
+
+Stop with `docker compose down` (add `-v` to delete the database volume).
+
+## Run without Docker
+
+Requires Python 3.12+ and Node 22+.
+
+```
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
+pip install -e "engine[dev]" -e "backend[dev]"
+npm --prefix frontend install
+```
+
+Without `DATABASE_URL` the backend uses SQLite. Set `DJANGO_DEBUG=1` for local runs, or provide `DJANGO_SECRET_KEY`; settings refuse to load with neither.
+
+## Commands
+
+```
+make test    # engine, backend and frontend tests
+make lint    # ruff, mypy, eslint, tsc
+make up      # docker compose up --build
+```
+
+On Windows without `make`, run the commands inside the Makefile directly.
