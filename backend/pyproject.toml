@@ -37,3 +37,6 @@ exclude = ["^\\.venv/"]
 
 [tool.django-stubs]
 django_settings_module = "config.settings"
+
+[tool.setuptools]
+py-modules = []
