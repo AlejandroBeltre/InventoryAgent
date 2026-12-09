@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Iterable
-from typing import Any, TypeVar
+from collections.abc import Iterable, Sequence
+from typing import Any, TypeVar, cast
 
 from django.db import models
 
@@ -39,18 +39,65 @@ def _check_objs[T: TenantOwnedModel](objs: Iterable[T]) -> list[T]:
     return checked
 
 
+def _validate_foreign_keys(
+    objs: Sequence[TenantOwnedModel], only: Iterable[str] | None = None
+) -> None:
+    """Require every forward FK to a tenant-owned model to point at a current-tenant row.
+
+    Joins (select_related, F(), widget__x lookups) bypass the manager, so a link to
+    another tenant's row must never be stored. The existence check goes through the
+    scoped default manager, so a foreign or missing target is rejected.
+    """
+    only_names = set(only) if only is not None else None
+    by_model: dict[type[TenantOwnedModel], list[TenantOwnedModel]] = {}
+    for obj in objs:
+        by_model.setdefault(type(obj), []).append(obj)
+    for model, group in by_model.items():
+        for field in model._meta.concrete_fields:
+            if field.name == "tenant" or not (field.many_to_one or field.one_to_one):
+                continue
+            related = field.related_model
+            if not (isinstance(related, type) and issubclass(related, TenantOwnedModel)):
+                continue
+            if only_names is not None and not ({field.name, field.attname} & only_names):
+                continue
+            values = {getattr(o, field.attname) for o in group} - {None}
+            if not values:
+                continue
+            target = cast(Any, field).target_field.name
+            found = set(
+                related._default_manager.filter(**{f"{target}__in": values}).values_list(
+                    target, flat=True
+                )
+            )
+            missing = values - found
+            if missing:
+                raise TenantMismatch(
+                    f"{model.__name__}.{field.name} points at {related.__name__} "
+                    f"{sorted(map(str, missing))}, not found in the current tenant"
+                )
+
+
 class TenantQuerySet(models.QuerySet[_M]):
     """Queryset returned by the tenant-scoped manager."""
 
     def bulk_create(self, objs: Iterable[Any], *args: Any, **kwargs: Any) -> list[Any]:
-        return super().bulk_create(_check_objs(objs), *args, **kwargs)
+        checked = _check_objs(objs)
+        _validate_foreign_keys(checked)
+        return super().bulk_create(checked, *args, **kwargs)
+
+    def extra(self, *args: Any, **kwargs: Any) -> Any:
+        raise TenantScopingError("extra() injects raw SQL and cannot be tenant-scoped")
 
     def bulk_update(
         self, objs: Iterable[_M], fields: Iterable[str], *args: Any, **kwargs: Any
     ) -> int:
         if "tenant" in fields or "tenant_id" in fields:
             raise TenantScopingError("The tenant field cannot be updated")
-        return super().bulk_update(_check_objs(objs), fields, *args, **kwargs)
+        field_list = list(fields)
+        checked = _check_objs(objs)
+        _validate_foreign_keys(checked, only=field_list)
+        return super().bulk_update(checked, field_list, *args, **kwargs)
 
     def update(self, **kwargs: Any) -> int:
         if "tenant" in kwargs or "tenant_id" in kwargs:
@@ -59,7 +106,15 @@ class TenantQuerySet(models.QuerySet[_M]):
 
 
 class UnscopedTenantQuerySet(models.QuerySet[_M]):
-    """Queryset from all_tenants(). Deliberately not scoped; see all_tenants()."""
+    """Queryset from all_tenants(). Deliberately not scoped; see all_tenants().
+
+    It still refuses to re-assign rows between tenants.
+    """
+
+    def update(self, **kwargs: Any) -> int:
+        if "tenant" in kwargs or "tenant_id" in kwargs:
+            raise TenantScopingError("The tenant field cannot be updated")
+        return super().update(**kwargs)
 
 
 class TenantManager(models.Manager[_M]):
@@ -78,7 +133,14 @@ class TenantManager(models.Manager[_M]):
 
         For migrations, Django admin, and system jobs only. Grep for
         `all_tenants(` in review; any use in request-handling code is a bug.
+        A test fails on any call site not on its explicit allowlist. Not allowed on
+        a related manager, where it would silently drop the relation filter.
         """
+        if hasattr(self, "instance"):
+            raise TenantScopingError(
+                "all_tenants() on a related manager would ignore the relation filter; "
+                "call it on the model's own manager."
+            )
         return UnscopedTenantQuerySet(self.model, using=self._db)
 
     def raw(self, *args: Any, **kwargs: Any) -> Any:
@@ -90,8 +152,9 @@ class TenantManager(models.Manager[_M]):
 class TenantOwnedModel(models.Model):
     """Abstract base for every tenant-owned model.
 
-    Subclasses that declare their own Meta must inherit `TenantOwnedModel.Meta`
-    so `base_manager_name` is kept; this makes forward foreign key access scoped.
+    Subclasses should inherit `TenantOwnedModel.Meta` so `base_manager_name` is kept
+    (forward foreign key access is then scoped). The `tenants` system check
+    (tenants.E001) fails if a subclass ends up with an unscoped default or base manager.
     Tenant is PROTECT so deleting a tenant never cascades through scoped data.
     """
 
@@ -108,6 +171,7 @@ class TenantOwnedModel(models.Model):
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         _check_objs([self])
+        _validate_foreign_keys([self])
         super().save(*args, **kwargs)
 
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
