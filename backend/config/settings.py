@@ -60,3 +60,6 @@ REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
 }
+
+# Project-app models that are deliberately not tenant-owned (checked by tenants.E004).
+TENANT_EXEMPT_MODELS = ["tenants.Tenant"]
