@@ -21,10 +21,10 @@ Three of six goal elements are delivered.
 
 | | Planned | Done |
 |---|---|---|
-| Tasks | 11 | 5 (S1-02, S1-03, S1-04, S1-05, S1-11) |
-| Points | 36 | 13 (36%) |
+| Tasks | 11 | 6 (S1-01, S1-02, S1-03, S1-04, S1-05, S1-11) |
+| Points | 36 | 15 (42%) |
 
-Remaining 23 points: S1-01 (2, human, partly answered), S1-06 (5), S1-07 (3), S1-08 (3), S1-09 (5), S1-10 (5). Security-critical remaining: S1-06, S1-07, S1-10 (13 points).
+Remaining 21 points: S1-06 (5), S1-07 (3), S1-08 (3), S1-09 (5), S1-10 (5). Security-critical remaining: S1-06, S1-07, S1-10 (13 points).
 
 ## What went well
 
@@ -53,11 +53,10 @@ Not enough data to re-estimate by velocity: the work was one continuous session,
 
 ## Decisions owed by the human
 
-1. S1-01 leftovers: pilot client and data volume, holiday and exchange-rate sources, retention periods, location needs, PO format rules.
-2. Run `docker compose up --build` and check `localhost:8000/health`, or accept S1-03 as unverified.
-3. Set branch protection on `main` (`docs/runbooks/ci-branch-protection.md`); the three CI checks now exist.
-4. Optional: database-level tenant enforcement. Decided for now: code-level checks only (option A); revisit before the first real client.
+1. Run `docker compose up --build` and check `localhost:8000/health`, or accept S1-03 as unverified.
+2. Set branch protection on `main` (`docs/runbooks/ci-branch-protection.md`); the three CI checks now exist.
+3. Optional: database-level tenant enforcement. Decided for now: code-level checks only (option A); revisit before the first real client.
 
 ## Decided 2026-12-09
 
-Railway hosting; Railway volume for imports and PDFs; risky POs need one elevated approver plus justification; users with no tenant get a 403; one tenant per user; deactivated tenants are blocked; Chronos-2 weights are Apache-2.0 (go).
+S1-01 answers: no pilot yet (about 5,000 SKUs per tenant, 2 to 3 tenants as planning defaults); holidays from the Python `holidays` package; exchange rates from ECB daily rates; backups kept 30 days and the audit log 7 years; one location per tenant; generic PO format. Also: Railway hosting; Railway volume for imports and PDFs; risky POs need one elevated approver plus justification; users with no tenant get a 403; one tenant per user; deactivated tenants are blocked; Chronos-2 weights are Apache-2.0 (go).
