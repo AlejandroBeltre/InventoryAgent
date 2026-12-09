@@ -88,7 +88,7 @@ The MVP has 38 requirements in eight groups, all required for the first release 
 - **FR-C1** One forecasting interface wraps StatsForecast models (including intermittent-demand models) and Chronos-2 zero-shot, so models can be added or swapped.
 - **FR-C2** Each forecast returns low, median and high quantiles per period over the planning horizon.
 - **FR-C3** Once a SKU's tier allows it, the model is chosen per SKU by rolling backtest; the choice and its error are stored.
-- **FR-C4** Covariates: local holidays and calendar, and exchange rates, passed to the models that accept them: Chronos-2, and StatsForecast's ARIMA-family, Theta and MFLES models. StatsForecast's intermittent-demand models take no covariates. The exchange-rate source is an open item.
+- **FR-C4** Covariates: local holidays and calendar, and exchange rates, passed to the models that accept them: Chronos-2, and StatsForecast's ARIMA-family, Theta and MFLES models. StatsForecast's intermittent-demand models take no covariates. The exchange-rate source is the European Central Bank daily reference rates.
 - **FR-C5** A data-sufficiency gate assigns each SKU a calibration tier. Below the minimum the SKU is marked INSUFFICIENT_DATA and gets no proposal.
 - **FR-C6** Every forecast is reproducible: it stores the model, its parameters and the data cutoff.
 - **FR-C7** (Should) New or sparse SKUs can borrow strength from related items in the same category.
@@ -163,7 +163,7 @@ The system must fail visibly, keep tenants apart, and prove its approval rules w
 - **NFR-6** Compute. Chronos-2 has 120M parameters, and its authors say it can run on standard CPU hardware, but the paper reports GPU timings only. The MVP assumes CPU and measures latency per SKU batch before launch.
 - **NFR-7** Licences. Only permissively licensed components ship. StatsForecast and the Chronos code are Apache-2.0 (StatsForecast, Chronos). The Chronos-2 weights licence must be checked on its model card before launch. TimesFM 3.0 weights are non-commercial and are not used. No code is copied from GPL-licensed projects. *Status 2026-12-09: Chronos-2 weights licence check (S1-11) done. The model card at huggingface.co/amazon/chronos-2 declares Apache-2.0 with no additional terms; go.*
 - **NFR-8** Hosting. Railway for the MVP: separate services for the API, the worker and the web app, with managed PostgreSQL and Redis; GitHub Actions for CI/CD. No AWS and no Terraform. *(Amended from the PDF, which proposed AWS: ECS Fargate, RDS, S3, Terraform. Decision by the project owner. `SOW.pdf` still shows the original text.)* Imports and PDFs are stored on a Railway volume (about 5 GB per instance) for the MVP. Decision by the project owner.
-- **NFR-9** Operations. Structured logs, error tracking, a job-health view, daily automated database backups. Retention periods for backups and the audit log are open items.
+- **NFR-9** Operations. Structured logs, error tracking, a job-health view, daily automated database backups. Retention: backups 30 days, audit log 7 years.
 - **NFR-10** Performance. Targets (SKUs per tenant, forecast run time, page latency) are set after the sizing question in Open questions is answered; none is promised yet.
 
 ## Architecture and data model
@@ -223,7 +223,7 @@ The biggest risk is scope against one developer and about three months, and nine
 - The MVP runs one default location per tenant, with a location field already in the data model.
 - "Stricter approval for risky POs" means an approver with elevated permission plus a written justification (FR-F4).
 - Notifications are in-app and email only.
-- Holiday calendar and exchange rates come from free public sources, to be selected.
+- Holiday calendar comes from the Python `holidays` package and exchange rates from the ECB daily reference rates.
 - Tenant onboarding and billing are handled manually during the MVP.
 - Hosting is Railway, as in NFR-8 (amended from AWS).
 
@@ -242,12 +242,12 @@ The biggest risk is scope against one developer and about three months, and nine
 ### Open questions
 
 1. Risky-PO rule. Elevated approver plus justification, or a second approver? **Decided: elevated approver plus justification.**
-2. Sizing. Typical SKUs per tenant, tenants at launch and sales volume, to set performance targets.
-3. Data sources. Which free sources for holidays and exchange rates?
-4. Pilot client. Who is first, and how much history do they actually have?
-5. Multi-location. Does the first pilot need real per-location planning in the MVP?
-6. Local requirements. Any tax or document-format rules for PO records in the markets you sell to?
-7. Retention. How long are backups and the audit log kept?
+2. Sizing. Typical SKUs per tenant, tenants at launch and sales volume, to set performance targets. **Planning assumption (no pilot yet): up to about 5,000 SKUs per tenant, 2 to 3 tenants at launch, weekly sales history. Revisit when a pilot is named.**
+3. Data sources. Which free sources for holidays and exchange rates? **Decided: holidays from the Python `holidays` package (offline, tenant picks its country; licence to be confirmed when added); exchange rates from the European Central Bank daily reference rates.**
+4. Pilot client. Who is first, and how much history do they actually have? **Decided: no pilot yet; planning defaults above.**
+5. Multi-location. Does the first pilot need real per-location planning in the MVP? **Decided: no. One default location per tenant, with the location field in the data model.**
+6. Local requirements. Any tax or document-format rules for PO records in the markets you sell to? **Decided: generic PO record, no country-specific tax fields in the MVP.**
+7. Retention. How long are backups and the audit log kept? **Decided: backups 30 days, audit log 7 years. Nothing is purged in the MVP; the policy is documented only.**
 8. Pricing. Are calibration tiers sold as separate plans?
 9. Phase 2 platforms. Which POS and e-commerce systems come first?
 
