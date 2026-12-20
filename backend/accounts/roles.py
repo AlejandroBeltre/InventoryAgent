@@ -1,0 +1,55 @@
+"""Roles, actions and the role-vs-action matrix (FR-A2, FR-F4).
+
+This module is the single source of truth for what each role may do. It has no
+Django imports so the matrix can be read, and tested, on its own. The matrix only
+decides *whether a role is allowed an action*; the approve endpoint (a later task)
+adds its own structural rules (different user, fresh MFA, hash binding).
+"""
+
+from __future__ import annotations
+
+from enum import StrEnum
+
+
+class Role(StrEnum):
+    ADMIN = "admin"
+    BUYER = "buyer"
+    APPROVER = "approver"
+    VIEWER = "viewer"
+
+
+class Action(StrEnum):
+    VIEW = "view"  # read any tenant data
+    EDIT_DATA = "edit_data"  # items, suppliers, imports, adjustments
+    CREATE_PO = "create_po"  # create and edit draft / proposed POs
+    APPROVE_PO = "approve_po"  # approve a non-risky PO
+    APPROVE_RISKY_PO = "approve_risky_po"  # needs the elevated permission as well
+    MANAGE_USERS = "manage_users"  # memberships, roles, MFA policy
+    MANAGE_SETTINGS = "manage_settings"  # tenant and policy configuration
+
+
+ROLE_ACTIONS: dict[Role, frozenset[Action]] = {
+    Role.VIEWER: frozenset({Action.VIEW}),
+    Role.BUYER: frozenset({Action.VIEW, Action.EDIT_DATA, Action.CREATE_PO}),
+    Role.APPROVER: frozenset({Action.VIEW, Action.APPROVE_PO}),
+    Role.ADMIN: frozenset(
+        {
+            Action.VIEW,
+            Action.EDIT_DATA,
+            Action.CREATE_PO,
+            Action.MANAGE_USERS,
+            Action.MANAGE_SETTINGS,
+        }
+    ),
+}
+
+# Actions that additionally need Membership.can_approve_risky. Only the approver
+# role may hold that flag (enforced by a database constraint on Membership).
+ELEVATED_ACTIONS: frozenset[Action] = frozenset({Action.APPROVE_RISKY_PO})
+
+
+def role_allows(role: Role, action: Action, *, elevated: bool = False) -> bool:
+    """True if `role` (with or without the elevated flag) may perform `action`."""
+    if action in ELEVATED_ACTIONS:
+        return elevated and role is Role.APPROVER
+    return action in ROLE_ACTIONS[role]
