@@ -164,6 +164,9 @@ UNSCOPED_ALLOWLIST: set[str] = {
     # NFR-4 guard: read-only catalog queries (has_table_privilege, pg_trigger, SHOW); it
     # reads no tenant rows and runs only under `check --deploy`.
     "audit/checks.py",
+    # S2-15: sets/clears the transaction-local membership write flag (set_config or a
+    # one-row flag table); fixed statements, no tenant rows read or written.
+    "accounts/_write_guard.py",
 }
 BANNED_ATTRS = {"all_tenants", "extra", "cursor"}
 BANNED_NAMES = {"RawSQL", "RawQuerySet"}
