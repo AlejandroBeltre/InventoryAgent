@@ -121,8 +121,9 @@ Two runtime guards, not "every possible read form":
 
 * Materialisation: iteration, `count`, `exists`, `get`, `first`, `values`, `aggregate`, `iterator`,
   `explain`, `contains`, `raw`, also on chained querysets.
-* Embedding in another query (`Exists`, `Subquery`, `field__in=qs`, `OuterRef` forms): the queryset's
-  SQL query class refuses to compile into an outer query (found in the S2-17 security review, F1).
+* Embedding in another query (`Exists`, `Subquery`, `field__in=qs`, `OuterRef` forms) and set
+  combinators (`union`, `intersection`, `difference`): the queryset's SQL query class refuses to compile
+  into an outer query or to hand out a compiler (S2-17 security review, F1 and R1).
 
 The one read path is `PlatformAuditEvent.objects.read_as_platform_operator(operator=user)`, which also
 refuses while a tenant context is active and unless `operator` is a saved, active user. It does NOT
@@ -152,6 +153,10 @@ string values are checked for secret shapes (bearer/basic credentials, JWTs, pri
 with credentials, long hex or base64 blobs, JSON strings holding secret keys). The refusal never echoes
 the value. It is a denylist: it will miss secrets under innocent names, and the log is irreversible
 (the app role cannot delete, backups keep everything).
+
+Design note (review R3): the 16 KB cap also applies to the tenant log, so a batch event that lists more
+than roughly 1,500 ids fails loudly. The import tasks must design around it (record counts, a range and a
+content hash for large batches) or the human sets a separate cap for the tenant log.
 
 REQUIREMENT for the first task that calls `record_platform_event` (a hard gate for its security
 review): a per-`event_type` payload allowlist (registry `event_type -> permitted keys`; unregistered

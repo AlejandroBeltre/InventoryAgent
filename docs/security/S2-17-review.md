@@ -110,3 +110,75 @@ Audit the reads: yes. The command should write one platform event per read (`pla
 - Operator read command (F8): its own task, Security-critical.
 
 Re-review: required only if backend-dev changes `services.py` or `models.py` beyond F1 to F3, F6 and F7; send the diff.
+
+---
+
+# Re-review of commit 0bd7386 ("address security review findings")
+
+Reviewer: security agent. Diff reviewed: 952707d..0bd7386. Ran on a scratch worktree of 0bd7386 (deleted afterwards) with a throwaway `postgres:16-alpine` (`sec17b-pg`, port 55464, removed). Full suite: 670 passed, 10 skipped on SQLite; 675 passed, 5 skipped on Postgres 16 (with `db-grants.sql` from PR #13 placed in the tree so the grants test ran). `manage.py check` clean. `audit/checks.py` and the migrations are unchanged by 0bd7386, so `audit.E001`/`W001` ids and messages cannot have regressed.
+
+## Verdict: APPROVED (not blocked)
+
+One new Medium residual (R1, a read path I found around the new guard) and two Low items. None is reachable by any user today: each needs the model name, which the AST ban keeps out of production code, and no caller or endpoint exists. R1 has a one-line runtime fix that backend-dev should take in this PR or the next. Merge remains the human's, after a line-by-line read.
+
+| Finding | Status |
+|---|---|
+| F1 subquery read | Mostly fixed. `Exists`, `Subquery`, `__in`, `exclude(__in)`, `Q` combinations, `OuterRef`, annotations, `values` with expressions, `Cast`/`Func` wrappers, sliced subqueries, `QuerySet.__or__`, `raw()` are refused. New residual R1 (`union`). Pinned limits judged below. |
+| F2 secrets tripwire and caps | Fixed as far as a denylist can go. Remaining misses listed in R2. Hard allowlist gate for the first caller still stands. |
+| F3 cross-checks | Fixed. Skip judged acceptable with a merge-order condition (R4). |
+| F6 fullmatch | Fixed (event type, correlation id; tests added incl. `a.b\n`, `\na.b`, `ok\n`). |
+| F7 settings allowlist | Fixed. `AUDIT_EVENT_ALLOWLIST` is empty again; exactly one `"audit.PlatformAuditEvent"` literal is blanked (asserted `count == 1`) and every other ban still applies to `config/settings.py`. A second occurrence or a single-quoted form fails loudly. |
+| Tenant log regression | No error id or message regression. New behaviour: caps now apply to `record_event` (R3). |
+
+## F1 re-probe (tenant context, default locked manager)
+
+Blocked with `PlatformAuditReadForbidden`: `Exists(...)` annotate, `Exists` as a bare filter, `Q(pk__in=qs) | Q(...)`, `exclude(pk__in=qs)`, `Subquery` annotation of `payload`, `email__in=qs.values(...)`, `Cast(Subquery(...))`, sliced `pk__in=qs[:5].values(...)`, `qs | P.objects.none()`, `raw()`. The operator path still works as a subquery. The unlock flag lives on the `Query` and survives every chain; cloning an unlocked queryset does not unlock or alter the parent; the default manager stays locked.
+
+Still reads, as pinned or expected:
+- `User.objects.extra(where=[...])` and `RawSQL(...)` naming the table: leak (raw SQL; the table name string contains `platformaudit`, so the AST string scan catches static forms). Same class as raw SQL, equal to the tenant log.
+- A subquery built from `internal_reads` or `_base_manager` (`pk__in=P.internal_reads.values("actor")`, `Subquery(P._base_manager.values("payload")[:1])`): leaks the payload. Pinned limit; judged acceptable: the base manager must read, since the PROTECT collector needs it, and naming it is AST-banned.
+- `str(qs.query)` works (harmless); `qs.query.get_compiler(...).execute_sql()` executes on a locked queryset (needs internals; `.query` attribute access).
+- Setting `qs.query.platform_unlocked = True` unlocks. Python cannot prevent that; it needs code in the process, equal to importing the private write gate.
+- A queryset created outside a tenant context and carried into one keeps working. Pinned limit; judged acceptable (the AST ban is what keeps a request handler from holding one).
+
+### R1. MEDIUM (new). `union()`, `intersection()` and `difference()` bypass the `as_sql` guard
+`backend/audit/models.py:155-176` (`PlatformQuery.as_sql`).
+
+Combinator queries are compiled through `compiler.as_sql()` of the other queryset's query, not through `Query.as_sql`, so the guard never runs. Reproduced inside `tenant_context` with the locked default manager:
+- `User.objects.order_by().values_list("email", flat=True).union(P.objects.order_by().values_list("event_type", flat=True))` returned `['op@example.com', 'u@example.com', 'user.password_changed']`.
+- `User.objects.filter(email__in=<that union>)` also executes.
+- `qs_unlocked.union(qs_locked)` reads the locked rows (operator-only, but the lock is by-passed).
+`Meta.ordering = ["id"]` makes the plain form fail with a DatabaseError ("ORDER BY not allowed in subqueries of compound statements"); `.order_by()` removes the obstacle, so this is not a defence.
+
+Required fix (backend-dev, small): move the refusal one level down. Override `PlatformQuery.get_compiler(...)` to raise `PlatformAuditReadForbidden` unless `platform_unlocked` is true; every compile route (top-level, subquery, union, `execute_sql`, `str(query)`) goes through it, so `as_sql` becomes redundant but harmless. Inserts use `InsertQuery`, not `PlatformQuery`, so they are unaffected. Add union, intersection and difference to the new subquery test list. If not done in this PR, record it as a pinned limit with the AST ban as the control.
+
+## F2 re-probe
+
+Refused, as intended: split keys (`{"pass": {"word": ...}}`, `pass` alone), unicode-escaped JSON strings (parsed), JSON lists in strings, depth-9 payloads, 16 KB and larger payloads, bytes (not JSON-serialisable), 65-character keys, non-ASCII keys, hex of 32 or more characters, strings of 40 or more base64-like characters, `Basic`/`Bearer` values, URLs with `user:pass@`, GitHub token shape, `api-key`, `apiKey`, `x-api-key`, `clientsecret`, `sessionid`, `jwt_value`, `pass_hash`, `pin_code`, `totp_code`. Ordinary payloads accepted: ids, emails, slugs, ISO dates, IPs, user agents, `tenant_id`, `first_login`, `pinned`, `keyboard`, `hashtag`, `key_count`, `primary_key`, before/after flag diffs. Depth 8 accepted, 9 refused. Regex cost is bounded by the 16 KB cap (worst case seen about 0.25 s for a 16 KB string).
+
+Still accepted (a denylist cannot close these; they are why the allowlist is a hard gate):
+
+### R2. LOW. Remaining tripwire misses
+- Keys: `auth`, `signature`, `sig`, `private`, `pw`, `passcode`, `creds`, `csrf`, `privkey`, `mfa`, `2fa_code`, `verification_code`.
+- Values under innocent keys: `{"name": "password", "value": "hunter2"}`, lists of pairs and lists of `{"k","v"}` dicts, numeric codes, short base64 (under 40 characters), an AWS access key id, a Slack token, `password is hunter2` in free text, nested JSON strings more than two levels deep (parsed only to depth 2), `https://token@host`, hex of 31 characters.
+- Over-refusal that real events will hit: any key containing `session` (`session_ended`, `sessions_count`), any 40-or-more character run of letters, digits, `_` or `-` (long slugs, long identifiers, a 64-character content hash, UUID plus suffix) and 200 repeated characters. An ordinary login or logout event with a `session_*` key will fail loudly. Loud, not silent, so acceptable; the first caller's allowlist must use different key names, or the human decides to relax `session`.
+- A string such as `"[" * 5000 + "]" * 5000` makes `json.loads` raise a bare `RecursionError` (fails closed, loud, but not `InvalidAuditEvent`). Catch `RecursionError` next to `ValueError` in `_value_problem`.
+
+Required: nothing blocking. The first-caller allowlist (event type to permitted keys, values built server-side, no personal data) is documented in the `record_platform_event` docstring and README as a REQUIREMENT. I will block the first PR that adds a caller without it.
+
+### R3. LOW / design decision. The 16 KB and depth-8 caps now also apply to the tenant log
+`backend/audit/services.py:50-51, 94-105`; `test_record_event_caps_payload_size_and_depth`. Verified no change to tenant error ids or messages. But the `record_event` contract tells batch writers to record "the affected ids and counts": a batch of more than roughly 1,500 ids can exceed 16 KB and the import then fails loudly with `InvalidAuditEvent`. That is correct for rule 3 (loud) but it is a behavioural limit the import tasks (S3 and later) must design around: record counts, a range and a content hash for large batches, or the human sets a separate larger cap for the tenant log. Needs the human or backend-dev to decide before the import task; not a security finding.
+
+### R4. INFO. F3 skip judged acceptable, with conditions
+The parser test (`grants_append_only_tables`) reads the single `\set append_only_tables '...'` line; I checked it against the real `.github/scripts/db-grants.sql` from the S2-12 branch: it parses `audit_auditevent,audit_platformauditevent` and equals `PROTECTED_TABLES` (test ran and passed on both databases). The registry-derived tests (`test_protected_tables_match_the_models_registry`, `test_every_append_only_model_has_a_protected_table`, `test_every_protected_table_has_its_triggers_installed`) are unconditional and good. The skip is acceptable only while the file is absent. Conditions: merge S2-12 first (its re-review is approved), then confirm on S2-17's CI that the grants test is not skipped (a skip after both are on main means the file moved: treat it as a failure), and ideally change the `skipif` into a hard failure once `.github/scripts/` exists.
+
+## Human-only items (unchanged)
+1. Merge of PR #17 after a line-by-line read, including the one-line `TENANT_EXEMPT_MODELS` change.
+2. Operator read policy (F8: management command run by the human, audited reads, read-only DB role for ad hoc).
+3. Retention and erasure of platform events and the hash-chain decision (F4, F5).
+4. Whether the tenant log keeps the 16 KB cap (R3).
+
+## Assigned to later tasks
+- First caller: per-event-type allowlist, reviewed against the F5 caller contract (hard gate).
+- Import task: design large batch events around the cap (R3).
+- Operator read command: its own Security-critical task.
