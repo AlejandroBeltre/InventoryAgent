@@ -50,7 +50,17 @@ SQLITE_FORWARD = [
     BEGIN SELECT RAISE(ABORT, '{MESSAGE}'); END
     """,
 ]
+SQLITE_FORWARD.append(
+    # INSERT OR REPLACE deletes the old row without firing DELETE triggers
+    # (unless PRAGMA recursive_triggers is on); refuse any insert onto an existing id.
+    f"""
+    CREATE TRIGGER audit_auditevent_no_replace BEFORE INSERT ON {TABLE}
+    WHEN NEW.id IS NOT NULL AND EXISTS (SELECT 1 FROM {TABLE} WHERE id = NEW.id)
+    BEGIN SELECT RAISE(ABORT, '{MESSAGE}'); END
+    """  # noqa: S608
+)
 SQLITE_REVERSE = [
+    "DROP TRIGGER audit_auditevent_no_replace",
     "DROP TRIGGER audit_auditevent_no_delete",
     "DROP TRIGGER audit_auditevent_no_update",
 ]

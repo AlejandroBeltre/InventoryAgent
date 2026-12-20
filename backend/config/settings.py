@@ -82,3 +82,11 @@ AUTH_USER_MODEL = "accounts.User"
 # reads Membership to find the tenant), so they cannot use the scoped manager.
 # See the accounts.models docstring for how their isolation is enforced instead.
 TENANT_EXEMPT_MODELS = ["tenants.Tenant", "accounts.User", "accounts.Membership"]
+
+# NFR-4 guard (see audit/checks.py). True makes `check --deploy` fail unless the app's
+# database role is unable to UPDATE/DELETE/TRUNCATE the audit table. Defaults to True
+# whenever DJANGO_DEBUG is off; setting AUDIT_REQUIRE_RESTRICTED_ROLE=0 in production is
+# a named, human-only opt-out for the single-role interim and still warns (audit.W001).
+AUDIT_REQUIRE_RESTRICTED_ROLE = (
+    os.environ.get("AUDIT_REQUIRE_RESTRICTED_ROLE", "0" if DEBUG else "1") == "1"
+)

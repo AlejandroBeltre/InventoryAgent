@@ -2,6 +2,8 @@
 
 import ast
 import os
+import subprocess
+import sys
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -9,10 +11,12 @@ from unittest.mock import patch
 
 import pytest
 from accounts.models import User
-from audit.context import correlation_scope
+from audit.checks import audit_checks, check_audit_append_only, find_append_only_problems
+from audit.context import _allow_write, correlation_scope
 from audit.exceptions import (
     AppendOnlyViolation,
     AuditNotInTransaction,
+    AuditWriteForbidden,
     InvalidAuditEvent,
 )
 from audit.models import AuditEvent
@@ -24,6 +28,8 @@ from audit.services import (
     record_updated,
     snapshot,
 )
+from django.apps import apps
+from django.contrib.auth.models import AnonymousUser
 from django.db import DatabaseError, connection, transaction
 from django.db.models import ProtectedError
 from tenants.context import tenant_context
@@ -202,7 +208,7 @@ def test_python_preset_pk_cannot_overwrite(tenant_a: Tenant, event: AuditEvent) 
     """A new instance with an existing pk would be an UPDATE; force_insert makes it fail."""
     with tenant_context(tenant_a):
         clone = AuditEvent(pk=event.pk, event_type="x.y", payload={"forged": True})
-        with pytest.raises(DatabaseError), transaction.atomic():
+        with pytest.raises(DatabaseError), transaction.atomic(), _allow_write():
             clone.save()
         assert AuditEvent.objects.get(pk=event.pk).payload == {"k": 1}
 
@@ -360,11 +366,15 @@ def test_events_are_tenant_scoped(tenant_a: Tenant, tenant_b: Tenant, user: User
         assert list(AuditEvent.objects.all()) == [mine]
 
 
-def test_audit_event_cannot_be_created_for_another_tenant(
-    tenant_a: Tenant, tenant_b: Tenant
-) -> None:
-    with tenant_context(tenant_a), pytest.raises(TenantMismatch):
-        AuditEvent(tenant=tenant_b, event_type="a.b").save()
+def test_save_base_cannot_forge_another_tenants_row(tenant_a: Tenant, tenant_b: Tenant) -> None:
+    with tenant_context(tenant_a):
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent(tenant_id=tenant_b.pk, event_type="forged.x").save_base(force_insert=True)
+        with _allow_write(), pytest.raises(TenantMismatch):  # even with the gate open
+            AuditEvent(tenant_id=tenant_b.pk, event_type="forged.x").save_base(force_insert=True)
+        with _allow_write(), pytest.raises(TenantMismatch):
+            AuditEvent(tenant=tenant_b, event_type="forged.x").save()
+    assert AuditEvent.objects.all_tenants().count() == 0
 
 
 def test_audit_queries_need_a_tenant() -> None:
@@ -372,43 +382,305 @@ def test_audit_queries_need_a_tenant() -> None:
         AuditEvent.objects.count()
 
 
-# ---- single entry point: only audit/ may build events ------------------------------------
+# ---- F2: writes only through record_event --------------------------------------------
+
+
+def test_direct_construction_paths_are_refused(tenant_a: Tenant, user: User) -> None:
+    with tenant_context(tenant_a):
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent(event_type="po.approved").save()
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent.objects.create(event_type="po.approved")
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent.objects.filter().create(event_type="po.approved", actor=user)
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent.objects.all().create(event_type="po.approved")
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent._default_manager.create(event_type="po.approved")
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent.objects.get_or_create(event_type="po.approved")
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent.objects.all_tenants().create(tenant=tenant_a, event_type="po.approved")
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent(event_type="x.y").save_base(force_insert=True)
+        with pytest.raises(AuditWriteForbidden):
+            apps.get_model("audit", "AuditEvent")(event_type="x.y").save()
+        existing = record_event(event_type="a.b", actor=None)
+        with pytest.raises(AuditWriteForbidden):
+            type(existing)(event_type="x.y").save()
+        with pytest.raises(AuditWriteForbidden):
+            existing.__class__(event_type="x.y").save()
+        assert AuditEvent.objects.count() == 1
+
+
+def test_write_gate_is_closed_after_record_event(tenant_a: Tenant) -> None:
+    with tenant_context(tenant_a):
+        record_event(event_type="a.b", actor=None)
+        with pytest.raises(AuditWriteForbidden):
+            AuditEvent(event_type="x.y").save()
+        with pytest.raises(InvalidAuditEvent), transaction.atomic():
+            record_event(event_type="BAD", actor=None)
+        with pytest.raises(AuditWriteForbidden):  # gate also closed after a failed call
+            AuditEvent(event_type="x.y").save()
+
+
+# Only these files may name AuditEvent outside audit/ and tests/; empty until a reader
+# (the S6-05 export) is added and reviewed.
+AUDIT_EVENT_ALLOWLIST: set[str] = set()
+CREATE_ATTRS = {"create", "get_or_create", "update_or_create", "bulk_create", "save_base"}
+
+
+def _chain_names(node: ast.AST) -> set[str]:
+    """Every name and attribute along a receiver chain like A.objects.filter().create."""
+    names: set[str] = set()
+    while True:
+        if isinstance(node, ast.Call):
+            node = node.func
+        elif isinstance(node, ast.Attribute):
+            names.add(node.attr)
+            node = node.value
+        elif isinstance(node, ast.Name):
+            names.add(node.id)
+            return names
+        else:
+            return names
+
+
+def _mentions_audit_event(tree: ast.AST) -> bool:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Name) and node.id == "AuditEvent":
+            return True
+        if isinstance(node, ast.Attribute) and node.attr == "AuditEvent":
+            return True
+        if isinstance(node, ast.alias) and node.name.split(".")[-1] == "AuditEvent":
+            return True
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if "AuditEvent" in node.value or node.value.lower().startswith("audit."):
+                return True
+    return False
 
 
 def _event_construction_offenders(source: str, rel: str) -> list[str]:
+    tree = ast.parse(source)
+    if not _mentions_audit_event(tree):
+        return []
     found: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call):
-            if isinstance(node.func, ast.Name) and node.func.id == "AuditEvent":
-                found.append(f"{rel}:{node.lineno} AuditEvent(...) constructed")
+    for node in ast.walk(tree):
+        if isinstance(node, ast.alias) and node.asname and node.name.endswith("AuditEvent"):
+            found.append(f"{rel}: AuditEvent imported under an alias")
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value.endswith("AuditEvent") or node.value.lower() == "audit.auditevent":
+                found.append(f"{rel}:{node.lineno} AuditEvent named as a string (get_model?)")
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "AuditEvent":
+            found.append(f"{rel}:{node.lineno} AuditEvent(...) constructed")
+        if isinstance(func, ast.Attribute):
+            if func.attr == "AuditEvent":
+                found.append(f"{rel}:{node.lineno} AuditEvent(...) via module attribute")
+            if func.attr == "save_base":
+                found.append(f"{rel}:{node.lineno} .save_base( in a file using AuditEvent")
+            if func.attr == "__class__":
+                found.append(f"{rel}:{node.lineno} .__class__(...) in a file using AuditEvent")
+            if func.attr in CREATE_ATTRS and "AuditEvent" in _chain_names(func.value):
+                found.append(f"{rel}:{node.lineno} AuditEvent...{func.attr}(")
         if (
-            isinstance(node, ast.Attribute)
-            and node.attr in {"create", "get_or_create", "bulk_create"}
-            and isinstance(node.value, ast.Attribute)
-            and node.value.attr == "objects"
-            and isinstance(node.value.value, ast.Name)
-            and node.value.value.id == "AuditEvent"
+            isinstance(func, ast.Call)
+            and isinstance(func.func, ast.Name)
+            and func.func.id == "type"
         ):
-            found.append(f"{rel}:{node.lineno} AuditEvent.objects.{node.attr}")
+            found.append(f"{rel}:{node.lineno} type(x)(...) in a file using AuditEvent")
+        if isinstance(func, ast.Call) and isinstance(func.func, ast.Attribute):
+            if func.func.attr == "get_model":
+                found.append(f"{rel}:{node.lineno} get_model(...)(...) in a file using AuditEvent")
     return found
 
 
 def test_only_audit_package_builds_events() -> None:
-    skip = {"tests", "migrations", ".venv", "__pycache__", "venv"}
+    """Second layer behind the runtime gate. Scans everything except audit/ and backend/tests/
+    (migrations and nested tests/ directories ARE scanned)."""
+    skip = {".venv", "venv", "__pycache__"}
     offenders: list[str] = []
     for path in BACKEND.rglob("*.py"):
-        parts = path.relative_to(BACKEND).parts
-        if skip & set(parts) or parts[0] == "audit":
+        rel = path.relative_to(BACKEND)
+        if skip & set(rel.parts) or rel.parts[0] in {"audit", "tests"}:
             continue
-        offenders += _event_construction_offenders(
-            path.read_text(encoding="utf-8"), path.relative_to(BACKEND).as_posix()
-        )
+        if rel.as_posix() in AUDIT_EVENT_ALLOWLIST:
+            continue
+        offenders += _event_construction_offenders(path.read_text(encoding="utf-8"), rel.as_posix())
     assert offenders == []
 
 
 @pytest.mark.parametrize(
     "snippet",
-    ["AuditEvent(event_type='a.b')", "AuditEvent.objects.create(event_type='a.b')"],
+    [
+        "AuditEvent(event_type='a.b')",
+        "AuditEvent.objects.create(event_type='a.b')",
+        "AuditEvent.objects.filter().create(event_type='a.b')",
+        "AuditEvent.objects.all().create(event_type='a.b')",
+        "AuditEvent._default_manager.create(event_type='a.b')",
+        "AuditEvent.objects.all_tenants().create(event_type='a.b')",
+        "AuditEvent.objects.bulk_create([])",
+        "from audit.models import AuditEvent as AE",
+        "import audit.models\naudit.models.AuditEvent(event_type='a.b')",
+        "apps.get_model('audit', 'AuditEvent')(event_type='a.b')",
+        "AuditEvent.save_base",
+        "ev = AuditEvent.objects.first()\ntype(ev)(event_type='a.b')",
+        "ev = AuditEvent.objects.first()\nev.__class__(event_type='a.b')",
+        "ev = AuditEvent.objects.first()\nev.save_base(force_insert=True)",
+        "m = apps.get_model('audit.AuditEvent')",
+    ],
 )
-def test_event_construction_ban_detects_offenders(snippet: str) -> None:
+def test_event_construction_ban_detects_evasions(snippet: str) -> None:
+    if snippet == "AuditEvent.save_base":  # attribute only, not a call: not an offender
+        assert _event_construction_offenders(snippet, "x.py") == []
+        return
     assert _event_construction_offenders(snippet, "x.py") != []
+
+
+def test_event_construction_ban_ignores_unrelated_code() -> None:
+    assert _event_construction_offenders("type(x)(1)\nWidget.objects.create()", "x.py") == []
+    assert _event_construction_offenders("AuditEvent.objects.filter(a=1).count()", "x.py") == []
+
+
+# ---- F3: actor and correlation id ----------------------------------------------------------
+
+
+def test_actor_must_be_a_saved_user_instance(tenant_a: Tenant, user: User) -> None:
+    class FakeActor:
+        pk = user.pk
+
+    with tenant_context(tenant_a):
+        with pytest.raises(InvalidAuditEvent):
+            record_event(event_type="a.b", actor=FakeActor())  # type: ignore[arg-type]
+        with pytest.raises(InvalidAuditEvent):
+            record_event(event_type="a.b", actor=AnonymousUser())  # type: ignore[arg-type]
+        with pytest.raises(InvalidAuditEvent):
+            record_event(event_type="a.b", actor=User(email="unsaved@example.com"))
+        wrong_model = Widget.objects.create(name="w")
+        with pytest.raises(InvalidAuditEvent):
+            record_event(event_type="a.b", actor=wrong_model)
+        assert record_event(event_type="a.b", actor=user).actor_id == user.pk
+
+
+@pytest.mark.parametrize(
+    "bad", ["", "x" * 65, "has space", "semi;colon", "new\nline", "\u00fcn\u00ef"]
+)
+def test_correlation_id_is_bounded(tenant_a: Tenant, bad: str) -> None:
+    with tenant_context(tenant_a):
+        with pytest.raises(InvalidAuditEvent):
+            record_event(event_type="a.b", actor=None, correlation_id=bad)
+        with correlation_scope(bad), pytest.raises(InvalidAuditEvent):
+            record_event(event_type="a.b", actor=None)
+        ok = "req_1.2:abc-" + "z" * 52
+        assert record_event(event_type="a.b", actor=None, correlation_id=ok).correlation_id == ok
+
+
+# ---- F5: SQLite INSERT OR REPLACE ------------------------------------------------------------
+
+
+@pytest.mark.skipif(IS_POSTGRES, reason="SQLite-only trigger")
+def test_sqlite_insert_or_replace_is_refused(event: AuditEvent) -> None:
+    table = AuditEvent._meta.db_table
+    with connection.cursor() as cur, pytest.raises(DatabaseError, match="append-only"):
+        with transaction.atomic():
+            cur.execute(
+                f"INSERT OR REPLACE INTO {table} (id, tenant_id, event_type, target_model, "  # noqa: S608
+                "target_id, payload, correlation_id, created_at) "
+                "SELECT id, tenant_id, 'x.y', '', '', '{}', '', created_at FROM " + table
+            )
+
+
+# ---- F1: guard on the real application role ----------------------------------------------------
+
+
+def test_check_passes_when_triggers_present_on_sqlite_or_flags_privileged_role() -> None:
+    problems = find_append_only_problems(connection)
+    if IS_POSTGRES:
+        # CI connects as a superuser: the guard must notice.
+        assert any("has UPDATE" in p for p in problems)
+    else:
+        assert problems == []
+
+
+def test_check_severity_follows_the_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake = ["role 'x' has UPDATE on audit_auditevent"]
+    monkeypatch.setattr("audit.checks.find_append_only_problems", lambda c: fake)
+    strict = audit_checks(require_restricted=True, connection=connection)
+    lenient = audit_checks(require_restricted=False, connection=connection)
+    assert [m.id for m in strict] == ["audit.E001"]
+    assert [m.id for m in lenient] == ["audit.W001"]
+    monkeypatch.setattr("audit.checks.find_append_only_problems", lambda c: [])
+    assert audit_checks(require_restricted=True, connection=connection) == []
+
+
+def test_registered_deploy_check_uses_the_setting(settings: Any) -> None:
+    settings.AUDIT_REQUIRE_RESTRICTED_ROLE = True
+    ids = [m.id for m in check_audit_append_only()]
+    assert ids == (["audit.E001"] if IS_POSTGRES else [])
+    settings.AUDIT_REQUIRE_RESTRICTED_ROLE = False
+    ids = [m.id for m in check_audit_append_only()]
+    assert ids == (["audit.W001"] if IS_POSTGRES else [])
+
+
+def test_setting_defaults_to_required_when_debug_is_off() -> None:
+    code = (
+        "import os; os.environ.pop('AUDIT_REQUIRE_RESTRICTED_ROLE', None); "
+        "os.environ['DJANGO_DEBUG']='0'; os.environ['DJANGO_SECRET_KEY']='x'; "
+        "import config.settings as s; print(s.AUDIT_REQUIRE_RESTRICTED_ROLE)"
+    )
+    out = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code], cwd=BACKEND, capture_output=True, text=True, check=True
+    )
+    assert out.stdout.strip() == "True"
+
+
+@pytest.mark.skipif(not IS_POSTGRES, reason="Role privileges exist only on Postgres; runs in CI.")
+def test_guard_passes_as_restricted_role_and_fails_as_superuser(event: AuditEvent) -> None:
+    table = AuditEvent._meta.db_table
+    role = "audit_guard_test_role"
+    with connection.cursor() as cur:
+        cur.execute("SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user")
+        row = cur.fetchone()
+        assert row is not None and row[0], "test DB user must be allowed to CREATE ROLE"
+        cur.execute(f"CREATE ROLE {role} NOLOGIN")
+        cur.execute(f"GRANT SELECT, INSERT ON {table} TO {role}")
+        cur.execute("SELECT current_user")
+        owner = cur.fetchone()
+        assert owner is not None
+
+        # as the connecting (super)user: privileges present, guard reports them
+        as_super = find_append_only_problems(connection)
+        assert {"has UPDATE", "has DELETE", "has TRUNCATE"} <= {
+            " ".join(p.split()[2:4]) for p in as_super
+        }
+        assert [m.id for m in audit_checks(require_restricted=True, connection=connection)] == [
+            "audit.E001"
+        ]
+
+        # as the restricted role: no problems, triggers enabled
+        cur.execute(f"SET ROLE {role}")
+        try:
+            assert find_append_only_problems(connection) == []
+            assert audit_checks(require_restricted=True, connection=connection) == []
+        finally:
+            cur.execute("RESET ROLE")
+
+        # a disabled trigger or replica mode is reported even for the restricted role
+        cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        cur.execute(f"ALTER TABLE {table} DISABLE TRIGGER audit_auditevent_no_update_delete")
+        cur.execute(f"SET ROLE {role}")
+        try:
+            problems = find_append_only_problems(connection)
+            assert any("no_update_delete is not enabled" in p for p in problems)
+        finally:
+            cur.execute("RESET ROLE")
+        cur.execute(f"ALTER TABLE {table} ENABLE TRIGGER audit_auditevent_no_update_delete")
+        cur.execute("SET session_replication_role = replica")
+        try:
+            assert any(
+                "session_replication_role" in p for p in find_append_only_problems(connection)
+            )
+        finally:
+            cur.execute("SET session_replication_role = origin")

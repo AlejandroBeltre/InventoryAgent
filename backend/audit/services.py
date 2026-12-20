@@ -33,17 +33,19 @@ import re
 from collections.abc import Collection, Mapping
 from typing import Any
 
+from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AbstractBaseUser
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import connection, models
 from tenants.context import get_current_tenant
 from tenants.exceptions import TenantMismatch
 
-from .context import get_correlation_id
+from .context import _allow_write, get_correlation_id
 from .exceptions import AuditNotInTransaction, InvalidAuditEvent
 from .models import AuditEvent
 
 EVENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
+CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 ALWAYS_EXCLUDED_FIELDS = frozenset({"password"})
 _encoder = DjangoJSONEncoder()
 
@@ -63,8 +65,12 @@ def record_event(
         raise AuditNotInTransaction(
             "record_event() must run inside transaction.atomic(), together with the mutation."
         )
-    if actor is not None and not getattr(actor, "pk", None):
-        raise InvalidAuditEvent("actor must be a saved user, or None for a system action.")
+    if actor is not None and not (
+        isinstance(actor, get_user_model()) and not actor._state.adding and actor.pk is not None
+    ):
+        raise InvalidAuditEvent(
+            "actor must be a saved instance of the user model, or None for a system action."
+        )
     data = dict(payload) if payload is not None else {}
     try:
         _encoder.encode(data)
@@ -87,6 +93,8 @@ def record_event(
         target_id = str(target.pk)
 
     cid = correlation_id if correlation_id is not None else get_correlation_id()
+    if cid is not None and not CORRELATION_ID_RE.match(cid):
+        raise InvalidAuditEvent("correlation_id must be 1-64 characters of [A-Za-z0-9._:-].")
     event = AuditEvent(
         actor_id=actor.pk if actor is not None else None,
         event_type=event_type,
@@ -95,7 +103,8 @@ def record_event(
         payload=data,
         correlation_id=cid or "",
     )
-    event.save()
+    with _allow_write():
+        event.save()
     return event
 
 
