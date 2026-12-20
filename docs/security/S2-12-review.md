@@ -118,3 +118,36 @@ Checked: the positive step overrides `DATABASE_URL` at step level with the app U
 3. F3 transaction (or exclusion of audit tables from the broad grant).
 4. F5 `REVOKE CREATE ON SCHEMA public FROM PUBLIC` and a PostgreSQL 15 or later requirement; F4 and F10 runbook text; F9 CI tightening (recommended).
 Non-blocking, track: F6 to F8, F11, S2-17 items above.
+
+---
+
+# Re-review (PR head 407f074, against first review head 700e16c)
+
+## Verdict: APPROVED. No blocking findings remain. CI on the PR head is green (backend, engine, frontend all pass).
+
+Re-tested on a throwaway postgres:16-alpine (port 55460, removed afterwards), with the PR head scripts:
+- Unlisted `platform_audit_log` table: script aborts at the DO block ("audit table(s) not in append_only_tables"), and because it is one transaction the app role ended with no privileges on `other` or `audit_auditevent` (nothing half-applied).
+- After dropping the probe: rc 0. After creating `audit_platformauditevent`: rc 0 and the app role has SELECT and INSERT only (UPDATE, DELETE, TRUNCATE false). App role has no CREATE on schema public.
+
+| Finding | Status | Notes |
+|---|---|---|
+| F1 owner URL in api/worker | Fixed | Runbook rule (lines 19-26), step 2 "Do NOT set OWNER_DATABASE_URL", owner URL only on a separate one-shot migrate service (step 3). I found no remaining path: no pre-deploy command on api, start command (step 4) uses the app URL only, compose api/worker use the app URL. Residual, human: the one-shot service must really be separate in Railway, and its variables must not be shared (Railway shared variables or a reference variable would reintroduce the owner URL on api). Add that sentence to the runbook as a follow-up (non-blocking). |
+| F2 unlisted audit table | Fixed | DO block fail closed, tested above, CI probe step. The check is name based (`%audit%`), so a differently named append-only table is not covered. The `checks.py` generalisation stays assigned to S2-17 and must land before S2-17 merges. |
+| F3 transaction | Fixed | Single BEGIN/COMMIT with `\gexec` inside, verified rollback. |
+| F4 verification queries | Fixed | Runbook step 5. The superuser fact itself is human-only. |
+| F5 CREATE on public | Fixed | `REVOKE CREATE ON SCHEMA public FROM PUBLIC` and from the app role, PG15+ stated. Database-level TEMP/CONNECT unchanged (INFO, F6). |
+| F9 CI | Mostly fixed | The new step runs UPDATE, DELETE and TRUNCATE as the app URL and requires `permission denied` (a trigger refusal would not match, so it is not vacuous), plus a SELECT. Remaining, LOW, optional: (a) the probe step passes if the grants script fails for any reason, not only the guard; add `grep -q "not in append_only_tables"` on its output. (b) the owner negative control still greps only `audit\.E001`. (c) no CI assertion that the app role can INSERT. None blocks, because the scripts and the check were verified directly above. |
+| F10 | Fixed | Dev-only header in the create-role SQL, db port bound to 127.0.0.1. |
+| F11 | Fixed (docs) | Start-time check and rollback and role cut-off steps in the runbook. The start-command check needs a Dockerfile or start command change outside S2-12. |
+
+## Still open, not blocking S2-12
+
+1. S2-17 (backend-dev): `checks.py` iterates the same append-only list and checks privileges and both triggers per table, plus a test that parses the list in `db-grants.sql` against the model tables. Mandatory before S2-17 merges.
+2. infra, before the first Railway deploy: image with `psql` and the scripts for the migrate service, and the start-command check.
+3. Optional hardening: the three F9 CI tweaks above, and the runbook sentence about not sharing variables across Railway services.
+
+## Human-only
+1. Create the separate one-shot migrate service in Railway and keep `OWNER_DATABASE_URL` off api and worker (including shared or referenced variables).
+2. Create the Railway app role with a strong password, set `DATABASE_URL`, `OWNER_DATABASE_URL`, `APP_ROLE_NAME`; never commit them.
+3. Confirm the Railway PostgreSQL major version is 15 or later and whether the owner is a superuser; run the runbook step 5 queries and record the output.
+4. Never set `AUDIT_REQUIRE_RESTRICTED_ROLE=0` in production. Merge decision on PR #13.
