@@ -41,6 +41,7 @@ from django.db import connection, models
 from tenants.context import get_current_tenant
 from tenants.exceptions import TenantMismatch
 
+from . import payloads
 from .context import _allow_platform_write, _allow_write, get_correlation_id
 from .exceptions import AuditNotInTransaction, InvalidAuditEvent
 from .models import AuditEvent, PlatformAuditEvent
@@ -275,10 +276,10 @@ def record_platform_event(
       deep (also enforced by record_event). The log is irreversible, so a secret written
       here stays in every backup. A TRIPWIRE refuses secret-looking keys (normalised; ASCII
       only) and secret-shaped string values (bearer/JWT/private key/URL credentials/long
-      hex or base64). It is NOT a guarantee. REQUIREMENT for the first caller: a per-event-
-      type payload allowlist (event_type -> permitted keys), values built server-side, never
-      a request body or snapshot(user). Prefer ids over personal data: payloads can never
-      be erased.
+      hex or base64). It is NOT a guarantee. The HARD control is the per-event-type payload
+      allowlist in audit.payloads (S2-01): an unlisted event type, or a payload whose keys are
+      not exactly the listed ones, is refused. Values are built server-side, never a request
+      body or snapshot(user). Prefer ids over personal data: payloads can never be erased.
     * `correlation_id` is 1-64 characters of [A-Za-z0-9._:-]; defaults to the correlation
       scope.
     """
@@ -286,6 +287,7 @@ def record_platform_event(
     _require_atomic("record_platform_event()")
     _validate_actor(actor)
     data = _json_payload(payload)
+    payloads.enforce(event_type, data)
     try:
         problems = _secret_problems(data)
     except RecursionError as exc:  # safety net; depth is capped before this runs

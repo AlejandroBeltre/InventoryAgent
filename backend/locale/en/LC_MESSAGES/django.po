@@ -1,0 +1,64 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: inventory-backend\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: en\n"
+
+msgid "The request is invalid."
+msgstr "The request is invalid."
+
+msgid "The access token has expired."
+msgstr "The access token has expired."
+
+msgid "The access token is not valid."
+msgstr "The access token is not valid."
+
+msgid "Your account has no active organisation."
+msgstr "Your account has no active organisation."
+
+msgid "Enter a valid email address."
+msgstr "Enter a valid email address."
+
+msgid "Too many failed attempts. Try again later."
+msgstr "Too many failed attempts. Try again later."
+
+msgid "Too many requests. Try again later."
+msgstr "Too many requests. Try again later."
+
+msgid "The new password does not meet the requirements."
+msgstr "The new password does not meet the requirements."
+
+msgid "The email or password is not correct."
+msgstr "The email or password is not correct."
+
+msgid "This request is not allowed from this origin."
+msgstr "This request is not allowed from this origin."
+
+msgid "There is no refresh token."
+msgstr "There is no refresh token."
+
+msgid "This refresh token was already used. Sign in again."
+msgstr "This refresh token was already used. Sign in again."
+
+msgid "The refresh token has expired. Sign in again."
+msgstr "The refresh token has expired. Sign in again."
+
+msgid "The refresh token is not valid. Sign in again."
+msgstr "The refresh token is not valid. Sign in again."
+
+msgid "The current password is not correct."
+msgstr "The current password is not correct."
+
+msgid "The new password must differ from the current one."
+msgstr "The new password must differ from the current one."
+
+msgid "Reset your password"
+msgstr "Reset your password"
+
+msgid "We received a request to reset your password. Open this link to choose a new one: %(url)s\n\nThe link works once and expires in %(minutes)d minutes. If you did not ask for this, you can ignore this message."
+msgstr "We received a request to reset your password. Open this link to choose a new one: %(url)s\n\nThe link works once and expires in %(minutes)d minutes. If you did not ask for this, you can ignore this message."
+
+msgid "This password reset link is not valid or has expired."
+msgstr "This password reset link is not valid or has expired."
+

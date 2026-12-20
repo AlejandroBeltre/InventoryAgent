@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from accounts import tokens
 from accounts.models import User
 from accounts.roles import Role
 from catalog.models import Item, Location, Supplier
@@ -41,7 +42,21 @@ class World:
 
     @staticmethod
     def client_for(user: User) -> APIClient:
-        """A client logged in through the session, so TenantMiddleware runs."""
+        """A client that authenticates with a real JWT access token (S2-01).
+
+        Django's own request.user stays anonymous, so TenantMiddleware sets no tenant: the
+        tenant comes from the DRF authentication hook (tenants.api), exactly as in production.
+        """
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens.issue_token_pair(user).access}")
+        return client
+
+    @staticmethod
+    def session_client_for(user: User) -> APIClient:
+        """A client logged in through a Django session, so TenantMiddleware runs.
+
+        Production has no session login; this exists to keep testing the middleware path.
+        """
         client = APIClient()
         client.force_login(user)
         return client

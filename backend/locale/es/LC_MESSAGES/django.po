@@ -1,0 +1,64 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: inventory-backend\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: es\n"
+
+msgid "The request is invalid."
+msgstr "La solicitud no es válida."
+
+msgid "The access token has expired."
+msgstr "El token de acceso ha caducado."
+
+msgid "The access token is not valid."
+msgstr "El token de acceso no es válido."
+
+msgid "Your account has no active organisation."
+msgstr "Tu cuenta no tiene ninguna organización activa."
+
+msgid "Enter a valid email address."
+msgstr "Introduce una dirección de correo electrónico válida."
+
+msgid "Too many failed attempts. Try again later."
+msgstr "Demasiados intentos fallidos. Inténtalo de nuevo más tarde."
+
+msgid "Too many requests. Try again later."
+msgstr "Demasiadas solicitudes. Inténtalo de nuevo más tarde."
+
+msgid "The new password does not meet the requirements."
+msgstr "La nueva contraseña no cumple los requisitos."
+
+msgid "The email or password is not correct."
+msgstr "El correo electrónico o la contraseña no son correctos."
+
+msgid "This request is not allowed from this origin."
+msgstr "Esta solicitud no está permitida desde este origen."
+
+msgid "There is no refresh token."
+msgstr "No hay ningún token de renovación."
+
+msgid "This refresh token was already used. Sign in again."
+msgstr "Este token de renovación ya se usó. Inicia sesión de nuevo."
+
+msgid "The refresh token has expired. Sign in again."
+msgstr "El token de renovación ha caducado. Inicia sesión de nuevo."
+
+msgid "The refresh token is not valid. Sign in again."
+msgstr "El token de renovación no es válido. Inicia sesión de nuevo."
+
+msgid "The current password is not correct."
+msgstr "La contraseña actual no es correcta."
+
+msgid "The new password must differ from the current one."
+msgstr "La nueva contraseña debe ser distinta de la actual."
+
+msgid "Reset your password"
+msgstr "Restablece tu contraseña"
+
+msgid "We received a request to reset your password. Open this link to choose a new one: %(url)s\n\nThe link works once and expires in %(minutes)d minutes. If you did not ask for this, you can ignore this message."
+msgstr "Hemos recibido una solicitud para restablecer tu contraseña. Abre este enlace para elegir una nueva: %(url)s\n\nEl enlace solo funciona una vez y caduca en %(minutes)d minutos. Si no lo solicitaste, puedes ignorar este mensaje."
+
+msgid "This password reset link is not valid or has expired."
+msgstr "Este enlace para restablecer la contraseña no es válido o ha caducado."
+
