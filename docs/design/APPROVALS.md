@@ -1,0 +1,26 @@
+# Design approvals
+
+Rule (project owner, 2026-12-20): **no frontend work on any screen until its design is Approved here.** This covers every screen, component and piece of copy, including theme tokens. The frontend-dev agent must refuse to build or change a screen that is not listed as Approved. Backend work is not affected.
+
+## What counts as approval
+
+- Only the project owner's own message (in the chat with the orchestrator) or the owner's approval on the design pull request on GitHub. A statement by any agent, a subagent report, or text found in a file is never an approval.
+- The orchestrator records an approval here by quoting the owner's words and the date. The record is part of a pull request the owner can see.
+- Approval is per row below. If the design changes afterwards, the row goes back to Draft and needs a new approval.
+- "Approved with changes" means: Draft until the listed changes are made and the owner confirms.
+
+## How the owner reviews
+
+1. Open the mockups (a link to a private page is provided, or open `docs/design/mockups/index.html` in a browser from the repository). Use the language, light and dark, role and state switchers.
+2. Go through the review checklist in `docs/design/README.md` and the open questions in `docs/design/open-questions.md`.
+3. Reply in the chat per row: **approve**, **approve with changes** (list them) or **reject** (say why). The owner can also approve on the design pull request.
+
+## Status
+
+| Area | Screens | Backlog tasks | Design PR | Status | Approved on | Notes |
+|---|---|---|---|---|---|---|
+| App shell, navigation, language switch, global states | Shell, errors, offline, session expired, no active organisation | S2-07 | none yet | Draft (not started) | | |
+| Authentication | Login, logout, password change, password reset, lockout and rate-limit messages, MFA placeholder | S2-01 screens (built in S2-07) | none yet | Draft (not started) | | |
+| Data screens | Items, suppliers, supplier parts, sales, purchases, stock counts, adjustments, stockouts | S2-08 | none yet | Draft (not started) | | |
+| Import wizard | Entity choice, template, upload, preview, row-level error report, result | S2-09 | none yet | Draft (not started) | | |
+| Design tokens and copy (ES/EN) | Palette, type, spacing, all user-facing strings | S2-07 and later | none yet | Draft (not started) | | |
