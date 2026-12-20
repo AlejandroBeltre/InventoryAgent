@@ -3,14 +3,17 @@
 Every public function here runs inside one transaction and enforces, in this order:
 the current tenant context exists, the acting user is an active admin of that
 tenant (read from the database, never taken from arguments), then the specific
-guards. Each guard raises its own error from accounts.exceptions. Every change
-calls `_audit` inside the same transaction, so a change cannot be committed
-without its audit record.
+guards. Each guard raises its own error from accounts.exceptions.
 
-PHASE 1 STATE (S1-12): `_audit` raises NotImplementedError until it is wired to
-the audit app (task S1-10, `record_event`). That is deliberate: no membership
-write can succeed without an audit record, so nothing may call these functions in
-production before phase 2 replaces `_audit`. Tests replace it with a recorder.
+Audit (rule 5): each successful change records exactly one event through
+audit.services.record_event, inside the same transaction, with no try/except: if
+the event cannot be written the membership change is rolled back. Refused calls
+write nothing. Event types: membership.created, .bootstrapped, .role_changed,
+.risky_flag_changed, .deactivated, .reactivated, .removed.
+
+Call these functions OUTSIDE an outer transaction.atomic(): a deadlock aborts the
+whole outer transaction, so MembershipConflictError(retry_in_place=False) then means
+"roll back and start over", not "call again".
 """
 
 from __future__ import annotations
@@ -20,7 +23,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from django.db import IntegrityError, OperationalError, transaction
+from audit.services import diff_snapshots, record_event
+from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.models import Q
 from tenants.context import get_current_tenant
 from tenants.models import Tenant
@@ -28,43 +32,20 @@ from tenants.models import Tenant
 from ._write_guard import service_writes
 from .exceptions import (
     ActorNotAdminError,
+    ActorNotMemberError,
     BootstrapNotAllowedError,
     ElevatedFlagRoleError,
     InvalidRoleError,
     LastAdminError,
     MembershipConflictError,
     MembershipNotFoundError,
+    MissingActionError,
     NoChangeError,
     SelfChangeError,
     UserAlreadyMemberError,
 )
 from .models import Membership, User
 from .roles import Action, Role, role_allows
-
-
-@dataclass(frozen=True)
-class MembershipChange:
-    """What `_audit` receives for one change (before is None on creation)."""
-
-    event: str
-    tenant_id: int
-    actor_user_id: int | None
-    target_membership_id: int
-    target_user_id: int
-    before: dict[str, Any] | None
-    after: dict[str, Any]
-
-
-def _audit(change: MembershipChange) -> None:
-    """Record the change in the audit log. NOT WIRED YET (phase 2 of S1-12).
-
-    Fails loudly on purpose (rule 3): it must not be a silent no-op.
-    """
-    raise NotImplementedError(
-        "Membership audit wiring (S1-10 record_event) is not implemented yet; "
-        "membership changes are refused until it is."
-    )
-
 
 _RETRYABLE_SQLSTATES = {"40P01", "40001"}  # deadlock_detected, serialization_failure
 
@@ -74,13 +55,20 @@ def _service[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
 
     @functools.wraps(fn)
     def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        in_outer = connection.in_atomic_block
         try:
             with transaction.atomic():
                 return fn(*args, **kwargs)
         except OperationalError as exc:
             if getattr(exc.__cause__, "sqlstate", None) in _RETRYABLE_SQLSTATES:
                 raise MembershipConflictError(
-                    "Concurrent membership change; nothing was written, retry the call"
+                    "Concurrent membership change; nothing was written. "
+                    + (
+                        "Retry the call."
+                        if not in_outer
+                        else "The outer transaction is aborted: roll it back and start over."
+                    ),
+                    retry_in_place=not in_outer,
                 ) from exc
             raise
 
@@ -103,7 +91,7 @@ class _Locked:
         return self.target
 
 
-def _lock(actor: User, membership_id: int | None = None) -> _Locked:
+def _lock(actor: User, membership_id: int | None = None, *extra: Action) -> _Locked:
     """Re-read the actor, tenant and rows from the DB and lock them in ONE ordered pass.
 
     Nothing about the actor or tenant is taken from the in-memory objects: a stale
@@ -125,6 +113,9 @@ def _lock(actor: User, membership_id: int | None = None) -> _Locked:
     mine = next((r for r in rows if r.user_id == actor.pk), None)
     if mine is None or not mine.is_active or not role_allows(Role(mine.role), Action.MANAGE_USERS):
         raise ActorNotAdminError("The acting user is not an admin of the current tenant")
+    for action in extra:
+        if not role_allows(Role(mine.role), action):
+            raise MissingActionError(f"The acting user may not {action.value}")
     target = None
     if membership_id is not None:
         target = next((r for r in rows if r.pk == membership_id), None)
@@ -157,6 +148,36 @@ def _no_self(actor: User, target: Membership) -> None:
         raise SelfChangeError("A user cannot change their own role, flags or activation")
 
 
+def _record(
+    event: str,
+    actor: User | None,
+    target: Membership,
+    before: dict[str, Any] | None,
+    after: dict[str, Any],
+) -> None:
+    """Write the audit event for a change. Same transaction, no try/except.
+
+    The actor must be an active member of the current tenant (S1-10 review F10); the
+    payload holds role, flag and activation values only, never credentials.
+    """
+    if (
+        actor is not None
+        and not Membership.objects.filter(user_id=actor.pk, is_active=True).exists()
+    ):
+        raise ActorNotMemberError("The audit actor is not an active member of the current tenant")
+    record_event(
+        event_type=event,
+        actor=actor,
+        target=target,
+        payload={
+            "target_user_id": target.user_id,
+            "before": before,
+            "after": after,
+            "changes": diff_snapshots(before or {}, after),
+        },
+    )
+
+
 def _emit(
     event: str,
     actor: User | None,
@@ -164,17 +185,7 @@ def _emit(
     before: dict[str, Any] | None,
     after: dict[str, Any] | None = None,
 ) -> Membership:
-    _audit(
-        MembershipChange(
-            event=event,
-            tenant_id=target.tenant_id,
-            actor_user_id=actor.pk if actor is not None else None,
-            target_membership_id=target.pk,
-            target_user_id=target.user_id,
-            before=before,
-            after=_snapshot(target) if after is None else after,
-        )
-    )
+    _record(event, actor, target, before, _snapshot(target) if after is None else after)
     return target
 
 
@@ -215,7 +226,8 @@ def create_membership(
     *, actor: User, user: User, role: str, can_approve_risky: bool = False
 ) -> Membership:
     """Add `user` to the current tenant. The actor must be an admin of that tenant."""
-    locked = _lock(actor)
+    needs = (Action.MANAGE_APPROVAL_FLAGS,) if can_approve_risky else ()
+    locked = _lock(actor, None, *needs)
     if user.pk == locked.actor.user_id:
         raise SelfChangeError("A user cannot change their own role, flags or activation")
     return _create("membership.created", actor, user, role, can_approve_risky)
@@ -258,7 +270,7 @@ def change_role(*, actor: User, membership_id: int, role: str) -> Membership:
 
 @_service
 def set_can_approve_risky(*, actor: User, membership_id: int, value: bool) -> Membership:
-    target = _lock(actor, membership_id).require_target()
+    target = _lock(actor, membership_id, Action.MANAGE_APPROVAL_FLAGS).require_target()
     _no_self(actor, target)
     if target.can_approve_risky == value:
         raise NoChangeError("The flag already has this value")
@@ -302,9 +314,8 @@ def remove_membership(*, actor: User, membership_id: int) -> None:
     if target.role == Role.ADMIN.value and target.is_active:
         _guard_last_admin(target, locked.admins)
     before = _snapshot(target)
-    snapshot = Membership(
-        pk=target.pk, tenant_id=target.tenant_id, user_id=target.user_id, role=target.role
-    )
+    # The event needs the saved row as its target, so it is written first; both are in
+    # one transaction and roll back together.
+    _emit("membership.removed", actor, target, before, after={})
     with service_writes():
         target.delete()
-    _emit("membership.removed", actor, snapshot, before, after={})

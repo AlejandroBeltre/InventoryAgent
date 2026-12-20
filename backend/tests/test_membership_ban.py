@@ -79,6 +79,7 @@ ALLOWED_SERVICE_NAMES = {
     "set_can_approve_risky",
     "deactivate_membership",
     "reactivate_membership",
+    "remove_membership",
 }
 _USERISH = ("user", "request", "membership", "actor")
 
@@ -98,6 +99,9 @@ FILE_ALLOWLIST = {
     "config/settings.py",  # AUTH_USER_MODEL and TENANT_EXEMPT_MODELS are label strings
     "tenants/checks.py",  # system checks inspect every model's managers
     "tenants/models.py",  # FK validation resolves related models generically
+    "audit/models.py",  # append-only guards on its own model
+    "audit/services.py",  # generic snapshot and actor check on the user model
+    "manage.py",  # Django entry point
 }
 # The one public accessor outside code may call on a user object.
 ALLOWED_ATTRS = {"get_active_membership"}
@@ -105,7 +109,17 @@ ALLOWED_ATTRS = {"get_active_membership"}
 # Substring bans: any identifier, attribute, keyword or string containing this.
 _SUBSTRINGS = ("membership",)
 # Calls that reach the model class or write rows without the managers.
-_BANNED_CALL_NAMES = {"QuerySet", "import_module", "__import__", "importlib"}
+_BANNED_CALL_NAMES = {
+    "QuerySet",
+    "import_module",
+    "import_string",
+    "__import__",
+    "importlib",
+    "_queryset_class",
+    "__reduce__",
+    "__reduce_ex__",
+}
+_BANNED_MODULES = {"importlib", "sys", "inspect", "gc", "ctypes", "pickle"}
 _BANNED_META_ATTRS = {"model", "concrete_model", "related_objects", "related_model"}
 _DYNAMIC_ACCESS = {"getattr", "setattr", "delattr", "vars"}
 _MODEL_NAMES = BANNED_NAMES | {"User"}
@@ -126,6 +140,12 @@ def account_ban_offenders(source: str, rel: str) -> list[str]:
             first = scope.body[0] if scope.body else None
             if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
                 docstrings.add(id(first.value))
+    # `type(exc).__name__` (logging a class name) is the one harmless use of type(x).
+    type_name_ok = {
+        id(n.value)
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Attribute) and n.attr == "__name__" and isinstance(n.value, ast.Call)
+    }
     for node in ast.walk(tree):
         line = getattr(node, "lineno", 0)
         if id(node) in docstrings:
@@ -146,6 +166,8 @@ def account_ban_offenders(source: str, rel: str) -> list[str]:
                         continue
                     else:
                         found.append(f"{rel}:{line} imports {module}.{alias.name}")
+            elif module.split(".")[0] in _BANNED_MODULES:
+                found.append(f"{rel}:{line} imports {module}")
             elif "accounts" in names and module in {"", "."}:
                 found.append(f"{rel}:{line} relative import of accounts")
             for alias in node.names:
@@ -155,7 +177,7 @@ def account_ban_offenders(source: str, rel: str) -> list[str]:
             for alias in node.names:
                 if alias.name == "accounts" or alias.name.startswith("accounts."):
                     found.append(f"{rel}:{line} imports {alias.name}")
-                if alias.name == "importlib" or alias.name.startswith("importlib."):
+                if alias.name.split(".")[0] in _BANNED_MODULES:
                     found.append(f"{rel}:{line} imports {alias.name}")
         elif isinstance(node, ast.Name):
             if node.id in _MODEL_NAMES or node.id in _BANNED_CALL_NAMES:
@@ -165,6 +187,10 @@ def account_ban_offenders(source: str, rel: str) -> list[str]:
         elif isinstance(node, ast.Attribute):
             if node.attr in BANNED_ATTRS or node.attr in _BANNED_CALL_NAMES:
                 found.append(f"{rel}:{line} attribute .{node.attr}")
+            elif node.attr == "model" and not (
+                isinstance(node.value, ast.Name) and node.value.id == "self"
+            ):
+                found.append(f"{rel}:{line} attribute .model on a non-self object")
             elif node.attr in {"save_base", "_raw_delete", "_update", "_meta"}:
                 found.append(f"{rel}:{line} attribute .{node.attr}")
             elif node.attr not in ALLOWED_ATTRS and any(
@@ -182,10 +208,10 @@ def account_ban_offenders(source: str, rel: str) -> list[str]:
                 found.append(f"{rel}:{line} string {node.value!r}")
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             name = node.func.id
-            if name in {"type", "__import__"} and (
-                name == "__import__" or any(_mentions_userish(a) for a in node.args)
-            ):
-                found.append(f"{rel}:{line} {name}(...) on a user object")
+            if name == "__import__":
+                found.append(f"{rel}:{line} __import__(...)")
+            elif name == "type" and len(node.args) == 1 and id(node) not in type_name_ok:
+                found.append(f"{rel}:{line} type(x) outside accounts/")
             if name in _DYNAMIC_ACCESS and not (
                 len(node.args) >= 2
                 and isinstance(node.args[1], ast.Constant)
@@ -263,6 +289,19 @@ EVASIONS = [
     "from accounts.models import *",
     "Membership(user=u, role='admin')",
     "request.user.get_active_membership().own_access",
+    # S1-12 re-review R1/R2
+    "m = request.user.get_active_membership()\nC = type(m)\n"
+    "C.objects._queryset_class(C).update(role='x')",
+    "C.objects._queryset_class(C)",
+    "from django.utils.module_loading import import_string\n"
+    "import_string('acco' + 'unts.models.Memb' + 'ership')",
+    "import sys\nsys.modules['accounts.' + 'models']",
+    "from sys import modules",
+    "import inspect\ninspect.getmodule(m)",
+    "import gc\ngc.get_referrers(m)",
+    "qs.model.objects.all()",
+    "m.__reduce__()",
+    "type(m)",
     # S1-12 security review F4
     "from accounts.permissions import User\nUser.objects.all()",
     "Foo.objects.filter(user__memberships__role='admin')",
@@ -299,6 +338,8 @@ def test_ban_detects_evasion(snippet: str) -> None:
         "from accounts.roles import Action, Role",
         "m = request.user.get_active_membership()",
         "name = type(exc).__name__",
+        "from accounts.services import remove_membership",
+        "self.model.objects.all()",
     ],
 )
 def test_ban_allows_the_service_api(snippet: str) -> None:

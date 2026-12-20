@@ -157,7 +157,18 @@ _IMMUTABLE_FIELDS = frozenset({"tenant", "tenant_id", "user", "user_id"})
 
 
 class MembershipQuerySet(TenantQuerySet["Membership"]):
-    """Scoped queryset. Writes are service-only; tenant and user can never change."""
+    """Scoped queryset. Writes are service-only; tenant and user can never change.
+
+    A fresh queryset (no `query` passed) is filtered to the current tenant in
+    __init__, so every route that builds one, including
+    `Membership.objects._queryset_class(Membership)`, is scoped and raises
+    TenantContextMissing without a tenant. Clones pass their own query and keep it.
+    """
+
+    def __init__(self, model: Any = None, query: Any = None, *args: Any, **kwargs: Any) -> None:
+        super().__init__(model, query, *args, **kwargs)
+        if query is None:
+            self.query.add_q(models.Q(tenant_id=get_current_tenant().pk))
 
     def for_user(self, user: User) -> MembershipQuerySet:
         """The given user's membership within the current tenant."""
@@ -192,9 +203,10 @@ class MembershipQuerySet(TenantQuerySet["Membership"]):
 class MembershipManager(TenantManager["Membership"]):
     """Default manager: tenant-scoped, with the Membership queryset guards."""
 
+    _queryset_class = MembershipQuerySet
+
     def get_queryset(self) -> MembershipQuerySet:
-        tenant = get_current_tenant()
-        return MembershipQuerySet(self.model, using=self._db).filter(tenant_id=tenant.pk)
+        return MembershipQuerySet(self.model, using=self._db)
 
     def for_user(self, user: User) -> MembershipQuerySet:
         return self.get_queryset().for_user(user)

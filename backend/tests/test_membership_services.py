@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -10,6 +12,7 @@ from accounts import services
 from accounts._write_guard import service_writes
 from accounts.exceptions import (
     ActorNotAdminError,
+    ActorNotMemberError,
     BootstrapNotAllowedError,
     ElevatedFlagRoleError,
     InvalidRoleError,
@@ -19,22 +22,84 @@ from accounts.exceptions import (
     MembershipImmutableError,
     MembershipNotFoundError,
     MembershipWriteForbidden,
+    MissingActionError,
     NoChangeError,
     SelfChangeError,
     UserAlreadyMemberError,
     UserHasMembershipError,
 )
 from accounts.models import Membership, User
+from audit.models import AuditEvent
 from django.core.exceptions import FieldError
 from django.core.management import call_command
 from django.db import IntegrityError, OperationalError, connection, models, transaction
 from tenants.context import tenant_context
-from tenants.exceptions import TenantContextMissing, TenantScopingError
+from tenants.exceptions import TenantContextMissing, TenantMismatch, TenantScopingError
 from tenants.models import Tenant, TenantManager
 
 from tests.membership_helpers import member
 
 pytestmark = pytest.mark.django_db
+
+
+@dataclass(frozen=True)
+class Call:
+    """One real AuditEvent row, shaped for the assertions below."""
+
+    event: str
+    tenant_id: int
+    actor_user_id: int | None
+    target_membership_id: int
+    target_user_id: int
+    before: dict[str, Any] | None
+    after: dict[str, Any]
+    payload: dict[str, Any]
+
+
+class Trail:
+    """Audit events written since the last clear(), read from the real audit table."""
+
+    def __init__(self) -> None:
+        self.mark = 0
+
+    def _rows(self) -> list[Call]:
+        events = AuditEvent.objects.all_tenants().filter(id__gt=self.mark).order_by("id")
+        return [
+            Call(
+                e.event_type,
+                e.tenant_id,
+                e.actor_id,
+                int(e.target_id),
+                e.payload["target_user_id"],
+                e.payload["before"],
+                e.payload["after"],
+                e.payload,
+            )
+            for e in events
+        ]
+
+    def clear(self) -> None:
+        last = AuditEvent.objects.all_tenants().order_by("-id").first()
+        self.mark = last.pk if last else 0
+
+    def __iter__(self) -> Iterator[Call]:
+        return iter(self._rows())
+
+    def __len__(self) -> int:
+        return len(self._rows())
+
+    def __eq__(self, other: object) -> bool:
+        return self._rows() == other
+
+    def __getitem__(self, i: int) -> Call:
+        return self._rows()[i]
+
+
+@pytest.fixture
+def audit_calls() -> Trail:
+    trail = Trail()
+    trail.clear()
+    return trail
 
 
 @pytest.fixture
@@ -198,9 +263,7 @@ def org(ta: Tenant) -> dict[str, Any]:
     return out
 
 
-def test_create_membership_happy_path(
-    ta: Tenant, org: dict[str, Any], audit_calls: list[Any]
-) -> None:
+def test_create_membership_happy_path(ta: Tenant, org: dict[str, Any], audit_calls: Trail) -> None:
     newbie = user("new@x.com")
     audit_calls.clear()
     with tenant_context(ta):
@@ -249,7 +312,7 @@ def test_guard_raises_typed_error_and_writes_nothing(
     error: type[MembershipError],
     ta: Tenant,
     org: dict[str, Any],
-    audit_calls: list[Any],
+    audit_calls: Trail,
 ) -> None:
     with tenant_context(ta):
         flagged = member(user("fl@x.com"), ta, "approver", can_approve_risky=True)
@@ -337,7 +400,7 @@ def _state(tenant: Tenant) -> list[tuple[Any, ...]]:
 
 
 def test_state_changes_and_audit_payloads(
-    ta: Tenant, org: dict[str, Any], audit_calls: list[Any]
+    ta: Tenant, org: dict[str, Any], audit_calls: Trail
 ) -> None:
     admin = org["admin"]
     buyer_m, appr_m = org["m_buyer"], org["m_appr"]
@@ -356,7 +419,7 @@ def test_state_changes_and_audit_payloads(
         "membership.deactivated",
         "membership.reactivated",
     ]
-    assert audit_calls[0].before["role"] == "buyer"
+    assert audit_calls[0].before["role"] == "buyer"  # type: ignore[index]
     assert audit_calls[0].after["role"] == "viewer"
     assert {c.actor_user_id for c in audit_calls} == {admin.pk}
 
@@ -479,7 +542,7 @@ def test_services_fail_loudly_without_context(ta: Tenant, org: dict[str, Any]) -
         services.bootstrap_membership(user=user("n2@x.com"), role="admin")
 
 
-def test_bootstrap_only_creates_first_admin(ta: Tenant, tb: Tenant, audit_calls: list[Any]) -> None:
+def test_bootstrap_only_creates_first_admin(ta: Tenant, tb: Tenant, audit_calls: Trail) -> None:
     u = user("first@x.com")
     with tenant_context(ta):
         with pytest.raises(BootstrapNotAllowedError):
@@ -515,22 +578,6 @@ def test_bootstrap_still_checks_user_state(ta: Tenant) -> None:
     u, _ = mk("a1@x.com", ta, "viewer")
     with tenant_context(ta), pytest.raises(UserAlreadyMemberError):
         services.bootstrap_membership(user=u)
-
-
-def test_unwired_audit_hook_fails_loudly_and_rolls_back(ta: Tenant, real_audit_hook: None) -> None:
-    """Phase 1: no membership change can commit without an audit record."""
-    admin, _ = mk_raw_admin(ta)
-    newbie = user("n@x.com")
-    with tenant_context(ta), pytest.raises(NotImplementedError):
-        services.create_membership(actor=admin, user=newbie, role="viewer")
-    assert Membership.own_access.resolve_for(newbie) is None
-
-
-def mk_raw_admin(tenant: Tenant) -> tuple[User, Membership]:
-    from tests.membership_helpers import raw_member
-
-    u = user("root@x.com")
-    return u, raw_member(u, tenant, "admin")
 
 
 # ---- S1-12 security review fixes ---------------------------------------------------------
@@ -581,7 +628,7 @@ def test_user_without_membership_can_be_deleted_only_with_a_tenant_context(ta: T
 
 
 def test_remove_membership_guards_and_audit(
-    ta: Tenant, tb: Tenant, org: dict[str, Any], audit_calls: list[Any]
+    ta: Tenant, tb: Tenant, org: dict[str, Any], audit_calls: Trail
 ) -> None:
     _, other = mk("o@x.com", tb, "viewer")
     audit_calls.clear()
@@ -721,3 +768,182 @@ def test_db_trigger_blocks_tenant_and_user_change_in_raw_sql(ta: Tenant, tb: Ten
     with connection.cursor() as cur:  # an unrelated column still updates
         cur.execute("UPDATE accounts_membership SET is_active = %s WHERE id = %s", [False, m.pk])
     assert Membership.own_access.resolve_for(u).tenant_id == ta.pk  # type: ignore[union-attr]
+
+
+# ---- phase 2: audit events, flag action, queryset scope ------------------------------------
+
+
+def _run(op: str, org: dict[str, Any], ta: Tenant) -> None:
+    """One successful call per service function (inside the tenant context)."""
+    admin = org["admin"]
+    if op == "created":
+        services.create_membership(actor=admin, user=user("c@x.com"), role="viewer")
+    elif op == "role_changed":
+        services.change_role(actor=admin, membership_id=org["m_buyer"].pk, role="viewer")
+    elif op == "risky_flag_changed":
+        services.set_can_approve_risky(actor=admin, membership_id=org["m_appr"].pk, value=True)
+    elif op == "deactivated":
+        services.deactivate_membership(actor=admin, membership_id=org["m_buyer"].pk)
+    elif op == "reactivated":
+        with service_writes():
+            Membership.objects.filter(pk=org["m_buyer"].pk).update(is_active=False)
+        services.reactivate_membership(actor=admin, membership_id=org["m_buyer"].pk)
+    elif op == "removed":
+        services.remove_membership(actor=admin, membership_id=org["m_buyer"].pk)
+    elif op == "bootstrapped":
+        with service_writes():
+            Membership.objects.filter(role="admin").update(is_active=False)
+        services.bootstrap_membership(user=user("boot@x.com"))
+    else:
+        raise AssertionError(op)
+
+
+@pytest.mark.parametrize(
+    "op",
+    [
+        "created",
+        "role_changed",
+        "risky_flag_changed",
+        "deactivated",
+        "reactivated",
+        "removed",
+        "bootstrapped",
+    ],
+)
+def test_exactly_one_real_audit_event_per_success(
+    op: str, ta: Tenant, org: dict[str, Any], audit_calls: Trail
+) -> None:
+    with tenant_context(ta):
+        _run(op, org, ta)
+    events = [c for c in audit_calls if c.event == f"membership.{op}"]
+    assert len(events) == 1
+    event = events[0]
+    assert event.tenant_id == ta.pk
+    assert event.actor_user_id == (None if op == "bootstrapped" else org["admin"].pk)
+    stored = AuditEvent.objects.all_tenants().filter(event_type=f"membership.{op}").get()
+    assert stored.target_model == "accounts.Membership"
+    flat = repr(stored.payload).lower()
+    assert "password" not in flat and "@x.com" not in flat  # no secrets, no email
+    assert set(stored.payload) == {"target_user_id", "before", "after", "changes"}
+
+
+def test_event_payload_holds_the_diff(ta: Tenant, org: dict[str, Any]) -> None:
+    with tenant_context(ta):
+        services.change_role(actor=org["admin"], membership_id=org["m_buyer"].pk, role="viewer")
+    ev = AuditEvent.objects.all_tenants().get(event_type="membership.role_changed")
+    assert ev.payload["changes"] == {"role": {"old": "buyer", "new": "viewer"}}
+    assert ev.actor_id == org["admin"].pk
+
+
+@pytest.mark.parametrize("op", ["created", "role_changed", "removed", "deactivated"])
+def test_change_rolls_back_if_the_audit_event_fails(
+    op: str, ta: Tenant, org: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(**kwargs: Any) -> None:
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr(services, "record_event", boom)
+    before = _state(ta)
+    with tenant_context(ta), pytest.raises(RuntimeError):
+        _run(op, org, ta)
+    assert _state(ta) == before
+    assert AuditEvent.objects.all_tenants().count() == 0
+
+
+def test_audit_actor_must_be_an_active_member_of_the_current_tenant(
+    ta: Tenant, tb: Tenant, org: dict[str, Any]
+) -> None:
+    outsider, _ = mk("out@x.com", tb, "admin")
+    with tenant_context(ta):
+        target = Membership.objects.get(pk=org["m_buyer"].pk)
+        with pytest.raises(ActorNotMemberError):
+            services._record("membership.role_changed", outsider, target, {}, {})
+        with pytest.raises(ActorNotMemberError):
+            services._record("membership.role_changed", user("nm@x.com"), target, {}, {})
+    assert AuditEvent.objects.all_tenants().count() == 0
+
+
+def test_audit_target_of_another_tenant_is_refused(
+    ta: Tenant, tb: Tenant, org: dict[str, Any]
+) -> None:
+    _, foreign = mk("b@x.com", tb, "viewer")
+    with tenant_context(ta), pytest.raises(TenantMismatch):
+        services._record("membership.role_changed", org["admin"], foreign, {}, {})
+
+
+# ---- Action.MANAGE_APPROVAL_FLAGS (owner decision 2026-12-20) ---------------------------
+
+
+def test_only_admin_holds_manage_approval_flags() -> None:
+    from accounts.roles import ROLE_ACTIONS, Action, Role
+
+    holders = {r for r, acts in ROLE_ACTIONS.items() if Action.MANAGE_APPROVAL_FLAGS in acts}
+    assert holders == {Role.ADMIN}
+
+
+def test_flag_changes_need_the_distinct_action(
+    ta: Tenant, org: dict[str, Any], monkeypatch: pytest.MonkeyPatch, audit_calls: Trail
+) -> None:
+    """An admin who keeps MANAGE_USERS but loses the flag action cannot touch the flag."""
+    from accounts.roles import ROLE_ACTIONS, Action, Role
+
+    monkeypatch.setitem(
+        ROLE_ACTIONS, Role.ADMIN, ROLE_ACTIONS[Role.ADMIN] - {Action.MANAGE_APPROVAL_FLAGS}
+    )
+    audit_calls.clear()
+    with tenant_context(ta):
+        with pytest.raises(MissingActionError):
+            services.set_can_approve_risky(
+                actor=org["admin"], membership_id=org["m_appr"].pk, value=True
+            )
+        with pytest.raises(MissingActionError):
+            services.create_membership(
+                actor=org["admin"], user=user("n@x.com"), role="approver", can_approve_risky=True
+            )
+        # Everything that does not touch the flag still works.
+        services.create_membership(actor=org["admin"], user=user("n2@x.com"), role="approver")
+        services.change_role(actor=org["admin"], membership_id=org["m_buyer"].pk, role="viewer")
+    assert [c.event for c in audit_calls] == ["membership.created", "membership.role_changed"]
+
+
+# ---- R1: every route to a Membership queryset is scoped and guarded ------------------------
+
+
+def test_queryset_class_route_is_scoped_and_guarded(ta: Tenant, tb: Tenant) -> None:
+    _, ma = mk("a@x.com", ta, "admin")
+    mk("b@x.com", tb, "admin")
+    model = type(ma)
+    with pytest.raises(TenantContextMissing):
+        model.objects._queryset_class(model)
+    with tenant_context(ta):
+        qs = model.objects._queryset_class(model)
+        assert [m.pk for m in qs] == [ma.pk]
+        assert qs.count() == 1
+        with pytest.raises(MembershipWriteForbidden):
+            qs.update(role="viewer")
+        with pytest.raises(MembershipWriteForbidden):
+            qs.delete()
+        assert qs.filter(role="admin").count() == 1  # clones keep the scope
+
+
+# ---- R3: conflict error says whether an in-place retry is possible ------------------------
+
+
+def test_conflict_inside_outer_transaction_is_not_retryable_in_place(
+    ta: Tenant, org: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Cause(Exception):
+        sqlstate = "40P01"
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise OperationalError("db") from Cause()
+
+    monkeypatch.setattr(services, "_lock", boom)
+    with tenant_context(ta):
+        with pytest.raises(MembershipConflictError) as inside:  # the test txn is an outer atomic
+            services.change_role(actor=org["admin"], membership_id=org["m_buyer"].pk, role="viewer")
+        assert inside.value.retry_in_place is False
+        monkeypatch.setattr(services, "connection", SimpleNamespace(in_atomic_block=False))
+        with pytest.raises(MembershipConflictError) as outside:
+            services.change_role(actor=org["admin"], membership_id=org["m_buyer"].pk, role="viewer")
+        assert outside.value.retry_in_place is True
