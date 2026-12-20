@@ -106,6 +106,9 @@ FILE_ALLOWLIST = {
     "audit/models.py",  # append-only guards on its own model
     "audit/services.py",  # generic snapshot and actor check on the user model
     "manage.py",  # Django entry point
+    # S2-18: only parses args and calls accounts.services.bootstrap_first_admin; pinned by
+    # tests/test_bootstrap_command.py (imports, calls, no model access).
+    "accounts/management/commands/bootstrap_membership.py",
 }
 # The one public accessor outside code may call on a user object.
 ALLOWED_ATTRS = {"get_active_membership"}
@@ -141,7 +144,14 @@ _BANNED_CALL_NAMES = {
     "__dict__",
     "__getattribute__",
     "Manager",
+    # S2-18 (F1): reaching a management command (bootstrap_membership) by name building
+    "call_command",
+    "execute_from_command_line",
+    "ManagementUtility",
 }
+# S2-18 (F1): `django.core.management` (the module) may only be used by manage.py and the
+# management command files themselves. Tripwire, like the rest of this ban.
+_MANAGEMENT = "django.core.management"
 _BANNED_MODULES = {
     "importlib",
     "sys",
@@ -167,9 +177,44 @@ def _resolve_relative(rel: str, module: str | None, level: int) -> str:
     return ".".join([*base, *([module] if module else [])])
 
 
+def _may_use_management(rel: str) -> bool:
+    return rel == "manage.py" or "/management/commands/" in rel
+
+
+def _management_offenders(tree: ast.AST, rel: str) -> list[str]:
+    """Imports of django.core.management and string spellings of it or its entry points."""
+    found: list[str] = []
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            names = {a.name for a in node.names}
+            if module == _MANAGEMENT or module.startswith(_MANAGEMENT + "."):
+                found.append(f"{rel}:{line} imports {module}")
+            elif module == "django.core" and "management" in names:
+                found.append(f"{rel}:{line} imports django.core.management")
+            elif module == "django" and "core" in names:
+                found.append(f"{rel}:{line} imports django.core")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == _MANAGEMENT or alias.name.startswith(_MANAGEMENT + "."):
+                    found.append(f"{rel}:{line} imports {alias.name}")
+                elif alias.name == "django.core":
+                    found.append(f"{rel}:{line} imports django.core")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if _MANAGEMENT in node.value or node.value in _MANAGEMENT_NAMES:
+                found.append(f"{rel}:{line} string {node.value!r}")
+    return found
+
+
+_MANAGEMENT_NAMES = {"call_command", "execute_from_command_line", "ManagementUtility"}
+
+
 def account_ban_offenders(source: str, rel: str) -> list[str]:
     found: list[str] = []
     tree = ast.parse(source)
+    if not _may_use_management(rel):
+        found += _management_offenders(tree, rel)
     docstrings: set[int] = set()
     for scope in ast.walk(tree):
         if isinstance(scope, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
@@ -390,6 +435,44 @@ EVASIONS = [
     "from types import MethodType",
 ]
 
+# S2-18 (F1): reaching a management command from a view, including obfuscated forms.
+# Checked as a non-command file (core/views.py).
+MANAGEMENT_EVASIONS = [
+    'from django.core.management import call_command\ncall_command("x")',
+    'call_command("bootstrap_" + "member" + "ship", tenant="a", email="b")',
+    'import django.core.management as m\nm.call_command("x")',
+    "import django.core.management",
+    "from django.core import management\nmanagement.call_command('x')",
+    "from django.core import management as m",
+    "import django.core\ndjango.core.management.call_command('x')",
+    "from django import core\ncore.management",
+    "from django.core.management.base import BaseCommand",
+    "from django.core.management.commands import migrate",
+    "import django.core.management.commands.migrate as c",
+    "from django.core.management import execute_from_command_line",
+    "from django.core.management import ManagementUtility",
+    "import importlib\nimportlib.import_module('django.core.management')",
+    "import importlib\nimportlib.import_module('django.core.' + 'management')",
+    "getattr(mod, 'call_command')('x')",
+    "x = 'django.core.management'",
+    "mod.call_command('x')",
+    "mod.ManagementUtility(argv).execute()",
+]
+
+
+@pytest.mark.parametrize("snippet", MANAGEMENT_EVASIONS)
+def test_ban_detects_management_command_reach(snippet: str) -> None:
+    assert account_ban_offenders(snippet, "core/views.py") != [], snippet
+
+
+def test_management_ban_exempts_only_manage_py_and_command_files() -> None:
+    src = "from django.core.management import execute_from_command_line"
+    assert account_ban_offenders(src, "manage.py") == []
+    base = "from django.core.management.base import BaseCommand"
+    assert account_ban_offenders(base, "accounts/management/commands/x.py") == []
+    assert account_ban_offenders(base, "core/management_helpers.py") != []
+    assert account_ban_offenders(base, "core/views.py") != []
+
 
 @pytest.mark.parametrize("snippet", EVASIONS)
 def test_ban_detects_evasion(snippet: str) -> None:
@@ -416,6 +499,9 @@ def test_allowlisted_files_never_name_membership() -> None:
     for rel in FILE_ALLOWLIST:
         hits = account_ban_offenders((BACKEND / rel).read_text(encoding="utf-8"), rel)
         named = [
-            h for h in hits if "embership" in h and "accounts_membership_one_per_user" not in h
+            h
+            for h in hits
+            # the "<path>:<line> " prefix is the file's own name, not its content
+            if "embership" in h.removeprefix(rel) and "accounts_membership_one_per_user" not in h
         ]
         assert named == [], rel
