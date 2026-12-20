@@ -63,6 +63,16 @@ REST_FRAMEWORK = {
 }
 
 # Project-app models that are deliberately not tenant-owned (checked by tenants.E004).
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": f"django.contrib.auth.password_validation.{n}"}
+    for n in (
+        "UserAttributeSimilarityValidator",
+        "MinimumLengthValidator",
+        "CommonPasswordValidator",
+        "NumericPasswordValidator",
+    )
+]
+
 AUTH_USER_MODEL = "accounts.User"
 
 # User and Membership are looked up before any tenant context exists (the middleware
