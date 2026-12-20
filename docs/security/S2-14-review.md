@@ -48,3 +48,42 @@ File: `backend/Dockerfile:16` (`COPY backend/ ./`). `tests.db_reset` is importab
 - Human-only: none. The human merges, since this PR sits next to a Security-critical area.
 
 Re-review after F1 is fixed.
+
+---
+
+# Re-review of commit 30ec5f1 (F1, F2, F3 fixes)
+
+## Verdict: BLOCKED (F1 is only partly fixed; one new High-severity bypass of the new guard, N1)
+
+Scratch worktree at 30ec5f1 and a throwaway postgres:16-alpine on port 55463, both removed afterwards.
+
+## What now works
+- Exact settings module comparison (`!= "config.settings_test"`): `evil.settings_test` is refused (reproduced).
+- Direct `reset_test_database()` with no `django_db_setup` in the session: refused ("django_db_setup has not created a test database"). Reproduced against `DATABASE_URL=.../test_real`.
+- Setup done, then the connection name swapped to `test_real` by a test: refused when the recorded name differs. (Name swap tests that ran after a real setup refuse correctly.)
+- F2: `ResetRefused` at teardown now calls `pytest.exit` (diff reviewed). F3: comment added.
+- Verification still runs inside `reset_test_database` after migrate on every call, including the `finally` path, and failures there still `pytest.exit`. Existing 18 tests pass.
+- S2-17 second table: the reset drops every table in `public` and re-migrates, so `audit_platformauditevent` and its triggers are recreated by its migration. After PR #17 merges, `find_append_only_problems` covers both tables (`PROTECTED_TABLES`) and the post-reset check will fail loudly if either set of triggers is missing. Not testable on this branch (the table is not in it); re-confirm once #17 is merged by running `test_db_reset.py` on the merged tree.
+
+## N1 (High): the recorded name is not proof that Django created a test database; a transactional-only run wipes a `test_*` database
+File: `backend/tests/conftest.py` (`django_db_setup` override) and `backend/tests/db_reset.py` `register_created_test_database` (`_CREATED_TEST_DATABASES[alias] = connection.settings_dict["NAME"]`).
+Cause: pytest-django 4.14 `django_db_setup` sets up only the database aliases that the collected tests declare (`_get_databases_for_setup(request.session.items)`). Tests that request only `transactional_audit_db` (no `django_db` marker, no `db`) declare none, so Django creates no test database and does NOT rename the connection. The override then records the real configured name as "created".
+Reproduction (actual fixture, no direct call):
+1. Postgres with a database `test_real` holding a table `precious`.
+2. `DATABASE_URL=postgres://.../test_real pytest tests/test_db_reset.py::test_teardown_rebuilds_after_a_transactional_test_with_an_event`.
+3. The test passes and `precious` is gone: the real `test_real` was dropped and migrated over. With `DATABASE_URL=.../inventory` the same selection errors with `ResetRefused` (safe, but shows the fixture then has no test database at all).
+This is also the scenario the fix was meant to close (a `test_*` database Django did not create), so F1 is not closed. Exposure is a developer or CI misconfiguration (DATABASE_URL at a `test_*` database plus a run that selects only transactional tests, for example `-k` or a single file), but the damage is data loss and the guard claims to prevent it.
+Required fix (any one, preferably both):
+- Record the original configured name before setup (for example in a session fixture or `pytest_configure` reading `settings.DATABASES[alias]["NAME"]`), and in the override register only if the recorded name is `test_` + original (plus an xdist `_gwN` suffix, or the explicit `TEST["NAME"]`). If NAME is unchanged, raise instead of registering.
+- Make `transactional_audit_db` guarantee setup happened: raise `pytest.UsageError` unless the alias is in the registry, and ensure `_get_databases_for_setup` sees the alias (for example a collection hook that adds `pytest.mark.django_db`-equivalent databases for tests using the fixture, without the marker check clashing).
+- Add a regression test that runs a transactional-only pytest subprocess against a throwaway DB named `test_*` holding a sentinel table and asserts the sentinel survives or the run errors.
+
+## N2 (Low): other bypasses considered
+- Recorded value settable by a test or env var: only by editing `db_reset._CREATED_TEST_DATABASES` or `settings_dict` in test code; no environment variable influences it. Test-side tampering cannot be prevented. Accept.
+- xdist: each worker has its own session, so each records its own `test_*_gwN` name. Fine once N1 is fixed.
+- Settings module guard compares the live `settings.SETTINGS_MODULE`; `DJANGO_SETTINGS_MODULE=evil.settings_test` is now refused. Accept.
+- DATABASE_URL pointing at a leftover `test_<name>` from an earlier session: with the setup working, Django would create `test_test_<name>` (or with `--reuse-db` reuse it), so the reset touches only that; the N1 case above is the exception.
+
+## Assignment
+- `backend-dev`: N1 (blocking), regression test.
+- Human: none. Re-review after N1. F2, F3 closed. F4 accepted. F5 stays with `infra`.
