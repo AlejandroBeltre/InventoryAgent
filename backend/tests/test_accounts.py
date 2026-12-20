@@ -148,3 +148,41 @@ def test_membership_listing_is_tenant_scoped(two: dict[str, Tenant]) -> None:
     with tenant_context(two["a"]):
         emails = [m.user.email for m in Membership.objects.in_current_tenant()]
     assert emails == ["a@x.com"]
+
+
+# ---- security review fixes (F1 email, F4 passwords) --------------------------
+
+
+def test_bulk_create_case_variant_refused() -> None:
+    User.objects.bulk_create([User(email="a@x.com")])
+    with pytest.raises(IntegrityError), transaction.atomic():
+        User.objects.bulk_create([User(email="A@x.com")])  # bypasses save(): DB must refuse
+
+
+def test_unique_case_variants_cannot_coexist_via_update() -> None:
+    User.objects.create_user("a@x.com", "pw")
+    other = User.objects.create_user("b@x.com", "pw")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        User.objects.filter(pk=other.pk).update(email="A@X.com")
+
+
+@pytest.mark.parametrize("email", ["", "   ", "\t\n"])
+def test_blank_email_refused(email: str) -> None:
+    with pytest.raises(ValueError):
+        User.objects.create_user(email, "pw")
+    with pytest.raises(IntegrityError), transaction.atomic():
+        User.objects.bulk_create([User(email=email)])
+
+
+def test_create_user_strips_whitespace() -> None:
+    assert User.objects.create_user("  Ok@X.com ", "pw").email == "ok@x.com"
+
+
+def test_weak_passwords_rejected_by_validators() -> None:
+    from django.contrib.auth.password_validation import validate_password
+    from django.core.exceptions import ValidationError
+
+    for weak in ("password", "12345678", "short"):
+        with pytest.raises(ValidationError):
+            validate_password(weak)
+    validate_password("correct-horse-battery-staple-91")

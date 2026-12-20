@@ -188,6 +188,65 @@ def test_no_unscoped_call_sites_outside_allowlist() -> None:
     assert offenders == []
 
 
+# ---- S1-07 F2: Membership/User are unscoped, so only accounts/ may touch them ----
+
+ACCOUNT_MODELS = {"Membership", "User"}
+
+
+def _account_access_offenders(source: str, rel: str) -> list[str]:
+    """Direct use of the unscoped account models: `.objects`, `.memberships`, construction."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute):
+            base = node.value
+            if node.attr == "objects" and (
+                (isinstance(base, ast.Name) and base.id in ACCOUNT_MODELS)
+                or (
+                    isinstance(base, ast.Call)
+                    and isinstance(base.func, ast.Name)
+                    and base.func.id == "get_user_model"
+                )
+            ):
+                found.append(f"{rel}:{node.lineno} direct .objects on an account model")
+            if node.attr in {"memberships", "_default_manager", "_base_manager"} and (
+                node.attr == "memberships"
+                or (isinstance(base, ast.Name) and base.id in ACCOUNT_MODELS)
+            ):
+                found.append(f"{rel}:{node.lineno} .{node.attr}")
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Membership"
+        ):
+            found.append(f"{rel}:{node.lineno} Membership(...) constructed")
+    return found
+
+
+def test_account_models_only_used_inside_accounts_app() -> None:
+    """Outside accounts/, use user.get_active_membership() or in_current_tenant()."""
+    offenders: list[str] = []
+    for path in _production_sources():
+        rel = path.relative_to(BACKEND).as_posix()
+        if rel.startswith("accounts/"):
+            continue
+        offenders += _account_access_offenders(path.read_text(encoding="utf-8"), rel)
+    assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "Membership.objects.all()",
+        "User.objects.get(pk=1)",
+        "get_user_model().objects.all()",
+        "Membership(user=u, role='admin')",
+        "u.memberships.all()",
+    ],
+)
+def test_account_ban_detects_offenders(snippet: str) -> None:
+    assert _account_access_offenders(snippet, "x.py") != []
+
+
 # ---- F2: system checks ------------------------------------------------------
 
 

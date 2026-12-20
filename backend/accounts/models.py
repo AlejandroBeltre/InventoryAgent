@@ -16,6 +16,7 @@ from typing import Any
 
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.db import models
+from django.db.models.functions import Lower
 from tenants.context import get_current_tenant
 from tenants.models import Tenant
 
@@ -35,9 +36,10 @@ class UserManager(BaseUserManager["User"]):
     use_in_migrations = True
 
     def _create(self, email: str, password: str | None, **extra: Any) -> User:
+        email = (email or "").strip()
         if not email:
             raise ValueError("An email address is required")
-        user = self.model(email=self.normalize_email(email), **extra)
+        user = self.model(email=self.normalize_email(email).lower(), **extra)
         user.set_password(password)
         user.save(using=self._db)
         return user
@@ -76,6 +78,17 @@ class User(AbstractBaseUser, PermissionsMixin):
     EMAIL_FIELD = "email"
     REQUIRED_FIELDS: list[str] = []  # type: ignore[misc]
 
+    class Meta:
+        constraints = [
+            # unique=True is required by auth.E003; the Lower() constraint and the
+            # check below keep it case-insensitive even for bulk/queryset writes.
+            models.UniqueConstraint(Lower("email"), name="accounts_user_email_lower_unique"),
+            models.CheckConstraint(
+                condition=models.Q(email=Lower("email")) & models.Q(email__contains="@"),
+                name="accounts_user_email_lower_valid",
+            ),
+        ]
+
     def __str__(self) -> str:
         return self.email
 
@@ -92,7 +105,7 @@ class User(AbstractBaseUser, PermissionsMixin):
         """
         if not self.is_active:
             return None, DenialReason.USER_INACTIVE
-        membership = Membership.objects.select_related("tenant").filter(user_id=self.pk).first()
+        membership = Membership.objects.for_user(self).select_related("tenant").first()
         if membership is None:
             return None, DenialReason.NO_MEMBERSHIP
         if not membership.is_active:
@@ -116,6 +129,10 @@ class User(AbstractBaseUser, PermissionsMixin):
 
 
 class MembershipQuerySet(models.QuerySet["Membership"]):
+    def for_user(self, user: User) -> MembershipQuerySet:
+        """The given user's own memberships (the only lookup besides in_current_tenant)."""
+        return self.filter(user_id=user.pk)
+
     def in_current_tenant(self) -> MembershipQuerySet:
         """Memberships of the current tenant only. Raises TenantContextMissing without one."""
         return self.filter(tenant_id=get_current_tenant().pk)
