@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounts.models import Membership, User
+from accounts.models import User
 from accounts.permissions import (
     IsElevatedApprover,
     IsTenantAdmin,
@@ -21,6 +21,8 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 from rest_framework.views import APIView
 from tenants.context import tenant_context
 from tenants.models import Tenant
+
+from tests.membership_helpers import member
 
 pytestmark = pytest.mark.django_db
 
@@ -76,7 +78,7 @@ def tenants() -> tuple[Tenant, Tenant]:
 
 def _member(tenant: Tenant, role: Role, **kw: Any) -> User:
     user = User.objects.create_user(f"{role.value}{tenant.pk}{len(kw)}@x.com", "pw")
-    Membership.objects.create(user=user, tenant=tenant, role=role.value, **kw)
+    member(user, tenant, role.value, **kw)
     return user
 
 

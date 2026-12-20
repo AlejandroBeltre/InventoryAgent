@@ -65,9 +65,10 @@ def check_tenant_owned_model(model: type[models.Model]) -> list[CheckMessage]:
                     id="tenants.E003",
                 )
             )
+    global_ok = set(getattr(settings, "TENANT_GLOBAL_UNIQUE_CONSTRAINTS", []))
     for constraint in model._meta.constraints:
         if isinstance(constraint, models.UniqueConstraint) and "tenant" not in constraint.fields:
-            if not constraint.expressions:
+            if not constraint.expressions and constraint.name not in global_ok:
                 errors.append(
                     Error(
                         f"{label}: UniqueConstraint {constraint.name!r} must include 'tenant'.",
