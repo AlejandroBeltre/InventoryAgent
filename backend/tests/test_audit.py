@@ -106,7 +106,9 @@ def test_requires_tenant_context() -> None:
         record_event(event_type="a.b", actor=None)
 
 
-@pytest.mark.parametrize("bad", ["", "created", "Item.Created", "a..b", "a.b c", "x" * 101])
+@pytest.mark.parametrize(
+    "bad", ["", "created", "Item.Created", "a..b", "a.b c", "x" * 101, "a.b\n", "a.b\r\n", "\na.b"]
+)
 def test_rejects_bad_event_type(tenant_a: Tenant, bad: str) -> None:
     with tenant_context(tenant_a), pytest.raises(InvalidAuditEvent):
         record_event(event_type=bad, actor=None)
@@ -428,7 +430,13 @@ def test_write_gate_is_closed_after_record_event(tenant_a: Tenant) -> None:
 
 # Only these files may name AuditEvent outside audit/ and tests/; empty until a reader
 # (the S6-05 export) is added and reviewed.
+# Nothing is allowlisted. config/settings.py lists "audit.PlatformAuditEvent" in
+# TENANT_EXEMPT_MODELS: exactly that one string literal is blanked before the scan (every
+# other ban still applies to the file), and tests/test_platform_audit.py pins that it is the
+# only occurrence.
 AUDIT_EVENT_ALLOWLIST: set[str] = set()
+SETTINGS_LABEL_LITERAL = '"audit.PlatformAuditEvent"'
+EVENT_MODELS = ("AuditEvent", "PlatformAuditEvent")
 CREATE_ATTRS = {"create", "get_or_create", "update_or_create", "bulk_create", "save_base"}
 
 
@@ -450,11 +458,11 @@ def _chain_names(node: ast.AST) -> set[str]:
 
 def _mentions_audit_event(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id == "AuditEvent":
+        if isinstance(node, ast.Name) and node.id in EVENT_MODELS:
             return True
-        if isinstance(node, ast.Attribute) and node.attr == "AuditEvent":
+        if isinstance(node, ast.Attribute) and node.attr in EVENT_MODELS:
             return True
-        if isinstance(node, ast.alias) and node.name.split(".")[-1] == "AuditEvent":
+        if isinstance(node, ast.alias) and node.name.split(".")[-1] in EVENT_MODELS:
             return True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if "AuditEvent" in node.value or node.value.lower().startswith("audit."):
@@ -462,7 +470,14 @@ def _mentions_audit_event(tree: ast.AST) -> bool:
     return False
 
 
-PRIVATE_NAMES = {"_insert", "_do_insert", "_allow_write", "_write_allowed"}
+PRIVATE_NAMES = {
+    "_insert",
+    "_do_insert",
+    "_allow_write",
+    "_write_allowed",
+    "_allow_platform_write",
+    "_platform_write_allowed",
+}
 
 
 def _private_api_offenders(tree: ast.AST, rel: str) -> list[str]:
@@ -494,17 +509,17 @@ def _event_construction_offenders(source: str, rel: str) -> list[str]:
         return found
     for node in ast.walk(tree):
         if isinstance(node, ast.alias) and node.asname and node.name.endswith("AuditEvent"):
-            found.append(f"{rel}: AuditEvent imported under an alias")
+            found.append(f"{rel}: AuditEvent imported under an alias")  # also PlatformAuditEvent
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if node.value.endswith("AuditEvent") or node.value.lower() == "audit.auditevent":
                 found.append(f"{rel}:{node.lineno} AuditEvent named as a string (get_model?)")
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if isinstance(func, ast.Name) and func.id == "AuditEvent":
+        if isinstance(func, ast.Name) and func.id in EVENT_MODELS:
             found.append(f"{rel}:{node.lineno} AuditEvent(...) constructed")
         if isinstance(func, ast.Attribute):
-            if func.attr == "AuditEvent":
+            if func.attr in EVENT_MODELS:
                 found.append(f"{rel}:{node.lineno} AuditEvent(...) via module attribute")
             if func.attr == "deserialize":
                 found.append(f"{rel}:{node.lineno} deserialize( in a file using AuditEvent")
@@ -512,7 +527,7 @@ def _event_construction_offenders(source: str, rel: str) -> list[str]:
                 found.append(f"{rel}:{node.lineno} .save_base( in a file using AuditEvent")
             if func.attr == "__class__":
                 found.append(f"{rel}:{node.lineno} .__class__(...) in a file using AuditEvent")
-            if func.attr in CREATE_ATTRS and "AuditEvent" in _chain_names(func.value):
+            if func.attr in CREATE_ATTRS and set(EVENT_MODELS) & _chain_names(func.value):
                 found.append(f"{rel}:{node.lineno} AuditEvent...{func.attr}(")
         if (
             isinstance(func, ast.Call)
@@ -537,7 +552,11 @@ def test_only_audit_package_builds_events() -> None:
             continue
         if rel.as_posix() in AUDIT_EVENT_ALLOWLIST:
             continue
-        offenders += _event_construction_offenders(path.read_text(encoding="utf-8"), rel.as_posix())
+        source = path.read_text(encoding="utf-8")
+        if rel.as_posix() == "config/settings.py":
+            assert source.count(SETTINGS_LABEL_LITERAL) == 1
+            source = source.replace(SETTINGS_LABEL_LITERAL, '""')
+        offenders += _event_construction_offenders(source, rel.as_posix())
     assert offenders == []
 
 
@@ -568,6 +587,18 @@ def test_only_audit_package_builds_events() -> None:
         "with _allow_write():\n    pass",
         "from audit.context import _write_allowed",
         "x = AuditEvent\nfor o in serializers.deserialize('json', data):\n    o.save()",
+        "PlatformAuditEvent(event_type='a.b')",
+        "PlatformAuditEvent.objects.create(event_type='a.b')",
+        "PlatformAuditEvent.objects.filter().create(event_type='a.b')",
+        "PlatformAuditEvent._default_manager.create(event_type='a.b')",
+        "PlatformAuditEvent.objects.bulk_create([])",
+        "from audit.models import PlatformAuditEvent as P",
+        "import audit.models\naudit.models.PlatformAuditEvent(event_type='a.b')",
+        "apps.get_model('audit', 'PlatformAuditEvent')(event_type='a.b')",
+        "ev = PlatformAuditEvent.objects.first()\ntype(ev)(event_type='a.b')",
+        "ev = PlatformAuditEvent.objects.first()\nev.save_base(force_insert=True)",
+        "from audit.context import _allow_platform_write",
+        "from audit.context import _platform_write_allowed",
     ],
 )
 def test_event_construction_ban_detects_evasions(snippet: str) -> None:
@@ -604,7 +635,7 @@ def test_actor_must_be_a_saved_user_instance(tenant_a: Tenant, user: User) -> No
 
 
 @pytest.mark.parametrize(
-    "bad", ["", "x" * 65, "has space", "semi;colon", "new\nline", "\u00fcn\u00ef"]
+    "bad", ["", "x" * 65, "has space", "semi;colon", "new\nline", "ok\n", "\u00fcn\u00ef"]
 )
 def test_correlation_id_is_bounded(tenant_a: Tenant, bad: str) -> None:
     with tenant_context(tenant_a):
@@ -801,3 +832,20 @@ def test_guard_detects_column_level_update_grant(event: AuditEvent) -> None:
             ]
         finally:
             cur.execute("RESET ROLE")
+
+
+# ---- S2-17 F2: size and depth caps also apply to the tenant log -----------------------------
+
+
+def test_record_event_caps_payload_size_and_depth(tenant_a: Tenant) -> None:
+    deep: dict[str, Any] = {}
+    node = deep
+    for _ in range(50):
+        node["a"] = {}
+        node = node["a"]
+    with tenant_context(tenant_a):
+        with pytest.raises(InvalidAuditEvent, match="nested"):
+            record_event(event_type="a.b", actor=None, payload=deep)
+        with pytest.raises(InvalidAuditEvent, match="larger"):
+            record_event(event_type="a.b", actor=None, payload={"x": "y" * 20_000})
+        record_event(event_type="a.b", actor=None, payload={"x": "y" * 1000, "n": {"m": [1, 2]}})

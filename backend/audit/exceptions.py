@@ -22,3 +22,7 @@ class InvalidAuditEvent(AuditError):
 
 class AuditWriteForbidden(AuditError):
     """An AuditEvent insert was attempted outside audit.services.record_event()."""
+
+
+class PlatformAuditReadForbidden(AuditError):
+    """The platform audit log (no tenant) was read outside its single named read path."""
