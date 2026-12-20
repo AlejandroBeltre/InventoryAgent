@@ -47,10 +47,15 @@ def build_registry(*, include_leaky: bool = False) -> tuple[Registry, Allowlist]
 
 
 def token_routes_allowlisted(allowlist: Allowlist) -> Allowlist:
-    for name in ("token-guarded", "token-bare"):
+    views = {
+        "token-guarded": api.TokenWidgetsGuarded,
+        "token-bare": api.TokenWidgetsBare,
+        "token-bare-explicit": api.TokenWidgetsBareExplicit,
+        "token-forgot": api.TokenWidgetsForgotPermission,
+        "tenant-probe": api.TenantProbe,
+    }
+    for name, view in views.items():
         allowlist.allow(
-            name,
-            "Covered by the dedicated non-session auth test (F5).",
-            view=api.TokenWidgetsGuarded if name == "token-guarded" else api.TokenWidgetsBare,
+            name, "Covered by the dedicated non-session auth tests (F5, S2-01).", view=view
         )
     return allowlist

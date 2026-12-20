@@ -34,9 +34,11 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.locale.LocaleMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "accounts.middleware.UserLocaleMiddleware",
     "tenants.middleware.TenantMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
 ]
@@ -61,9 +63,109 @@ REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = REDIS_URL
 
+LOCALE_PATHS = [BASE_DIR / "locale"]
+
 REST_FRAMEWORK = {
-    "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework.authentication.SessionAuthentication"],
-    "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
+    # JWT bearer tokens only (S2-01, owner decision 2026-12-20). No session or cookie
+    # authentication on the API, so there is no CSRF surface on these endpoints.
+    "DEFAULT_AUTHENTICATION_CLASSES": ["accounts.authentication.JWTAuthentication"],
+    # Option B (owner decision 2026-12-20): the default requires an authenticated user with
+    # an active membership in the current tenant. A view that forgets its permission is
+    # refused with a 403, also under token authentication.
+    "DEFAULT_PERMISSION_CLASSES": ["accounts.permissions.TenantRequired"],
+    "EXCEPTION_HANDLER": "accounts.errors.api_exception_handler",
+}
+
+# ---- JWT (S2-01). Every value is a proposed default, not a decision: see the PR. ----------
+JWT_ACCESS_SECONDS = 10 * 60
+JWT_REFRESH_SECONDS = 8 * 60 * 60
+# A rotation chain (one login) cannot be extended past this, however often it is refreshed.
+JWT_REFRESH_FAMILY_MAX_SECONDS = 7 * 24 * 60 * 60
+JWT_LEEWAY_SECONDS = 5
+JWT_ISSUER = os.environ.get("JWT_ISSUER", "inventory-engine-api")
+JWT_AUDIENCE = os.environ.get("JWT_AUDIENCE", "inventory-engine-web")
+JWT_SIGNING_KEY_ID = os.environ.get("JWT_SIGNING_KEY_ID", "k1")
+JWT_SIGNING_KEY = os.environ.get("JWT_SIGNING_KEY", "")
+# Verify-only keys for rotation: JWT_PREVIOUS_SIGNING_KEYS="k0:oldkey,k_1:olderkey".
+JWT_PREVIOUS_SIGNING_KEYS = dict(
+    pair.split(":", 1)
+    for pair in os.environ.get("JWT_PREVIOUS_SIGNING_KEYS", "").split(",")
+    if pair.strip()
+)
+JWT_MIN_KEY_LENGTH = 32
+if DEBUG and not JWT_SIGNING_KEY:
+    JWT_SIGNING_KEY = "insecure-dev-only-jwt-signing-key-do-not-use"  # noqa: S105
+if not DEBUG:
+    if len(JWT_SIGNING_KEY) < JWT_MIN_KEY_LENGTH or len(set(JWT_SIGNING_KEY)) < 10:
+        raise RuntimeError(
+            "JWT_SIGNING_KEY must be set (at least 32 characters, random) when DJANGO_DEBUG is "
+            "not 1"
+        )
+    if JWT_SIGNING_KEY == SECRET_KEY:
+        raise RuntimeError("JWT_SIGNING_KEY must differ from DJANGO_SECRET_KEY")
+    if JWT_SIGNING_KEY_ID in JWT_PREVIOUS_SIGNING_KEYS or JWT_SIGNING_KEY in (
+        JWT_PREVIOUS_SIGNING_KEYS.values()
+    ):
+        raise RuntimeError("JWT_PREVIOUS_SIGNING_KEYS must not repeat the active key or its id")
+
+# Refresh token cookie: HttpOnly, SameSite=Strict, scoped to /api/auth/token/.
+AUTH_REFRESH_COOKIE_NAME = "refresh_token"
+AUTH_REFRESH_COOKIE_SECURE = not DEBUG
+AUTH_REFRESH_HEADER_META = "HTTP_X_AUTH_REFRESH"  # request header X-Auth-Refresh: 1
+AUTH_REFRESH_HEADER_VALUE = "1"
+AUTH_ALLOWED_ORIGINS = [o for o in os.environ.get("AUTH_ALLOWED_ORIGINS", "").split(",") if o]
+FRONTEND_BASE_URL = os.environ.get(
+    "FRONTEND_BASE_URL", "http://localhost:5173" if DEBUG else ""
+).rstrip("/")
+if DEBUG and not AUTH_ALLOWED_ORIGINS:
+    AUTH_ALLOWED_ORIGINS = ["http://localhost:5173"]
+if not DEBUG and not FRONTEND_BASE_URL:
+    raise RuntimeError("FRONTEND_BASE_URL must be set when DJANGO_DEBUG is not 1")
+
+# Rate limits and lockout (accounts.throttle; counters live in the database).
+AUTH_LOCKOUT_SECONDS = 15 * 60
+AUTH_THROTTLES = {
+    "login_ip": {"limit": 20, "window": 15 * 60},
+    "login_account": {"limit": 5, "window": 15 * 60},  # N failures, then AUTH_LOCKOUT_SECONDS
+    "pwchange_account": {"limit": 5, "window": 15 * 60},
+    "refresh_ip": {"limit": 60, "window": 15 * 60},
+    "reset_ip": {"limit": 10, "window": 60 * 60},
+    "reset_account": {"limit": 3, "window": 60 * 60},
+    "confirm_ip": {"limit": 20, "window": 60 * 60},
+}
+# How many trusted proxies sit in front of the app (0: use REMOTE_ADDR). A human sets this
+# for Railway after confirming the hop count; see the PR.
+AUTH_TRUSTED_PROXY_COUNT = int(os.environ.get("AUTH_TRUSTED_PROXY_COUNT", "0"))
+# Extension point after the password check (MFA, S2-02): dotted paths of hook(request, user).
+AUTH_POST_PASSWORD_HOOKS: list[str] = []
+
+# Password reset: the link works once (Django's token is bound to the password hash) and
+# expires after this many seconds. The email goes through Django's EMAIL_BACKEND; the
+# provider is the owner's choice and is NOT decided here.
+PASSWORD_RESET_TIMEOUT = 60 * 60
+PASSWORD_RESET_URL_TEMPLATE = (
+    FRONTEND_BASE_URL
+    + "/reset-password#uid={uid}&token={token}"  # fragment: never sent to a server
+)
+EMAIL_BACKEND = os.environ.get(
+    "EMAIL_BACKEND",
+    "django.core.mail.backends.console.EmailBackend"
+    if DEBUG
+    else "django.core.mail.backends.smtp.EmailBackend",
+)
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "localhost")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "25"))
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS", "0") == "1"
+DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL", "no-reply@localhost")
+
+# Views an authenticated user with NO active tenant may still call (S1-07 review F5):
+# exact URL names, each pinned to the code behind it. Nothing else is reachable.
+TENANT_OPTIONAL_VIEWS = {
+    "accounts:logout": "accounts.views.LogoutView",
+    "accounts:me": "accounts.views.MeView",
+    "accounts:password-change": "accounts.views.PasswordChangeView",
 }
 
 # Project-app models that are deliberately not tenant-owned (checked by tenants.E004).
@@ -82,7 +184,13 @@ AUTH_USER_MODEL = "accounts.User"
 # Models that are deliberately not tenant-owned. User is one account per person
 # (a user belongs to at most one tenant through Membership); Membership itself is
 # tenant-owned (S1-12), so it is no longer listed here.
-TENANT_EXEMPT_MODELS = ["tenants.Tenant", "accounts.User", "audit.PlatformAuditEvent"]
+TENANT_EXEMPT_MODELS = [
+    "tenants.Tenant",
+    "accounts.User",
+    "accounts.AuthThrottle",
+    "accounts.RefreshTokenRecord",
+    "audit.PlatformAuditEvent",
+]
 
 # Named UniqueConstraints that are deliberately global across tenants (tenants.E003
 # skips them). Each entry needs a written justification.

@@ -22,6 +22,7 @@ from tenants.exceptions import TenantScopingError
 from tenants.models import Tenant, TenantManager, TenantOwnedModel, TenantQuerySet
 
 from ._write_guard import require_service_write
+from .emails import InvalidEmailAddress, clean_email_address, normalize_email_address
 from .exceptions import MembershipImmutableError, MembershipWriteForbidden, UserHasMembershipError
 from .roles import Role
 
@@ -57,10 +58,11 @@ class UserManager(BaseUserManager["User"]):
         return UserQuerySet(self.model, using=self._db)
 
     def _create(self, email: str, password: str | None, **extra: Any) -> User:
-        email = (email or "").strip()
-        if not email:
-            raise ValueError("An email address is required")
-        user = self.model(email=self.normalize_email(email).lower(), **extra)
+        try:
+            email = clean_email_address(email or "")
+        except InvalidEmailAddress as exc:
+            raise ValueError(f"A valid email address is required ({exc.reason})") from exc
+        user = self.model(email=email, **extra)
         user.set_password(password)
         user.save(using=self._db)
         return user
@@ -78,7 +80,7 @@ class UserManager(BaseUserManager["User"]):
         return self._create(email, password, **extra)
 
     def get_by_natural_key(self, username: str | None) -> User:
-        return self.get(email__iexact=username)
+        return self.get(email=normalize_email_address(username or ""))
 
 
 class User(AbstractBaseUser, PermissionsMixin):
@@ -92,6 +94,14 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)
     date_joined = models.DateTimeField(auto_now_add=True)
+    # Access and refresh tokens issued before this moment are refused (password change or
+    # reset, "log out everywhere"). None means no cut-off has ever been set.
+    token_valid_after = models.DateTimeField(null=True, blank=True)
+    # FR-G5: Spanish or English, chosen per user. Keep in step with settings.LANGUAGES
+    # (a test pins it); a language change needs a migration, which is deliberate.
+    locale = models.CharField(
+        max_length=8, choices=[("en", "English"), ("es", "Español")], default="en"
+    )
 
     objects = UserManager()
 
@@ -114,8 +124,9 @@ class User(AbstractBaseUser, PermissionsMixin):
         return self.email
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        # Emails are stored lower-case so the unique constraint is case-insensitive.
-        self.email = self.email.strip().lower()
+        # Emails are stored in one normal form (NFKC, trimmed, lower-case) so the unique
+        # constraint is case-insensitive and lookups compare like with like.
+        self.email = normalize_email_address(self.email)
         super().save(*args, **kwargs)
 
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
@@ -302,3 +313,59 @@ class Membership(TenantOwnedModel):
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
         require_service_write("delete()")
         return super().delete(*args, **kwargs)
+
+
+class AuthThrottle(models.Model):
+    """Attempt counters for rate limiting and lockout (S2-01). Not tenant data.
+
+    One row per (scope, key). `key_hash` is a keyed HMAC of the identifier (an IP, an
+    email, a user id), never the identifier itself, so the table holds no addresses.
+    Kept in the database, not in the Django cache: the default cache is per-process,
+    and the Redis cache is not configured for Django. The database is shared by every
+    web process, survives restarts and needs no new infrastructure. Written only by
+    accounts.throttle, outside any surrounding transaction so counts survive a failed
+    request.
+    """
+
+    scope = models.CharField(max_length=32)
+    key_hash = models.CharField(max_length=64)
+    window_started_at = models.DateTimeField()
+    count = models.PositiveIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["scope", "key_hash"], name="accounts_throttle_unique")
+        ]
+        indexes = [models.Index(fields=["updated_at"], name="accounts_throttle_updated")]
+
+    def __str__(self) -> str:
+        return f"{self.scope}:{self.key_hash[:8]}"
+
+
+class RefreshTokenRecord(models.Model):
+    """One issued refresh token (and the access tokens minted with it share its `jti`).
+
+    Not tenant data. A family is the chain of tokens produced by one login through
+    rotation. `rotated_at` is set when the token is exchanged; presenting a rotated or
+    revoked token again is REUSE and revokes the whole family. Access tokens carry the
+    same `jti`, so revoking the record also ends the access tokens made with it at once.
+    The token strings themselves are never stored.
+    """
+
+    jti = models.CharField(max_length=32, unique=True)
+    family_id = models.CharField(max_length=32, db_index=True)
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="+")
+    issued_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    family_started_at = models.DateTimeField()
+    rotated_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_reason = models.CharField(max_length=40, blank=True, default="")
+
+    class Meta:
+        indexes = [models.Index(fields=["expires_at"], name="accounts_refresh_expires")]
+
+    def __str__(self) -> str:
+        return f"{self.family_id[:8]}/{self.jti[:8]}"
