@@ -67,6 +67,18 @@ class BootstrapNotAllowedError(MembershipError):
     """bootstrap_membership only creates the first admin of a tenant without an active admin."""
 
 
+class BootstrapRefused(MembershipError):
+    """The bootstrap command refused; `code` says why (machine-readable), nothing was written.
+
+    Codes: tenant_not_found, tenant_ambiguous, tenant_inactive, user_not_found,
+    user_inactive, tenant_administered, user_already_member, conflict.
+    """
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
 class MembershipConflictError(MembershipError):
     """Deadlock or serialization failure while changing memberships.
 

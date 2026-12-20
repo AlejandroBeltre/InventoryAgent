@@ -106,6 +106,9 @@ FILE_ALLOWLIST = {
     "audit/models.py",  # append-only guards on its own model
     "audit/services.py",  # generic snapshot and actor check on the user model
     "manage.py",  # Django entry point
+    # S2-18: only parses args and calls accounts.services.bootstrap_first_admin; pinned by
+    # tests/test_bootstrap_command.py (imports, calls, no model access).
+    "accounts/management/commands/bootstrap_membership.py",
 }
 # The one public accessor outside code may call on a user object.
 ALLOWED_ATTRS = {"get_active_membership"}
@@ -416,6 +419,9 @@ def test_allowlisted_files_never_name_membership() -> None:
     for rel in FILE_ALLOWLIST:
         hits = account_ban_offenders((BACKEND / rel).read_text(encoding="utf-8"), rel)
         named = [
-            h for h in hits if "embership" in h and "accounts_membership_one_per_user" not in h
+            h
+            for h in hits
+            # the "<path>:<line> " prefix is the file's own name, not its content
+            if "embership" in h.removeprefix(rel) and "accounts_membership_one_per_user" not in h
         ]
         assert named == [], rel

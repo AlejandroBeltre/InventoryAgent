@@ -23,10 +23,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from audit.models import AuditEvent
 from audit.services import diff_snapshots, record_event
 from django.db import IntegrityError, OperationalError, connection, transaction
 from django.db.models import Q
-from tenants.context import get_current_tenant
+from tenants.context import get_current_tenant, tenant_context
 from tenants.models import Tenant
 
 from ._write_guard import service_writes
@@ -34,6 +35,7 @@ from .exceptions import (
     ActorNotAdminError,
     ActorNotMemberError,
     BootstrapNotAllowedError,
+    BootstrapRefused,
     ElevatedFlagRoleError,
     InvalidRoleError,
     LastAdminError,
@@ -250,6 +252,113 @@ def bootstrap_membership(*, user: User, role: str = "admin") -> Membership:
     if Membership.objects.filter(role=Role.ADMIN.value, is_active=True).exists():
         raise BootstrapNotAllowedError("The tenant already has an active admin")
     return _create("membership.bootstrapped", None, user, role, False)
+
+
+@dataclass(frozen=True)
+class BootstrapReport:
+    """What bootstrap_first_admin did (or, with dry_run, would do). Never holds credentials."""
+
+    tenant_id: int
+    tenant_slug: str
+    user_id: int
+    dry_run: bool
+    membership_id: int | None  # None on a dry run: nothing was written
+    audit_event_id: int | None  # None on a dry run: nothing was written
+
+    def lines(self) -> list[str]:
+        """Human-readable output for the management command (labels live here)."""
+        written = "-" if self.dry_run else None
+        return [
+            f"mode: {'DRY RUN, nothing written' if self.dry_run else 'applied'}",
+            f"tenant: {self.tenant_slug} (id {self.tenant_id})",
+            f"user id: {self.user_id}",
+            f"membership id: {written or self.membership_id}",
+            f"audit event id: {written or self.audit_event_id}",
+            "role: admin",
+        ]
+
+
+def _find_tenant(ref: str) -> Tenant:
+    """Tenant by slug, or by numeric id. Tenant is the unscoped model; no all_tenants bypass."""
+    ref = (ref or "").strip()
+    if not ref:
+        raise BootstrapRefused("tenant_not_found", "A tenant slug or id is required")
+    by_slug = Tenant.objects.filter(slug=ref).first()
+    by_id = Tenant.objects.filter(pk=int(ref)).first() if ref.isascii() and ref.isdigit() else None
+    if by_slug is not None and by_id is not None and by_slug.pk != by_id.pk:
+        raise BootstrapRefused(
+            "tenant_ambiguous",
+            f"{ref!r} is the slug of tenant {by_slug.pk} and the id of tenant {by_id.pk}; "
+            "pass the slug of the one you mean.",
+        )
+    found = by_slug or by_id
+    if found is None:
+        raise BootstrapRefused("tenant_not_found", f"No tenant with slug or id {ref!r}")
+    return found
+
+
+def _find_user(email: str) -> User:
+    cleaned = (email or "").strip().lower()
+    user = User.objects.filter(email=cleaned).first() if cleaned else None
+    if user is None:
+        raise BootstrapRefused(
+            "user_not_found",
+            "No user with that email. This command does not create users.",
+        )
+    if not user.is_active:
+        raise BootstrapRefused("user_inactive", f"User {user.pk} is not active")
+    return user
+
+
+def _bootstrap_checked(tenant: Tenant, user: User) -> Membership:
+    """Run the service inside the tenant context; map its refusals to BootstrapRefused."""
+    try:
+        with tenant_context(tenant):
+            return bootstrap_membership(user=user)
+    except BootstrapNotAllowedError as exc:
+        raise BootstrapRefused(
+            "tenant_administered", f"Tenant {tenant.slug!r} already has an active admin"
+        ) from exc
+    except UserAlreadyMemberError as exc:
+        existing = Membership.own_access.resolve_for(user)
+        where = (
+            "this tenant"
+            if existing is not None and existing.tenant_id == tenant.pk
+            else "another tenant"
+        )
+        raise BootstrapRefused(
+            "user_already_member", f"User {user.pk} is already a member of {where}"
+        ) from exc
+    except MembershipConflictError as exc:
+        raise BootstrapRefused("conflict", f"{exc} Nothing was written.") from exc
+
+
+def bootstrap_first_admin(*, tenant_ref: str, email: str, dry_run: bool = False) -> BootstrapReport:
+    """Entry point for the bootstrap_membership management command (S2-18).
+
+    Resolves the tenant (slug or id) and the existing user (by email; never creates
+    one), then calls bootstrap_membership inside tenant_context(tenant). Every refusal
+    raises BootstrapRefused and writes nothing. With dry_run every check and the write
+    itself run in a transaction that is then rolled back, so nothing persists, the audit
+    event included. Not for request handling.
+    """
+    tenant = _find_tenant(tenant_ref)
+    if not tenant.is_active:
+        raise BootstrapRefused("tenant_inactive", f"Tenant {tenant.slug!r} is not active")
+    user = _find_user(email)
+    if dry_run:
+        with transaction.atomic():
+            _bootstrap_checked(tenant, user)
+            transaction.set_rollback(True)
+        return BootstrapReport(tenant.pk, tenant.slug, user.pk, True, None, None)
+    created = _bootstrap_checked(tenant, user)
+    with tenant_context(tenant):
+        event = AuditEvent.objects.get(
+            event_type="membership.bootstrapped",
+            target_model=created._meta.label,
+            target_id=str(created.pk),
+        )
+    return BootstrapReport(tenant.pk, tenant.slug, user.pk, False, created.pk, event.pk)
 
 
 @_service
