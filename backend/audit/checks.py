@@ -63,6 +63,10 @@ def _postgres_problems(connection: BaseDatabaseWrapper) -> list[str]:
             granted = cur.fetchone()
             if granted is not None and granted[0]:
                 problems.append(f"role {role!r} has {privilege} on {TABLE}")
+        cur.execute("SELECT has_any_column_privilege(current_user, %s, 'UPDATE')", [TABLE])
+        column_update = cur.fetchone()
+        if column_update is not None and column_update[0]:
+            problems.append(f"role {role!r} has column-level UPDATE on {TABLE}")
         cur.execute(
             "SELECT tgname, tgenabled FROM pg_trigger "
             "WHERE tgrelid = %s::regclass AND NOT tgisinternal",
