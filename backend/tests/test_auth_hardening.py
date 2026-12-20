@@ -94,11 +94,13 @@ def test_superuser_without_membership_gets_403(api: None, world: World) -> None:
 
 def test_superuser_member_gets_only_the_role_permissions(api: None, world: World) -> None:
     """A superuser who is a viewer in tenant A can read A but not write, and not reach B."""
-    from accounts.models import Membership, User
+    from accounts.models import User
     from tenants.context import tenant_context
 
+    from tests.membership_helpers import member
+
     user = User.objects.create_superuser("su-viewer@example.com", "pw")
-    Membership.objects.create(user=user, tenant=world.a.tenant, role="viewer")
+    member(user, world.a.tenant, "viewer")
     with tenant_context(world.b.tenant):
         b_widget = Widget.objects.create(name="b-only")
     client = World.client_for(user)
