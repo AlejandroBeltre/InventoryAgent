@@ -25,7 +25,7 @@
 \endif
 
 -- Edit this list (comma separated, no spaces). Tables that do not exist yet are skipped.
-\set append_only_tables 'audit_auditevent'
+\set append_only_tables 'audit_auditevent,audit_platformauditevent'
 
 BEGIN;
 
