@@ -23,6 +23,14 @@ class ActorNotAdminError(MembershipError):
     """The acting user is not an active admin of the current tenant."""
 
 
+class MissingActionError(ActorNotAdminError):
+    """The acting admin lacks the specific action (e.g. MANAGE_APPROVAL_FLAGS)."""
+
+
+class ActorNotMemberError(MembershipError):
+    """The actor named in an audit event is not an active member of the current tenant."""
+
+
 class SelfChangeError(MembershipError):
     """A user may not change their own role, flags or activation."""
 
@@ -60,4 +68,14 @@ class BootstrapNotAllowedError(MembershipError):
 
 
 class MembershipConflictError(MembershipError):
-    """Deadlock or serialization failure while changing memberships; retry the call."""
+    """Deadlock or serialization failure while changing memberships.
+
+    `retry_in_place` is False when the service ran inside the caller's outer
+    transaction: the database has aborted that whole transaction, so the caller must
+    roll it back and retry from the start. Services should be called outside an
+    outer atomic block.
+    """
+
+    def __init__(self, message: str, *, retry_in_place: bool) -> None:
+        super().__init__(message)
+        self.retry_in_place = retry_in_place
