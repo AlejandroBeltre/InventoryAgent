@@ -12,7 +12,11 @@ controls are: the tenant-scoped default manager; related_name="+" on
 Membership.user (no User-to-membership joins); PROTECT on the user FK; the
 service-only write guards (save, save_base, update, bulk_*, delete); the database
 trigger that freezes tenant_id and user_id; and `Membership.own_access` exposing no
-queryset. Still only a tripwire: `QuerySet(Model)` built from a model class obtained
+queryset. S2-15: the real control is the database trigger from accounts migration 0006,
+which refuses INSERT, UPDATE and DELETE on the membership table outside
+accounts._write_guard.service_writes() whatever route reached it (see
+tests/test_membership_db_enforcement.py). This ban stays a tripwire and may be evaded
+by something not yet listed. Also: `QuerySet(Model)` built from a model class obtained
 some unlisted way (it is unscoped and unguarded for reads and updates).
 
 The detector flags NAMES, so it does not depend on how a name is later used:
@@ -118,8 +122,40 @@ _BANNED_CALL_NAMES = {
     "_queryset_class",
     "__reduce__",
     "__reduce_ex__",
+    # S2-15 / R5: ways to reach a model class or run built code without naming it
+    "ContentType",
+    "model_class",
+    "get_for_model",
+    "get_for_models",
+    "get_object_for_this_type",
+    "eval",
+    "exec",
+    "compile",
+    "globals",
+    "locals",
+    "attrgetter",
+    "methodcaller",
+    "itemgetter",
+    "__builtins__",
+    "__globals__",
+    "__dict__",
+    "__getattribute__",
+    "Manager",
 }
-_BANNED_MODULES = {"importlib", "sys", "inspect", "gc", "ctypes", "pickle"}
+_BANNED_MODULES = {
+    "importlib",
+    "sys",
+    "inspect",
+    "gc",
+    "ctypes",
+    "pickle",
+    "builtins",
+    "operator",
+    "copy",
+    "copyreg",
+    "weakref",
+    "types",
+}
 _BANNED_META_ATTRS = {"model", "concrete_model", "related_objects", "related_model"}
 _DYNAMIC_ACCESS = {"getattr", "setattr", "delattr", "vars"}
 _MODEL_NAMES = BANNED_NAMES | {"User"}
@@ -322,6 +358,36 @@ EVASIONS = [
     "Foo.objects.filter(**{'user__memberships__role': 'admin'})",
     "Foo.objects.annotate(n=Count('user__memberships'))",
     "Foo.objects.filter(memberships__role='admin')",
+    # S2-15 / R5 (security review S1-12 phase 2)
+    "from django.contrib.contenttypes.models import ContentType\n"
+    "ContentType.objects.get(model='x').model_class()",
+    "ct.model_class().objects.all()",
+    "ContentType.objects.get_for_model(x)",
+    "ct.get_object_for_this_type(pk=1)",
+    "from django.db import models\nm = models.Manager()\nm.model = Foo\nm.all().update(a=1)",
+    "mgr.model = cls",
+    "from django.db.models import Manager\nManager()",
+    "eval('Memb' + 'ership')",
+    "exec('import accounts.models')",
+    "compile('x', 'f', 'exec')",
+    "globals()['Mem' + 'bership']",
+    "locals()[name]",
+    "import operator\noperator.attrgetter('objects')(cls)",
+    "from operator import attrgetter\nattrgetter(a)(b)",
+    "from operator import methodcaller",
+    "import builtins\nbuiltins.eval('1')",
+    "from builtins import eval",
+    "x.__builtins__",
+    "f.__globals__['M']",
+    "cls.__dict__['objects']",
+    "object.__getattribute__(cls, 'objects')",
+    "import copy\ncopy.copy(manager)",
+    "from copy import deepcopy",
+    "import copyreg",
+    "import weakref\nweakref.ref(m)",
+    "from weakref import WeakValueDictionary",
+    "import types\ntypes.SimpleNamespace()",
+    "from types import MethodType",
 ]
 
 
