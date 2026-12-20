@@ -22,6 +22,7 @@ from typing import Any
 from django.conf import settings
 from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
+from django.db.models.sql import Query
 from django.utils import timezone
 from tenants.exceptions import TenantScopingError
 from tenants.models import (
@@ -144,31 +145,60 @@ class AuditEvent(TenantOwnedModel):
 # ---- PlatformAuditEvent: the append-only log for events with no tenant (S2-17) ------------
 
 
-class PlatformAuditQuerySet(_AppendOnlyMixin, models.QuerySet["PlatformAuditEvent"]):
-    """Refuses every READ unless it came from `PlatformAuditManager.read_as_platform_operator`.
+_NOT_READABLE = (
+    "PlatformAuditEvent has no tenant scope, so it cannot be read through the normal manager. "
+    "Platform-level reads use PlatformAuditEvent.objects.read_as_platform_operator(operator=...)."
+)
 
-    Inserts (`_insert`, used by save()) are not reads and stay open; they are gated by
-    PlatformAuditEvent.save()/save_base(). The unlock flag survives `_clone()`, so filters
-    and slices chained on an unlocked queryset stay unlocked, and nothing else is.
+
+class PlatformQuery(Query):
+    """SQL query of a platform queryset; carries the unlock flag.
+
+    `Query.clone()` copies the instance dict, so the flag survives every chained call
+    (filter, order_by, slicing, values, ...) and nothing re-locks or unlocks it by accident.
+
+    `as_sql` is the entry point Django uses when a query is embedded in ANOTHER query
+    (`Exists(qs)`, `Subquery(qs)`, `field__in=qs`, OuterRef forms). Top-level execution never
+    goes through it, so refusing here closes the subquery read path without touching inserts.
     """
 
-    _operator_read = False
+    platform_unlocked = False
+
+    def as_sql(self, compiler: Any, connection: Any) -> Any:
+        if not self.platform_unlocked:
+            raise PlatformAuditReadForbidden(_NOT_READABLE + " (used inside another query)")
+        return super().as_sql(compiler, connection)
+
+
+class PlatformAuditQuerySet(_AppendOnlyMixin, models.QuerySet["PlatformAuditEvent"]):
+    """Refuses READS unless the queryset came from `read_as_platform_operator`.
+
+    Two guards: materialisation (iteration, count, exists, get, first, values, aggregate,
+    iterator, explain, contains) raises in the methods below, and embedding the queryset in
+    another query (Exists, Subquery, __in) raises in `PlatformQuery.as_sql`. Inserts
+    (`_insert`, used by save()) are not reads and stay open; they are gated by
+    PlatformAuditEvent.save()/save_base(). Not covered at runtime: raw SQL, the internal base
+    manager, historic models in migrations; the AST bans are the control for those.
+    """
+
+    def __init__(self, model: Any = None, query: Any = None, *args: Any, **kwargs: Any) -> None:
+        super().__init__(model, query or PlatformQuery(model), *args, **kwargs)
+
+    @property
+    def _operator_read(self) -> bool:
+        return bool(getattr(self.query, "platform_unlocked", False))
+
+    def _unlock(self) -> PlatformAuditQuerySet:
+        query: Any = self.query
+        query.platform_unlocked = True
+        return self
 
     def _raw_delete(self, using: Any) -> int:
         raise _refuse("_raw_delete()", "PlatformAuditEvent")
 
-    def _clone(self) -> PlatformAuditQuerySet:
-        clone: PlatformAuditQuerySet = super()._clone()  # type: ignore[misc]  # not in stubs
-        clone._operator_read = self._operator_read
-        return clone
-
     def _require_read(self) -> None:
         if not self._operator_read:
-            raise PlatformAuditReadForbidden(
-                "PlatformAuditEvent has no tenant scope, so it cannot be read through the "
-                "normal manager. Platform-level reads use "
-                "PlatformAuditEvent.objects.read_as_platform_operator(operator=...)."
-            )
+            raise PlatformAuditReadForbidden(_NOT_READABLE)
 
     # Every way of materialising rows funnels through one of these.
     def _fetch_all(self) -> None:
@@ -242,9 +272,7 @@ class PlatformAuditManager(models.Manager["PlatformAuditEvent"]):
             and operator.is_active
         ):
             raise PlatformAuditReadForbidden("operator must be a saved, active user.")
-        queryset = self.get_queryset()
-        queryset._operator_read = True
-        return queryset
+        return self.get_queryset()._unlock()
 
 
 class PlatformInternalManager(models.Manager["PlatformAuditEvent"]):
@@ -259,9 +287,7 @@ class PlatformInternalManager(models.Manager["PlatformAuditEvent"]):
     """
 
     def get_queryset(self) -> PlatformAuditQuerySet:
-        queryset = PlatformAuditQuerySet(self.model, using=self._db)
-        queryset._operator_read = True
-        return queryset
+        return PlatformAuditQuerySet(self.model, using=self._db)._unlock()
 
     def raw(self, *args: Any, **kwargs: Any) -> Any:
         raise PlatformAuditReadForbidden("raw() cannot be scoped; PlatformAuditEvent refuses it.")
