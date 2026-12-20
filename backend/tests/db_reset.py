@@ -72,9 +72,39 @@ _CREATED_TEST_DATABASES: dict[str, str] = {}
 SETTINGS_MODULE = "config.settings_test"
 
 
+_CONFIGURED_NAMES: dict[str, str] = {}
+
+
+def record_configured_names() -> None:
+    """Remember each alias's configured NAME before Django can rename it (session start)."""
+    for alias in connections:
+        _CONFIGURED_NAMES[alias] = str(connections[alias].settings_dict["NAME"])
+
+
+def was_test_database_created(alias: str = DEFAULT_DB_ALIAS) -> bool:
+    """True only if the connection was renamed to the test name derived from the configured
+    one (`test_<name>`, optionally with an xdist `_gwN` suffix; SQLite: a different,
+    in-memory name). An unchanged name means Django created NO test database."""
+    configured = _CONFIGURED_NAMES.get(alias)
+    if configured is None:
+        raise ResetRefused("configured database names were not recorded at session start")
+    conn = connections[alias]
+    name = str(conn.settings_dict["NAME"])
+    if conn.vendor == "postgresql":
+        prefix = f"test_{configured}"
+        return name == prefix or name.startswith(prefix + "_")
+    return name != configured and (name == ":memory:" or "mode=memory" in name)
+
+
 def register_created_test_database(alias: str = DEFAULT_DB_ALIAS) -> None:
-    """Called once, right after Django created the session's test database."""
-    _CREATED_TEST_DATABASES[alias] = str(connections[alias].settings_dict["NAME"])
+    """Called right after the session's test database is set up. Registers it only if Django
+    really created one (see `was_test_database_created`); otherwise registers nothing."""
+    if was_test_database_created(alias):
+        _CREATED_TEST_DATABASES[alias] = str(connections[alias].settings_dict["NAME"])
+
+
+def is_registered(alias: str = DEFAULT_DB_ALIAS) -> bool:
+    return alias in _CREATED_TEST_DATABASES
 
 
 def _assert_test_database(alias: str) -> None:

@@ -9,6 +9,9 @@ DELETE (and TRUNCATE on Postgres), and that production code cannot import the he
 from __future__ import annotations
 
 import ast
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -292,3 +295,76 @@ def test_reset_requires_the_exact_settings_module(settings: Any, module: str) ->
     settings.SETTINGS_MODULE = module
     with pytest.raises(ResetRefused, match="settings module"):
         reset_test_database()
+
+
+@pytest.mark.skipif(not IS_POSTGRES, reason="Needs a throwaway Postgres database; runs in CI.")
+def test_transactional_only_selection_never_touches_a_configured_test_named_database() -> None:
+    """N1 regression: a run selecting only transactional_audit_db tests, with DATABASE_URL at
+    a database named `test_*` that holds real data, must leave that data alone."""
+    import psycopg
+
+    cfg = connection.settings_dict
+    sentinel_db = "test_s214_sentinel"
+    derived_db = f"test_{sentinel_db}"
+
+    def admin(sql: str) -> None:
+        with psycopg.connect(
+            dbname="postgres",
+            user=cfg["USER"],
+            password=cfg["PASSWORD"],
+            host=cfg["HOST"],
+            port=cfg["PORT"],
+            autocommit=True,
+        ) as conn:
+            conn.execute(sql)
+
+    for name in (sentinel_db, derived_db):
+        admin(f'DROP DATABASE IF EXISTS "{name}"')
+    admin(f'CREATE DATABASE "{sentinel_db}"')
+    try:
+        with psycopg.connect(
+            dbname=sentinel_db,
+            user=cfg["USER"],
+            password=cfg["PASSWORD"],
+            host=cfg["HOST"],
+            port=cfg["PORT"],
+            autocommit=True,
+        ) as conn:
+            conn.execute("CREATE TABLE precious (id int)")
+            conn.execute("INSERT INTO precious VALUES (1)")
+        url = (
+            f"postgres://{cfg['USER']}:{cfg['PASSWORD']}@{cfg['HOST']}:{cfg['PORT']}/{sentinel_db}"
+        )
+        env = {**os.environ, "DATABASE_URL": url, "DJANGO_DEBUG": "1"}
+        env.pop("CI", None)
+        proc = subprocess.run(  # noqa: S603
+            [
+                sys.executable,
+                "-m",
+                "pytest",
+                "-q",
+                "-p",
+                "no:cacheprovider",
+                "tests/test_db_reset.py::test_teardown_rebuilds_after_a_transactional_test_with_an_event",
+            ],
+            cwd=BACKEND,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+        with psycopg.connect(
+            dbname=sentinel_db,
+            user=cfg["USER"],
+            password=cfg["PASSWORD"],
+            host=cfg["HOST"],
+            port=cfg["PORT"],
+        ) as conn:
+            rows = conn.execute("SELECT id FROM precious").fetchall()
+        assert rows == [(1,)], proc.stdout + proc.stderr  # sentinel data survived
+        # the run itself used a freshly created test database, not the configured one
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+    finally:
+        for name in (derived_db, sentinel_db):
+            admin(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
