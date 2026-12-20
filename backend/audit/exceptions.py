@@ -18,3 +18,7 @@ class AuditNotInTransaction(AuditError):
 
 class InvalidAuditEvent(AuditError):
     """The event arguments are malformed (bad event type, non-JSON payload, ...)."""
+
+
+class AuditWriteForbidden(AuditError):
+    """An AuditEvent insert was attempted outside audit.services.record_event()."""

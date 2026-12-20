@@ -24,9 +24,16 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import models
 from django.utils import timezone
 from tenants.exceptions import TenantScopingError
-from tenants.models import TenantManager, TenantOwnedModel, TenantQuerySet, UnscopedTenantQuerySet
+from tenants.models import (
+    TenantManager,
+    TenantOwnedModel,
+    TenantQuerySet,
+    UnscopedTenantQuerySet,
+    _check_objs,
+)
 
-from .exceptions import AppendOnlyViolation
+from .context import is_write_allowed
+from .exceptions import AppendOnlyViolation, AuditWriteForbidden
 
 
 def _refuse(what: str) -> AppendOnlyViolation:
@@ -104,8 +111,25 @@ class AuditEvent(TenantOwnedModel):
             raise _refuse("save() on an existing event")
         if kwargs.get("update_fields"):
             raise _refuse("save(update_fields=...)")
+        self._require_service()
         kwargs["force_insert"] = True  # never let a preset pk turn into an UPDATE
         super().save(*args, **kwargs)
+
+    def save_base(self, *args: Any, **kwargs: Any) -> None:
+        """Also guarded: save_base skips save() and would skip the tenant check."""
+        if not self._state.adding:
+            raise _refuse("save_base() on an existing event")
+        if not kwargs.get("force_insert"):
+            raise _refuse("save_base() without force_insert")
+        self._require_service()
+        _check_objs([self])
+        super().save_base(*args, **kwargs)
+
+    def _require_service(self) -> None:
+        if not is_write_allowed():
+            raise AuditWriteForbidden(
+                "AuditEvent can only be created through audit.services.record_event()."
+            )
 
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
         raise _refuse("delete()")

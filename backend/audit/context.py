@@ -24,3 +24,22 @@ def correlation_scope(correlation_id: str | None) -> Iterator[None]:
         yield
     finally:
         _correlation_id.reset(token)
+
+
+# Private write gate: only record_event opens it. AuditEvent.save()/save_base() refuse
+# to insert unless it is open, so no alias, manager chain or get_model() route can
+# build an event without going through the service's validation.
+_write_allowed: ContextVar[bool] = ContextVar("audit_write_allowed", default=False)
+
+
+def is_write_allowed() -> bool:
+    return _write_allowed.get()
+
+
+@contextmanager
+def _allow_write() -> Iterator[None]:
+    token = _write_allowed.set(True)
+    try:
+        yield
+    finally:
+        _write_allowed.reset(token)
