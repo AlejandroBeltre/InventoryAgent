@@ -24,8 +24,19 @@ from collections.abc import Iterator
 import pytest
 from pytest_django.plugin import DjangoDbBlocker
 
-from tests.db_reset import transactional_database
+from tests.db_reset import register_created_test_database, transactional_database
 from tests.harness.world import World, build_world
+
+
+@pytest.fixture(scope="session")
+def django_db_setup(django_db_setup: None, django_db_blocker: DjangoDbBlocker) -> None:
+    """Extend pytest-django's setup: record the test database Django created (S2-14).
+
+    tests.db_reset resets only the database recorded here, never one that merely looks like
+    a test database.
+    """
+    with django_db_blocker.unblock():
+        register_created_test_database()
 
 
 @pytest.fixture

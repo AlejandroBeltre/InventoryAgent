@@ -10,8 +10,9 @@ disabled: they are dropped with the table and re-created by migration 0002, so t
 database ends in the same state as a fresh test database. A post-condition check fails
 loudly if the audit triggers are not installed and enabled afterwards.
 
-Guards: it refuses to run unless Django is using config.settings_test and the connection
-points at a test database (Postgres name starting `test_`, or SQLite in memory). A failed
+Guards: it refuses to run unless the settings module is exactly config.settings_test and the
+connection points at the very test database Django created for this session (recorded after
+django_db_setup; Postgres name starting `test_`, or SQLite in memory). A failed
 reset aborts the whole pytest session (pytest.exit) because the remaining tests would run
 on a broken schema.
 
@@ -64,11 +65,31 @@ class ResetRefused(RuntimeError):
     """The reset was refused because the target does not look like a test database."""
 
 
+# alias -> name of the test database Django created for THIS session, recorded by the
+# `django_db_setup` override in conftest.py. A database is only ever reset if its name equals
+# the recorded one, so a `test_*` database that Django did not create is refused.
+_CREATED_TEST_DATABASES: dict[str, str] = {}
+SETTINGS_MODULE = "config.settings_test"
+
+
+def register_created_test_database(alias: str = DEFAULT_DB_ALIAS) -> None:
+    """Called once, right after Django created the session's test database."""
+    _CREATED_TEST_DATABASES[alias] = str(connections[alias].settings_dict["NAME"])
+
+
 def _assert_test_database(alias: str) -> None:
-    if not str(getattr(settings, "SETTINGS_MODULE", "")).endswith("settings_test"):
+    if getattr(settings, "SETTINGS_MODULE", None) != SETTINGS_MODULE:
         raise ResetRefused(f"refusing to reset: settings module is {settings.SETTINGS_MODULE!r}")
     conn = connections[alias]
     name = str(conn.settings_dict["NAME"])
+    created = _CREATED_TEST_DATABASES.get(alias)
+    if created is None:
+        raise ResetRefused("refusing to reset: django_db_setup has not created a test database")
+    if name != created:
+        raise ResetRefused(
+            f"refusing to reset database {name!r}: not the test database created for this "
+            f"session ({created!r})"
+        )
     if conn.vendor == "postgresql":
         if not name.startswith("test_"):
             raise ResetRefused(f"refusing to reset database {name!r}: not a test_ database")
@@ -103,6 +124,10 @@ def _drop_everything(alias: str) -> None:
 
 def assert_append_only_triggers_installed(alias: str = DEFAULT_DB_ALIAS) -> None:
     """Post-condition: the audit triggers exist, are enabled and replica mode is off.
+
+    The filter below matches message text produced by audit/checks.py (`has <PRIVILEGE>`,
+    `column-level`); if those messages change the filter stops matching and the check fails
+    loudly (safe direction). Privilege protection is asserted in tests/test_db_reset.py.
 
     Privilege problems are ignored here: the connecting test role is a superuser by design
     (see audit/README.md). They are proven separately with a restricted role in tests.
@@ -152,4 +177,9 @@ def transactional_database(
         try:
             yield
         finally:
-            reset_test_database(alias)
+            try:
+                reset_test_database(alias)
+            except ResetRefused as exc:
+                # Raising here would mask the test's own error and leave its committed rows
+                # in the shared database for later tests.
+                pytest.exit(f"S2-14 reset refused at teardown, aborting the session: {exc}", 3)
