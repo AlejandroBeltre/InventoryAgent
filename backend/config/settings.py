@@ -24,6 +24,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "rest_framework",
     "tenants",
+    "catalog",
 ]
 
 MIDDLEWARE = [
