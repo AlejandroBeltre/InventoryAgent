@@ -87,3 +87,30 @@ Required fix (any one, preferably both):
 ## Assignment
 - `backend-dev`: N1 (blocking), regression test.
 - Human: none. Re-review after N1. F2, F3 closed. F4 accepted. F5 stays with `infra`.
+
+---
+
+# Third pass: commit 435e4f9 (N1 fix)
+
+## Verdict: APPROVED
+
+Scratch worktree at 435e4f9 and a throwaway postgres:16-alpine on port 55465, both removed afterwards.
+
+## Verification
+- N1 reproduction: `DATABASE_URL=.../test_real` (holding `precious` with one row), selection `tests/test_db_reset.py::test_teardown_rebuilds_after_a_transactional_test_with_an_event` only. Result: 1 passed, `precious` and its row survived. The `django_db_setup` override created a fresh `test_test_real` database for the run and tore it down afterwards (no leftover test database in the cluster).
+- Same selection with `DATABASE_URL=.../inventory`: passes on a freshly created `test_inventory`, which is removed afterwards. Previously it errored. The full `tests/test_db_reset.py` passes (24 tests).
+- Regression test is real, not vacuous: I mutated the guard (registration unconditional, and the own-setup branch disabled) and ran `test_transactional_only_selection_never_touches_a_configured_test_named_database`. It failed (the subprocess wiped `precious`, the test's check hit `UndefinedTable`). It runs against a real Postgres subprocess and skips on SQLite (CI covers Postgres).
+- Logic reviewed: configured names are recorded at `pytest_sessionstart`; registration happens only if the connection NAME equals `test_<configured>` or `test_<configured>_...` (xdist), or on SQLite is a different in-memory name; unchanged name registers nothing; `transactional_audit_db` raises `UsageError` unless the alias is registered; the override runs `setup_databases` itself only when a collected test uses the fixture and Django created nothing, after the base fixture (so migration settings and the xdist suffix are already applied).
+
+## Further bypasses considered
+- `TEST["NAME"]` set to a real database name: not equal `test_<configured>`, so not registered and refused. (The code comment mentions an explicit TEST NAME as accepted; it is not, which is the safer behaviour. Doc nit only.)
+- DATABASE_URL already named `test_<x>`: derived name is `test_test_<x>`, never the configured database. Accepted.
+- xdist: each worker records its own configured name and derived `_gwN` name at its own session start. Safe.
+- Two aliases: only `default` is set up and registered; others would be refused. Accepted.
+- `pytest_sessionstart` lives in `tests/conftest.py`, which is loaded early when the run targets `tests/` (testpaths, a file or a node id). If someone runs with a path where that conftest is not an initial conftest, the names are not recorded and the helper raises `ResetRefused` (loud, safe).
+- Same name registered by another test, or mutating `_CONFIGURED_NAMES`/`_CREATED_TEST_DATABASES` from a test: test-side tampering, cannot be prevented. Accepted.
+- Inherent Django behaviour (not new): setup with `interactive=False` drops an existing database literally named `test_<configured>` before creating it. Do not name a real database `test_test_*`.
+- pytest-django version assumption: the override relies on `setup_databases`/`teardown_databases` from `django.test.utils` and pytest-django 4.14 only setting up declared aliases. A future pytest-django that changes this fails safe (unregistered, `UsageError`).
+
+## Status
+F1, F2, F3 and N1 closed. F4 accepted. F5 (exclude `backend/tests` from the production image) remains an `infra` follow-up and does not block this PR. Re-confirm `test_db_reset.py` on the tree after PR #17 (platform audit table) merges. Human: normal merge; no human-only items.
