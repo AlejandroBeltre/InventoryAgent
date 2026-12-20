@@ -5,6 +5,7 @@ import os
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from accounts.models import User
@@ -123,12 +124,11 @@ def test_rejects_target_from_another_tenant(tenant_a: Tenant, tenant_b: Tenant) 
         record_event(event_type="a.b", actor=None, target=foreign)
 
 
-@pytest.mark.django_db(transaction=True)
 def test_refuses_outside_a_transaction(tenant_a: Tenant) -> None:
-    """transaction=True means autocommit: no atomic block, so the call must fail loudly."""
-    assert not connection.in_atomic_block
-    with tenant_context(tenant_a), pytest.raises(AuditNotInTransaction):
-        record_event(event_type="a.b", actor=None)
+    """Simulate autocommit (a transactional test would make the flush hit the trigger)."""
+    with tenant_context(tenant_a), patch.object(connection, "in_atomic_block", False):
+        with pytest.raises(AuditNotInTransaction):
+            record_event(event_type="a.b", actor=None)
 
 
 def test_event_rolls_back_with_the_mutation(tenant_a: Tenant) -> None:
@@ -258,6 +258,7 @@ def test_database_trigger_refuses_update_and_delete(event: AuditEvent) -> None:
 def test_database_trigger_refuses_truncate(event: AuditEvent) -> None:
     table = AuditEvent._meta.db_table
     with connection.cursor() as cur:
+        cur.execute("SET CONSTRAINTS ALL IMMEDIATE")  # no pending FK trigger events
         with pytest.raises(DatabaseError, match="append-only"), transaction.atomic():
             cur.execute(f"TRUNCATE {table}")  # noqa: S608
 
@@ -294,6 +295,7 @@ def test_restricted_role_cannot_update_or_delete(event: AuditEvent) -> None:
         row = cur.fetchone()
         # Not a skip: a Postgres run that cannot create the role must fail, not pass silently.
         assert row is not None and row[0], "test DB user must be allowed to CREATE ROLE"
+        cur.execute("SET CONSTRAINTS ALL IMMEDIATE")  # ALTER TABLE needs no pending events
         cur.execute(f"CREATE ROLE {ROLE} NOLOGIN")
         cur.execute(f"GRANT SELECT, INSERT ON {table} TO {ROLE}")
         cur.execute(f"GRANT USAGE ON SCHEMA public TO {ROLE}")
