@@ -10,7 +10,7 @@ from typing import Any
 
 from django.core.management.base import BaseCommand, CommandError, CommandParser
 
-from accounts.exceptions import BootstrapRefused
+from accounts.exceptions import BootstrapReadbackFailed, BootstrapRefused
 from accounts.services import bootstrap_first_admin
 
 
@@ -23,7 +23,11 @@ class Command(BaseCommand):
         "or inactive user, tenant already administered, user already in a tenant. "
         "It never creates users and never prints credentials. --dry-run runs every check "
         "and the write, then rolls everything back. The audit event has no actor "
-        "(system action)."
+        "(system action).\n"
+        "Always run with --dry-run first. A dry run, and a refusal that reaches the insert, "
+        "still consume Postgres sequence values, so the new row and audit event ids can skip "
+        "numbers. A numeric --tenant is read as an id (0001 is id 1) unless a slug matches "
+        "it; if a number is both one tenant's slug and another's id the command refuses."
     )
 
     def add_arguments(self, parser: CommandParser) -> None:
@@ -42,5 +46,7 @@ class Command(BaseCommand):
             )
         except BootstrapRefused as exc:
             raise CommandError(f"Refused ({exc.code}): {exc}") from exc
+        except BootstrapReadbackFailed as exc:
+            raise CommandError(str(exc)) from exc
         for line in report.lines():
             self.stdout.write(line)

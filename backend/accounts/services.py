@@ -25,7 +25,8 @@ from typing import Any
 
 from audit.models import AuditEvent
 from audit.services import diff_snapshots, record_event
-from django.db import IntegrityError, OperationalError, connection, transaction
+from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
+from django.db import DatabaseError, IntegrityError, OperationalError, connection, transaction
 from django.db.models import Q
 from tenants.context import get_current_tenant, tenant_context
 from tenants.models import Tenant
@@ -35,6 +36,7 @@ from .exceptions import (
     ActorNotAdminError,
     ActorNotMemberError,
     BootstrapNotAllowedError,
+    BootstrapReadbackFailed,
     BootstrapRefused,
     ElevatedFlagRoleError,
     InvalidRoleError,
@@ -352,12 +354,22 @@ def bootstrap_first_admin(*, tenant_ref: str, email: str, dry_run: bool = False)
             transaction.set_rollback(True)
         return BootstrapReport(tenant.pk, tenant.slug, user.pk, True, None, None)
     created = _bootstrap_checked(tenant, user)
-    with tenant_context(tenant):
-        event = AuditEvent.objects.get(
-            event_type="membership.bootstrapped",
-            target_model=created._meta.label,
-            target_id=str(created.pk),
-        )
+    try:
+        with tenant_context(tenant):
+            event = AuditEvent.objects.get(
+                event_type="membership.bootstrapped",
+                target_model=created._meta.label,
+                target_id=str(created.pk),
+            )
+    except (ObjectDoesNotExist, MultipleObjectsReturned, DatabaseError) as exc:
+        # The write is already committed, with its audit event in the same transaction.
+        raise BootstrapReadbackFailed(
+            f"The admin WAS created (tenant {tenant.slug!r} id {tenant.pk}, user id "
+            f"{user.pk}, membership id {created.pk}) and its audit event was written in the "
+            "same transaction, but the audit event id could not be read back "
+            f"({type(exc).__name__}). Verify the event with event_type "
+            f"'membership.bootstrapped' and target_id {created.pk}."
+        ) from exc
     return BootstrapReport(tenant.pk, tenant.slug, user.pk, False, created.pk, event.pk)
 
 
