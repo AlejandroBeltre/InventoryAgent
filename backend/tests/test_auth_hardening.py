@@ -29,6 +29,10 @@ def _token_client(email: str) -> APIClient:
 
 
 # ---- F5: non-session authentication ---------------------------------------------
+# These two tests are a REGRESSION PIN of today's behaviour, not a design decision.
+# Whether a tenant-required permission becomes the DRF default (so that views with
+# only IsAuthenticated get a clean 403 instead of TenantContextMissing) is an open
+# owner/security decision; do not weaken them and do not change the setting here.
 
 
 def test_token_auth_with_role_permission_is_denied_403_and_view_never_runs(
@@ -109,31 +113,82 @@ BANNED_PERMISSION_CLASSES = {
     "DjangoModelPermissions",
     "DjangoModelPermissionsOrAnonReadOnly",
     "DjangoObjectPermissions",
+    "PermissionRequiredMixin",
+    "permission_required",
 }
-BANNED_PERMISSION_METHODS = {"has_perm", "has_perms", "has_module_perms"}
+BANNED_PERMISSION_METHODS = {
+    "has_perm",
+    "has_perms",
+    "has_module_perms",
+    "get_all_permissions",
+    "get_user_permissions",
+    "get_group_permissions",
+    "user_permissions",
+}
+BANNED_ALL = BANNED_PERMISSION_CLASSES | BANNED_PERMISSION_METHODS
+# Reading these flags in code is a role bypass in waiting (`if user.is_superuser: ...`).
+# accounts/models.py is exempt: it defines the fields and the manager that sets them.
+BYPASS_FLAGS = {"is_superuser", "is_staff"}
+FLAG_EXEMPT = {"accounts/models.py"}
+
+
+def _constant_str(node: ast.AST) -> str | None:
+    """A string constant, or the static concatenation of two string constants."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _constant_str(node.left), _constant_str(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
 
 
 def role_bypass_offenders(source: str, rel: str) -> list[str]:
-    """Use of Django's permission machinery, which grants superusers a bypass of roles."""
+    """Use of Django's permission machinery, which grants superusers a bypass of roles.
+
+    This is a TRIPWIRE, not a proof: it finds the static forms (names, attributes,
+    imports, string constants, getattr/hasattr strings, constant concatenation) and
+    cannot see dynamic construction. The behavioural proof is the superuser tests.
+    """
     found: list[str] = []
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Name) and node.id in BANNED_PERMISSION_CLASSES:
-            found.append(f"{rel}:{node.lineno} {node.id}")
-        elif isinstance(node, ast.Attribute) and node.attr in (
-            BANNED_PERMISSION_CLASSES | BANNED_PERMISSION_METHODS
-        ):
-            found.append(f"{rel}:{node.lineno} .{node.attr}")
+        line = getattr(node, "lineno", 0)
+        if isinstance(node, ast.Name) and node.id in BANNED_ALL:
+            found.append(f"{rel}:{line} {node.id}")
+        elif isinstance(node, ast.Attribute):
+            if node.attr in BANNED_ALL:
+                found.append(f"{rel}:{line} .{node.attr}")
+            elif node.attr in BYPASS_FLAGS and rel not in FLAG_EXEMPT:
+                found.append(f"{rel}:{line} .{node.attr}")
         elif isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if module.startswith("django.contrib.admin"):
+                found.append(f"{rel}:{line} import {module}")
             for alias in node.names:
-                if alias.name in BANNED_PERMISSION_CLASSES:
-                    found.append(f"{rel}:{node.lineno} import {alias.name}")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            # Dotted paths in settings, e.g. "rest_framework.permissions.IsAdminUser".
-            if node.value.rsplit(".", 1)[-1] in BANNED_PERMISSION_CLASSES:
-                found.append(f"{rel}:{node.lineno} '{node.value}'")
-        elif isinstance(node, ast.FunctionDef) and node.name in BANNED_PERMISSION_METHODS:
-            found.append(f"{rel}:{node.lineno} def {node.name}")
+                if alias.name in BANNED_ALL or (
+                    module == "django.contrib" and alias.name == "admin"
+                ):
+                    found.append(f"{rel}:{line} import {alias.name}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name.startswith("django.contrib.admin"):
+                    found.append(f"{rel}:{line} import {alias.name}")
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            if node.name in BANNED_ALL:
+                found.append(f"{rel}:{line} def {node.name}")
+        text = _constant_str(node)
+        if text is not None:
+            tail = text.rsplit(".", 1)[-1]
+            if tail in BANNED_ALL or text.startswith("django.contrib.admin"):
+                found.append(f"{rel}:{line} '{text}'")
     return found
+
+
+def test_runtime_settings_have_no_role_bypass_permission(settings: Any) -> None:
+    """Catches settings an AST scan cannot see (environment-driven values)."""
+    classes = settings.REST_FRAMEWORK.get("DEFAULT_PERMISSION_CLASSES", [])
+    assert not [c for c in classes if str(c).rsplit(".", 1)[-1] in BANNED_ALL]
+    assert "django.contrib.admin" not in settings.INSTALLED_APPS
 
 
 def test_no_role_bypassing_permission_machinery_in_production_code() -> None:
@@ -156,6 +211,14 @@ def test_no_role_bypassing_permission_machinery_in_production_code() -> None:
         "request.user.has_perms(['a.b'])",
         "user.has_module_perms('a')",
         "DEFAULT = ['rest_framework.permissions.IsAdminUser']",
+        "getattr(user, 'has_perm')('x')",
+        "from django.contrib.auth.decorators import permission_required",
+        "class V(PermissionRequiredMixin): pass",
+        "if user.is_superuser: pass",
+        "x = 'IsAdmin' + 'User'",
+        "from django.contrib import admin",
+        "import django.contrib.admin",
+        "user.get_all_permissions()",
     ],
 )
 def test_ban_detects_offenders(snippet: str) -> None:

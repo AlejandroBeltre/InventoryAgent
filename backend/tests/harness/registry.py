@@ -39,6 +39,17 @@ class Endpoint:
                reference that tenant's foreign keys). Must be valid for the serializer and must
                generate FRESH values on every call: a created row can later become a
                victim row, and a reused value would be mistaken for a leak.
+    writable   True (default) if the route accepts writes: the harness then requires an
+               own-tenant admin create (201) / update (200) / delete (204) to succeed, so a
+               bad payload cannot turn the cross-tenant write checks into no-ops. Set
+               False, with `read_only_reason`, for read-only routes.
+    extra_query_params  more query-string attacks for list GETs (search, ordering,
+               filters, pagination, a `tenant=` selector are always tried already).
+    missing_kwargs      reverse() kwargs for a nonexistent id; override for non-integer
+               or nested keys. The response for the victim's id must equal this one.
+    visible_count       rows an own-tenant caller should see in the list (default: all
+               rows of the model owned by that tenant).
+    also_snapshot       related models whose victim rows are also compared before/after.
     readable   True if an own-tenant admin GET is expected to return 200 with the
                row's marker (the positive control that proves the URL is wired).
     """
@@ -51,11 +62,27 @@ class Endpoint:
     url_kwargs: Callable[[Any], dict[str, Any]] | None = None
     payload: Callable[[Any], dict[str, Any]] = _default_payload
     readable: bool = True
+    writable: bool = True
+    read_only_reason: str = ""
+    extra_query_params: tuple[dict[str, str], ...] = ()
+    missing_kwargs: Callable[[Any], dict[str, Any]] | None = None
+    visible_count: Callable[[Tenant], int] | None = None
+    also_snapshot: tuple[type[TenantOwnedModel], ...] = ()
+
+    def __post_init__(self) -> None:
+        if not self.writable and not self.read_only_reason.strip():
+            raise ValueError(f"{self.url_name}: writable=False needs a written read_only_reason")
 
     def kwargs_for(self, obj: Any) -> dict[str, Any]:
         if self.url_kwargs is not None:
             return self.url_kwargs(obj)
         return {} if self.kind == "list" else {"pk": obj.pk}
+
+    def missing_kwargs_for(self, obj: Any) -> dict[str, Any]:
+        """reverse() kwargs for an id that exists nowhere (the existence-oracle control)."""
+        if self.missing_kwargs is not None:
+            return self.missing_kwargs(obj)
+        return {k: (10**9 if isinstance(v, int) else v) for k, v in self.kwargs_for(obj).items()}
 
 
 @dataclass
@@ -77,23 +104,47 @@ class Registry:
         return set(self._endpoints)
 
 
+def view_target(callback: Any) -> str:
+    """Stable name of the code behind a URL callback (class for DRF/CBV, else function)."""
+    target = getattr(callback, "cls", None) or getattr(callback, "view_class", None)
+    if target is None:
+        target = getattr(callback, "__wrapped__", callback)
+    return f"{getattr(target, '__module__', '?')}.{getattr(target, '__qualname__', repr(target))}"
+
+
+def view_identity(callback: Any) -> tuple[str, tuple[tuple[str, str], ...]]:
+    """target plus the viewset action map, so list and detail of one viewset differ."""
+    actions = getattr(callback, "actions", None) or {}
+    return view_target(callback), tuple(sorted(actions.items()))
+
+
 @dataclass
 class Allowlist:
-    """Public or non-tenant routes. Key is a route string or a url name; a reason is mandatory."""
+    """Public or non-tenant routes.
 
-    _entries: dict[str, str] = field(default_factory=dict)
+    Key is a route string or a url name. A written reason and the exact view are
+    mandatory: the entry only matches a pattern whose callback is that view, so a
+    different view registered under an allowlisted name is reported, not waved through.
+    """
 
-    def allow(self, key: str, reason: str) -> None:
+    _entries: dict[str, tuple[str, str]] = field(default_factory=dict)  # key -> (reason, target)
+
+    def allow(self, key: str, reason: str, *, view: Any) -> None:
         if not reason.strip():
             raise ValueError(f"Allowlist entry {key!r} needs a written reason")
         if key in self._entries:
             raise ValueError(f"{key!r} is already allowlisted")
-        self._entries[key] = reason
+        self._entries[key] = (reason, view_target(view))
 
-    def matches(self, route: Route) -> bool:
-        return route.route in self._entries or (
-            route.name is not None and route.name in self._entries
-        )
+    def key_for(self, route: Route) -> str | None:
+        if route.route in self._entries:
+            return route.route
+        if route.name is not None and route.name in self._entries:
+            return route.name
+        return None
+
+    def pinned_target(self, key: str) -> str:
+        return self._entries[key][1]
 
     @property
     def keys(self) -> set[str]:
@@ -106,11 +157,34 @@ def find_coverage_problems(
     """Human-readable problems; an empty list means every route is covered."""
     problems: list[str] = []
     route_keys: set[str] = set()
+    identities: dict[str, set[tuple[str, tuple[tuple[str, str], ...]]]] = {}
     for route in routes:
         route_keys.add(route.route)
         if route.name:
             route_keys.add(route.name)
-        allowed = allowlist.matches(route)
+            identities.setdefault(route.name, set()).add(view_identity(route.callback))
+    # One name must mean one view. Format-suffix variants share the view, so they pass;
+    # a second, different view reusing a covered name would otherwise hide behind it.
+    for name, ids in sorted(identities.items()):
+        if len(ids) > 1:
+            targets = sorted(t for t, _ in ids)
+            problems.append(
+                f"url name {name!r} is shared by different views {targets}; "
+                "every pattern with one name must resolve to the same view"
+            )
+    for route in routes:
+        key = allowlist.key_for(route)
+        allowed = False
+        if key is not None:
+            pinned = allowlist.pinned_target(key)
+            actual = view_target(route.callback)
+            if pinned != actual:
+                problems.append(
+                    f"route {route.route!r} matches allowlist entry {key!r} but its view is "
+                    f"{actual}, not the pinned {pinned}"
+                )
+                continue
+            allowed = True
         registered = route.name is not None and route.name in registry.names
         if allowed and registered:
             problems.append(f"{route.route!r} is both registered and allowlisted")

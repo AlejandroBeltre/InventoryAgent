@@ -30,8 +30,12 @@ class Side:
 class World:
     a: Side
     b: Side
+    c: Side  # a DEACTIVATED tenant with its own users
     no_membership: User  # authenticated, belongs to no tenant
     superuser: User  # is_superuser + is_staff, belongs to no tenant
+    inactive_member: User  # membership in tenant A switched off
+    # Not modelled: a user in two tenants. Membership has a one-tenant-per-user
+    # constraint (owner decision, S1-07); add it here when that constraint is lifted.
 
     @staticmethod
     def client_for(user: User) -> APIClient:
@@ -62,9 +66,17 @@ def _build_side(slug: str) -> Side:
 
 
 def build_world() -> World:
+    a = _build_side("a")
+    inactive = User.objects.create_user("inactive-member@example.com", PASSWORD)
+    Membership.objects.create(user=inactive, tenant=a.tenant, role="admin", is_active=False)
+    c = _build_side("c")
+    c.tenant.is_active = False
+    c.tenant.save(update_fields=["is_active"])
     return World(
-        a=_build_side("a"),
+        a=a,
         b=_build_side("b"),
+        c=c,
         no_membership=User.objects.create_user("nobody@example.com", PASSWORD),
         superuser=User.objects.create_superuser("root@example.com", PASSWORD),
+        inactive_member=inactive,
     )

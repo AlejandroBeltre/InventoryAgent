@@ -12,6 +12,7 @@ from rest_framework import serializers, viewsets
 from rest_framework.authentication import BaseAuthentication
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
+from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .models import Widget
@@ -45,6 +46,18 @@ class LeakyWidgetViewSet(WidgetViewSet):
     def get_queryset(self) -> QuerySet[Widget]:
         qs: QuerySet[Widget] = Widget.objects.all_tenants()
         return qs
+
+
+class UpdateLeakWidgetViewSet(WidgetViewSet):
+    """Deliberately broken: writes to ANY tenant's row with QuerySet.update(), which
+    bypasses the model's save() guard. Only the harness's before/after snapshot sees it."""
+
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        Widget.objects.all_tenants().filter(pk=kwargs["pk"]).update(name="hijacked")
+        return Response({"ok": True})
+
+    def partial_update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        return self.update(request, *args, **kwargs)
 
 
 class TokenHeaderAuthentication(BaseAuthentication):

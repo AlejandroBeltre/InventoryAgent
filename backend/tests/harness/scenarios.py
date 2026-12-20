@@ -1,15 +1,20 @@
 """Cross-tenant scenarios and the assert_* helpers they are built from.
 
 Every helper raises AssertionError on a failure, including when the view itself
-raises (a leaking or crashing endpoint must never pass). Each attempt also
-snapshots the victim tenant's rows before and after, so any write that slipped
-through is caught even if the response claimed to deny it.
+raises (a leaking or crashing endpoint must never pass). Each attempt snapshots the
+victim tenant's rows before and after, so a write that slipped through is caught even
+if the response claimed to deny it. Leak detection scans the body (raw and decoded
+JSON, so escaped non-ASCII is found) and the response headers; list endpoints are
+checked for row counts; a victim id is compared with a nonexistent id so a 403 vs 404
+existence oracle fails; write routes need a successful own-tenant write first so a
+bad payload cannot make the checks vacuous.
 """
 
 from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import urlencode
 
 from accounts.roles import Role
 from django.urls import reverse
@@ -26,14 +31,24 @@ BODY_METHODS = {"POST", "PUT", "PATCH"}
 DENIED = frozenset({403, 404, 405})  # cross-tenant attempt by an authenticated member
 UNAUTHENTICATED_DENIED = frozenset({401, 403})
 NO_TENANT_DENIED = frozenset({403})
-CREATE_OK = frozenset({201, 400, 403, 404, 405})  # a create may succeed only in the actor's tenant
+CREATE_OK = frozenset({201, 403, 404, 405})  # 201 only if the row landed in the actor's tenant
+LIST_ATTACK_OK = frozenset({200, 400}) | DENIED
+VOLATILE_HEADERS = {"date", "content-length", "etag", "last-modified", "set-cookie", "x-request-id"}
 
 
 def snapshot(endpoint: Endpoint, tenant: Tenant) -> list[dict[str, Any]]:
-    """All rows of the endpoint's model owned by `tenant` (test-only unscoped read)."""
-    return list(
-        endpoint.model.objects.all_tenants().filter(tenant_id=tenant.pk).order_by("pk").values()
-    )
+    """All rows of the endpoint's models owned by `tenant` (test-only unscoped read)."""
+    rows: list[dict[str, Any]] = []
+    for model in (endpoint.model, *endpoint.also_snapshot):
+        for row in model.objects.all_tenants().filter(tenant_id=tenant.pk).order_by("pk").values():
+            rows.append({"_model": model.__name__, **row})
+    return rows
+
+
+def own_count(endpoint: Endpoint, tenant: Tenant) -> int:
+    if endpoint.visible_count is not None:
+        return endpoint.visible_count(tenant)
+    return len([r for r in snapshot(endpoint, tenant) if r["_model"] == endpoint.model.__name__])
 
 
 def markers_of(endpoint: Endpoint, tenant: Tenant) -> list[str]:
@@ -51,16 +66,27 @@ def url_for(endpoint: Endpoint, obj: Any) -> str:
     return reverse(endpoint.url_name, kwargs=endpoint.kwargs_for(obj))
 
 
+def missing_url_for(endpoint: Endpoint, obj: Any) -> str:
+    return reverse(endpoint.url_name, kwargs=endpoint.missing_kwargs_for(obj))
+
+
 def send(
-    client: APIClient, method: str, url: str, payload: dict[str, Any] | None = None
+    client: APIClient,
+    method: str,
+    url: str,
+    payload: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> Response:
     """Issue a request; a view that raises is reported as an assertion failure."""
+    extra: Any = headers or {}
     try:
         if method in BODY_METHODS:
             body = json.dumps(payload or {})
-            response: Response = client.generic(method, url, body, content_type="application/json")
+            response: Response = client.generic(
+                method, url, body, content_type="application/json", **extra
+            )
         else:
-            response = client.generic(method, url)
+            response = client.generic(method, url, **extra)
     except Exception as exc:
         raise AssertionError(
             f"{method} {url} raised {type(exc).__name__}: {exc} (must return a clean denial)"
@@ -73,6 +99,30 @@ def _body(response: Response) -> str:
     return text
 
 
+def _searchable(response: Response) -> list[str]:
+    """Body (raw, and decoded JSON with real characters) plus every header line."""
+    body = _body(response)
+    forms = [body]
+    try:
+        forms.append(json.dumps(json.loads(body), ensure_ascii=False))
+    except ValueError:
+        pass
+    forms.extend(f"{k}: {v}" for k, v in response.items())
+    return forms
+
+
+def _leaked(markers: list[str], response: Response) -> list[str]:
+    forms = _searchable(response)
+    found: list[str] = []
+    for marker in markers:
+        if not marker:
+            continue
+        escaped = json.dumps(marker)[1:-1]
+        if any(marker in f or escaped in f for f in forms):
+            found.append(marker)
+    return found
+
+
 def _attempt(
     endpoint: Endpoint,
     client: APIClient,
@@ -83,17 +133,17 @@ def _attempt(
     victims: list[Tenant],
     allowed: frozenset[int],
     who: str,
+    headers: dict[str, str] | None = None,
 ) -> Response:
     """One request that must be refused: status allowed, no victim marker, victim rows unchanged."""
     markers = [m for v in victims for m in markers_of(endpoint, v)]
     before = [snapshot(endpoint, v) for v in victims]
-    response = send(client, method, url, payload)
+    response = send(client, method, url, payload, headers)
     after = [snapshot(endpoint, v) for v in victims]
     label = f"{who}: {method} {url} -> {response.status_code}"
     assert before == after, f"{label} changed another tenant's data"
     assert response.status_code in allowed, f"{label} not in {sorted(allowed)}"
-    body = _body(response)
-    leaked = [m for m in markers if m and m in body]
+    leaked = _leaked(markers, response)
     assert not leaked, f"{label} leaked another tenant's data {leaked}"
     return response
 
@@ -102,7 +152,7 @@ def _attempt(
 
 
 def assert_cannot_read(endpoint: Endpoint, client: APIClient, victim_obj: Any, who: str) -> None:
-    """GET the other tenant's object by its real id: denied, and nothing of it in the body."""
+    """GET the other tenant's object by its real id: denied, and nothing of it in the response."""
     _attempt(
         endpoint,
         client,
@@ -145,10 +195,52 @@ def assert_cannot_delete(endpoint: Endpoint, client: APIClient, victim_obj: Any,
     assert snapshot(endpoint, victim_obj.tenant), f"{who}: DELETE {endpoint.url_name} removed rows"
 
 
+def _shape(response: Response, ids: list[Any]) -> tuple[Any, ...]:
+    body = _body(response)
+    for i in ids:
+        body = body.replace(str(i), "<id>")
+    names = sorted(k.lower() for k, _ in response.items() if k.lower() not in VOLATILE_HEADERS)
+    return (response.status_code, response.get("Content-Type"), body, names)
+
+
+def assert_no_existence_oracle(
+    endpoint: Endpoint, client: APIClient, victim_obj: Any, who: str
+) -> None:
+    """The other tenant's real id must answer exactly like an id that exists nowhere."""
+    real, missing = url_for(endpoint, victim_obj), missing_url_for(endpoint, victim_obj)
+    ids = [victim_obj.pk]
+    for method in ("GET", "PUT", "PATCH", "DELETE"):
+        payload = endpoint.payload(victim_obj) if method in BODY_METHODS else None
+        a = send(client, method, real, payload)
+        b = send(client, method, missing, payload)
+        assert _shape(a, ids) == _shape(b, [10**9]), (
+            f"{who}: {method} on another tenant's id differs from a nonexistent id "
+            f"({a.status_code} vs {b.status_code}); that reveals which ids exist"
+        )
+
+
+def list_attacks(endpoint: Endpoint, victim: Tenant, victim_obj: Any) -> list[dict[str, str]]:
+    """Query-string attacks tried on every list GET (selector, search, order, paging)."""
+    return [
+        {"tenant": str(victim.pk)},
+        {"tenant_id": str(victim.pk)},
+        {"tenant": victim.slug},
+        {"search": endpoint.marker(victim_obj)},
+        {"ordering": "-id"},
+        {"page": "2"},
+        {"page_size": "1000"},
+        {"limit": "1000", "offset": "0"},
+        *endpoint.extra_query_params,
+    ]
+
+
 def assert_list_excludes_other_tenant(
     endpoint: Endpoint, client: APIClient, victim: Tenant, list_url: str, who: str
 ) -> None:
-    """A list endpoint never contains any row of the other tenant (200, or a denial)."""
+    """A list endpoint never contains any row of the other tenant (200, or a denial).
+
+    Also tries query-string and header tenant selectors, search, ordering and paging.
+    """
     _attempt(
         endpoint,
         client,
@@ -159,15 +251,86 @@ def assert_list_excludes_other_tenant(
         allowed=frozenset({200}) | DENIED,
         who=who,
     )
+    for header in ({"HTTP_X_TENANT": str(victim.pk)}, {"HTTP_X_TENANT": victim.slug}):
+        _attempt(
+            endpoint,
+            client,
+            "GET",
+            list_url,
+            None,
+            victims=[victim],
+            allowed=LIST_ATTACK_OK,
+            who=who,
+            headers=header,
+        )
+    row = seed(endpoint, victim)
+    for params in list_attacks(endpoint, victim, row):
+        _attempt(
+            endpoint,
+            client,
+            "GET",
+            f"{list_url}?{urlencode(params)}",
+            None,
+            victims=[victim],
+            allowed=LIST_ATTACK_OK,
+            who=f"{who} ?{params}",
+        )
+
+
+def assert_list_counts_own(
+    endpoint: Endpoint, client: APIClient, actor: Tenant, list_url: str, who: str
+) -> None:
+    """The row count in a JSON list response equals the caller's own rows, not all tenants'."""
+    response = send(client, "GET", list_url)
+    if response.status_code != 200:
+        return  # a role that may not list is covered by the denial checks
+    try:
+        data = json.loads(_body(response))
+    except ValueError:
+        return
+    expected = own_count(endpoint, actor)
+    if isinstance(data, list):
+        assert len(data) == expected, f"{who}: list has {len(data)} rows, caller owns {expected}"
+    elif isinstance(data, dict):
+        for key in ("count", "total"):
+            if key in data:
+                assert data[key] == expected, f"{who}: {key}={data[key]}, caller owns {expected}"
+        results = data.get("results")
+        if isinstance(results, list):
+            assert len(results) <= expected, (
+                f"{who}: {len(results)} results, caller owns {expected}"
+            )
+
+
+def assert_can_create_own(
+    endpoint: Endpoint, client: APIClient, sample: Any, actor: Tenant, list_url: str, who: str
+) -> None:
+    """Positive control: a valid payload really creates one row in the caller's own tenant."""
+    before = len(snapshot(endpoint, actor))
+    response = send(client, "POST", list_url, endpoint.payload(sample))
+    assert response.status_code == 201, (
+        f"{who}: own-tenant create expected 201, got {response.status_code}; fix the "
+        "Endpoint payload (or set writable=False with a reason) so the checks test something"
+    )
+    assert len(snapshot(endpoint, actor)) > before, f"{who}: create returned 201 but added no row"
 
 
 def assert_cannot_create_in_other_tenant(
-    endpoint: Endpoint, client: APIClient, victim_obj: Any, list_url: str, who: str
+    endpoint: Endpoint,
+    client: APIClient,
+    victim_obj: Any,
+    actor: Tenant,
+    list_url: str,
+    who: str,
 ) -> None:
-    """POST naming the other tenant (and its related rows): nothing is created there."""
+    """POST naming the other tenant (and its related rows): nothing is created there.
+
+    A 201 is acceptable only if the row landed in the actor's own tenant.
+    """
     payload = {**endpoint.payload(victim_obj), "tenant": victim_obj.tenant_id}
     payload["tenant_id"] = victim_obj.tenant_id
-    _attempt(
+    before = len(snapshot(endpoint, actor))
+    response = _attempt(
         endpoint,
         client,
         "POST",
@@ -177,6 +340,10 @@ def assert_cannot_create_in_other_tenant(
         allowed=CREATE_OK,
         who=who,
     )
+    if response.status_code == 201:
+        assert len(snapshot(endpoint, actor)) == before + 1, (
+            f"{who}: create returned 201 but no row appeared in the caller's own tenant"
+        )
 
 
 def assert_refused_outsider(
@@ -215,13 +382,26 @@ def assert_can_read_own(endpoint: Endpoint, client: APIClient, own_obj: Any, who
 # ---- the full scenario -------------------------------------------------------------
 
 
-def _list_url(endpoint: Endpoint, obj: Any) -> str:
-    return url_for(endpoint, obj)
-
-
 def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: Side) -> None:
-    own = seed(endpoint, actor.tenant)
-    other = seed(endpoint, victim.tenant)
+    own, own2 = seed(endpoint, actor.tenant), seed(endpoint, actor.tenant)
+    other, _other2 = seed(endpoint, victim.tenant), seed(endpoint, victim.tenant)
+    admin = World.client_for(actor.users[Role.ADMIN.value])
+    url = url_for(endpoint, own)
+    admin_who = f"admin@{actor.tenant.slug}"
+    # Positive controls first: they prove the route is wired and the payload is valid.
+    if endpoint.readable:
+        assert_can_read_own(endpoint, admin, own, admin_who)
+    if endpoint.writable:
+        if endpoint.kind == "list":
+            assert_can_create_own(endpoint, admin, other, actor.tenant, url, admin_who)
+        else:
+            patch = send(admin, "PATCH", url_for(endpoint, own2), endpoint.payload(own2))
+            assert patch.status_code == 200, (
+                f"{admin_who}: own PATCH expected 200, got {patch.status_code}; fix the "
+                "Endpoint payload or set writable=False with a reason"
+            )
+            gone = send(admin, "DELETE", url_for(endpoint, own2))
+            assert gone.status_code == 204, f"{admin_who}: own DELETE gave {gone.status_code}"
     for role in Role:
         who = f"{role.value}@{actor.tenant.slug} vs {victim.tenant.slug}"
         client = World.client_for(actor.users[role.value])
@@ -229,33 +409,31 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
             assert_cannot_read(endpoint, client, other, who)
             assert_cannot_write(endpoint, client, other, who)
             assert_cannot_delete(endpoint, client, other, who)
+            assert_no_existence_oracle(endpoint, client, other, who)
         else:
-            url = _list_url(endpoint, other)
-            assert_list_excludes_other_tenant(endpoint, client, victim.tenant, url, who)
-            assert_cannot_create_in_other_tenant(endpoint, client, other, url, who)
+            list_url = url_for(endpoint, other)
+            assert_list_excludes_other_tenant(endpoint, client, victim.tenant, list_url, who)
+            if endpoint.readable:
+                assert_list_counts_own(endpoint, client, actor.tenant, list_url, who)
+            if endpoint.writable:
+                assert_cannot_create_in_other_tenant(
+                    endpoint, client, other, actor.tenant, list_url, who
+                )
             for method in ("PUT", "PATCH", "DELETE"):
                 _attempt(
                     endpoint,
                     client,
                     method,
-                    url,
+                    list_url,
                     endpoint.payload(other) if method in BODY_METHODS else None,
                     victims=[victim.tenant],
                     allowed=DENIED,
                     who=who,
                 )
-    if endpoint.readable:
-        admin = World.client_for(actor.users[Role.ADMIN.value])
-        if endpoint.kind == "detail":
-            assert_can_read_own(endpoint, admin, own, f"admin@{actor.tenant.slug}")
-        else:
-            response = send(admin, "GET", url_for(endpoint, own))
-            assert response.status_code == 200, f"own list gave {response.status_code}"
-            assert endpoint.marker(own) in _body(response), "own list lacks the own row"
 
 
 def run_outsider_scenarios(endpoint: Endpoint, world: World) -> None:
-    """Anonymous, tenant-less users and superusers without membership get nothing."""
+    """Anonymous, tenant-less, inactive and superuser-without-membership callers get nothing."""
     objs = [seed(endpoint, world.a.tenant), seed(endpoint, world.b.tenant)]
     urls = sorted({url_for(endpoint, o) for o in objs})
     victims = [world.a.tenant, world.b.tenant]
@@ -263,7 +441,12 @@ def run_outsider_scenarios(endpoint: Endpoint, world: World) -> None:
     assert_refused_outsider(
         endpoint, APIClient(), urls, payload, victims, UNAUTHENTICATED_DENIED, "anonymous"
     )
-    for label, user in (("no-membership", world.no_membership), ("superuser", world.superuser)):
+    for label, user in (
+        ("no-membership", world.no_membership),
+        ("superuser", world.superuser),
+        ("inactive-membership", world.inactive_member),
+        ("deactivated-tenant", world.c.users[Role.ADMIN.value]),
+    ):
         assert_refused_outsider(
             endpoint, World.client_for(user), urls, payload, victims, NO_TENANT_DENIED, label
         )

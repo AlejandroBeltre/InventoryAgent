@@ -1,4 +1,11 @@
-"""Enumerate every routed URL pattern, including DRF router output and includes."""
+"""Enumerate every routed URL pattern, including DRF router output and includes.
+
+What enumeration cannot see (tripwires cover some, review covers the rest): paths
+answered by middleware before URL resolution, ASGI/WSGI mounts wrapping Django,
+`request.urlconf` swaps (a test bans `urlconf` use in production code), and patterns
+appended after the resolver cache is built. Any middleware that returns a response
+without calling get_response needs its own cross-tenant test (PR checklist item).
+"""
 
 from __future__ import annotations
 
