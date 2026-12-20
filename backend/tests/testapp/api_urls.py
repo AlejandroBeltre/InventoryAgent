@@ -8,6 +8,7 @@ from . import api
 router = DefaultRouter()
 router.register("widgets", api.WidgetViewSet, basename="widget")
 router.register("leaky-widgets", api.LeakyWidgetViewSet, basename="leaky-widget")
+router.register("update-leak-widgets", api.UpdateLeakWidgetViewSet, basename="update-leak-widget")
 
 urlpatterns = [
     *router.urls,

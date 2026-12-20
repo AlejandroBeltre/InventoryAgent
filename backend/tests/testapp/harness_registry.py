@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import uuid
 
+from rest_framework.routers import APIRootView
 from tenants.models import Tenant
 
 from tests.harness.registry import Allowlist, Endpoint, Registry
 
+from . import api
 from .models import Widget
 
 
@@ -33,13 +35,22 @@ def build_registry(*, include_leaky: bool = False) -> tuple[Registry, Allowlist]
         registry.register(widget_endpoint("widget", kind))
         if include_leaky:
             registry.register(widget_endpoint("leaky-widget", kind))
+            registry.register(widget_endpoint("update-leak-widget", kind))
     allowlist = Allowlist()
-    allowlist.allow("public", "Test-only public route; touches no tenant data.")
-    allowlist.allow("api-root", "DRF DefaultRouter index: lists route URLs only, no tenant data.")
+    allowlist.allow("public", "Test-only public route; touches no tenant data.", view=api.public)
+    allowlist.allow(
+        "api-root",
+        "DRF DefaultRouter index: lists route URLs only, no tenant data.",
+        view=APIRootView,
+    )
     return registry, allowlist
 
 
 def token_routes_allowlisted(allowlist: Allowlist) -> Allowlist:
     for name in ("token-guarded", "token-bare"):
-        allowlist.allow(name, "Covered by the dedicated non-session auth test (F5).")
+        allowlist.allow(
+            name,
+            "Covered by the dedicated non-session auth test (F5).",
+            view=api.TokenWidgetsGuarded if name == "token-guarded" else api.TokenWidgetsBare,
+        )
     return allowlist

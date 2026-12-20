@@ -18,6 +18,8 @@ Example (S2-03 would add something like):
 
 from __future__ import annotations
 
+from core.health import health
+
 from .registry import Allowlist, Registry
 
 REGISTRY = Registry()
@@ -27,4 +29,5 @@ ALLOWLIST.allow(
     "health",
     "Liveness/readiness probe for the platform. Returns only dependency up/down, "
     "touches no tenant data, and must work without authentication.",
+    view=health,
 )
