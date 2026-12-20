@@ -1,27 +1,11 @@
-"""Shared fixtures.
+"""Shared test notes.
 
-PHASE 1 of S1-12: accounts.services._audit is not wired to the audit app yet and
-raises NotImplementedError. Every test gets a recorder instead; the one test that
-checks the real hook uses `real_audit_hook`. Phase 2 deletes this fixture.
+LANDMINE (S1-10): audit_auditevent refuses UPDATE, DELETE and TRUNCATE with database
+triggers. pytest-django's `django_db(transaction=True)` (and `manage.py flush` /
+`sqlflush`) empty every table at teardown with TRUNCATE (Postgres) or DELETE (SQLite),
+so any such test now fails at teardown once an audit row exists. Do NOT disable the
+triggers in production code. Options for a task that needs transactional tests: keep
+the test in a normal (rolled back) `django_db` test and patch `on_commit`/autocommit
+(pytest-django `django_capture_on_commit_callbacks`), or give that test module its own
+database fixture that drops and recreates the test database. See audit/README.md.
 """
-
-from __future__ import annotations
-
-from collections.abc import Iterator
-from typing import Any
-
-import pytest
-from accounts import services
-
-
-@pytest.fixture(autouse=True)
-def audit_calls(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    calls: list[services.MembershipChange] = []
-    if "real_audit_hook" not in request.fixturenames:
-        monkeypatch.setattr(services, "_audit", calls.append)
-    yield calls
-
-
-@pytest.fixture
-def real_audit_hook() -> None:
-    """Marker: keep the real (unwired) hook for this test."""
