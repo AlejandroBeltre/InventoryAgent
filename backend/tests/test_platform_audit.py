@@ -472,6 +472,61 @@ def test_subquery_forms_work_for_the_operator_path(
     assert list(User.objects.filter(pk__in=unlocked.values("actor"))) == [user]
 
 
+def _combinator_forms() -> list[Callable[[Any], Any]]:
+    """Set operations between another model's query and the platform queryset (review R1)."""
+
+    def users() -> Any:
+        return User.objects.order_by().values_list("email", flat=True)
+
+    def mine(m: Any) -> Any:
+        return m.order_by().values_list("event_type", flat=True)
+
+    return [
+        lambda m: list(users().union(mine(m))),
+        lambda m: list(users().union(mine(m), all=True)),
+        lambda m: list(users().intersection(mine(m))),
+        lambda m: list(users().difference(mine(m))),
+        lambda m: list(mine(m).union(users())),
+        lambda m: list(mine(m).intersection(users())),
+        lambda m: list(mine(m).difference(users())),
+        lambda m: users().union(mine(m)).count(),
+        lambda m: users().union(mine(m)).exists(),
+    ]
+
+
+@pytest.mark.parametrize("form", range(9))
+def test_default_manager_refuses_set_combinators_inside_a_tenant_context(
+    form: int, tenant: Tenant, event: PlatformAuditEvent
+) -> None:
+    run = _combinator_forms()[form]
+    with tenant_context(tenant):
+        with pytest.raises(PlatformAuditReadForbidden):
+            run(PlatformAuditEvent.objects)
+        with pytest.raises(PlatformAuditReadForbidden):
+            run(PlatformAuditEvent._default_manager)
+
+
+def test_combinators_work_for_the_operator_path(
+    event: PlatformAuditEvent, operator: User, user: User
+) -> None:
+    unlocked = PlatformAuditEvent.objects.read_as_platform_operator(operator=operator)
+    emails = User.objects.order_by().values_list("email", flat=True)
+    events = unlocked.order_by().values_list("event_type", flat=True)
+    assert "user.password_changed" in list(emails.union(events))
+    assert "user.password_changed" in list(emails.union(events, all=True))
+    assert list(events.intersection(emails)) == []
+    assert list(events.difference(emails)) == ["user.password_changed"]
+
+
+def test_deeply_bracketed_string_payload_is_a_clean_refusal() -> None:
+    with pytest.raises(InvalidAuditEvent, match="nested too deeply"):
+        record_platform_event(event_type="a.b", actor=None, payload={"note": "[" * 10_000})
+    with pytest.raises(InvalidAuditEvent):
+        record_platform_event(
+            event_type="a.b", actor=None, payload={"note": "[" * 5_000 + "]" * 5_000}
+        )
+
+
 def test_limit_the_internal_base_manager_can_still_be_used_in_subqueries(
     tenant: Tenant, event: PlatformAuditEvent, user: User
 ) -> None:

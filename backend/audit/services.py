@@ -217,6 +217,8 @@ def _value_problem(value: str, depth: int = 0) -> str | None:
     if depth < 2 and stripped[:1] in ("{", "["):
         try:
             inner = json.loads(stripped)
+        except RecursionError as exc:
+            raise InvalidAuditEvent("a string value is JSON nested too deeply to check.") from exc
         except ValueError:
             return None
         found = _secret_problems(inner, "json-string", depth + 1)

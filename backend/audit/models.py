@@ -169,6 +169,14 @@ class PlatformQuery(Query):
             raise PlatformAuditReadForbidden(_NOT_READABLE + " (used inside another query)")
         return super().as_sql(compiler, connection)
 
+    def get_compiler(self, *args: Any, **kwargs: Any) -> Any:
+        """Combinators (union, intersection, difference) compile each member through
+        `get_compiler`, not `as_sql`. Every legitimate read of a locked queryset is refused
+        earlier, so a compiler request on a locked query is itself a read."""
+        if not self.platform_unlocked:
+            raise PlatformAuditReadForbidden(_NOT_READABLE + " (compiled outside the read path)")
+        return super().get_compiler(*args, **kwargs)
+
 
 class PlatformAuditQuerySet(_AppendOnlyMixin, models.QuerySet["PlatformAuditEvent"]):
     """Refuses READS unless the queryset came from `read_as_platform_operator`.
