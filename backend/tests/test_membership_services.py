@@ -762,11 +762,15 @@ def test_db_trigger_blocks_tenant_and_user_change_in_raw_sql(ta: Tenant, tb: Ten
         "user_id": "UPDATE accounts_membership SET user_id = %s WHERE id = %s",
     }
     values = {"tenant_id": tb.pk, "user_id": user("o@x.com").pk}
-    for column, statement in statements.items():
-        with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cur:
-            cur.execute(statement, [values[column], m.pk])
-    with connection.cursor() as cur:  # an unrelated column still updates
-        cur.execute("UPDATE accounts_membership SET is_active = %s WHERE id = %s", [False, m.pk])
+    # The S2-15 write trigger is satisfied (flag set) so this isolates the 0005 trigger.
+    with service_writes():
+        for column, statement in statements.items():
+            with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cur:
+                cur.execute(statement, [values[column], m.pk])
+        with connection.cursor() as cur:  # an unrelated column still updates
+            cur.execute(
+                "UPDATE accounts_membership SET is_active = %s WHERE id = %s", [False, m.pk]
+            )
     assert Membership.own_access.resolve_for(u).tenant_id == ta.pk  # type: ignore[union-attr]
 
 
