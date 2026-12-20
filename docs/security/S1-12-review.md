@@ -169,3 +169,94 @@ Severity scale: High = breaks a stated Done-when guarantee or a project rule; Me
 - That S1-10's audit table still has no UPDATE or DELETE for the application role after the merge.
 - The re-run of the ban with the F4 additions, and the Postgres concurrency test (F5).
 - No HTTP endpoint is added without an entry in the cross-tenant harness (rule 2).
+
+---
+
+# Re-review (2026-12-20), head 9124c84
+
+- Scope: fixes for F1 to F6 and F9 plus the new test-only MD5 password hasher.
+- Method: diff of 9124c84 against aac3a7c, then a fresh scratch worktree of the PR head. Suite: 301 passed, `manage.py check` clean. Adversarial probes on SQLite (no local Postgres). The Postgres behaviour (lock order, deadlock mapping, trigger) is judged by reading; CI on Postgres 16 is reported green by backend-dev, which I did not verify. Worktree and probe file deleted afterwards.
+
+## Verdict for phase 1: APPROVED, with conditions (none blocks the merge of phase 1)
+
+F1, F2 (as far as Python can go), F3, F4 (join paths), F5, F6 and F9 are fixed. Remaining items are residual risks in the name ban and plain `QuerySet`, listed as R1 to R4 and carried into the phase 2 checklist. Because nothing can call the services in production before phase 2 (`_audit` still raises `NotImplementedError`), no live exposure remains.
+
+## Status of the first-round findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| F1 High, user delete cascades | Fixed | `Membership.user` is `PROTECT`, `related_name="+"` (migration 0004). `User.delete()` and `UserQuerySet.delete()` call `_refuse_if_member`, which uses the unscoped `own_access` so it works in any or no tenant context. Probes: `user.delete()` with and without a tenant context, and `User.objects.filter().delete()`, all raise `UserHasMembershipError`. `User qs _raw_delete` is stopped by the DB foreign key (`IntegrityError`). Tenant delete: no context raises `TenantContextMissing`; from another tenant's context the foreign key fails (`IntegrityError`); Tenant has no cascade to Membership. `remove_membership` is the only removal path (admin actor, no self-removal, last-admin guard, `membership.removed` event). |
+| F2 Medium, write guard bypasses | Fixed except plain `QuerySet` | `save_base()` is guarded (probe: `MembershipWriteForbidden`); new instances are forced to INSERT in `save()` and `save_base()` refuses a non-forced new instance. `Membership.objects.filter().delete()` is refused. See R1 for the plain queryset. |
+| F3 Medium, stale actor | Fixed | `_lock` re-reads user and tenant `is_active` from the DB, then locks the actor row with the others and checks it is an active admin. |
+| F4 Medium, ban and joins | Fixed for the nine snippets, partly | See "F4 re-check" and R2. |
+| F5 Medium, lock order | Fixed by design, race test still open | See "F5 reasoning". |
+| F6 Medium, bootstrap | Fixed | See "F6". |
+| F9 Medium, DB backstop | Fixed for tenant_id and user_id | See "F9". |
+
+## F1: other routes to delete a membership
+
+Tried and blocked: `User.delete`, user queryset delete, user `_raw_delete` (DB FK), `Tenant.delete` in no or foreign context (no cascade, FK), `Membership.delete()` and `Membership.objects.filter().delete()` (guard). The collector can no longer remove memberships because the PROTECT check is replaced by the explicit `_refuse_if_member` check and the DB foreign key (`NO ACTION`), which also covers the race where a membership is created between the check and the delete.
+
+Still possible: `QuerySet(Membership).filter(...).delete()` removed a membership in my probe with no guard (see R1). Raw SQL `DELETE` is possible by definition and there is no DELETE trigger.
+
+## F2: judgment on the plain `QuerySet(Membership)`
+
+Confirmed unblockable in Python. A plain `QuerySet` (also reachable as `type(m).objects._queryset_class(type(m))`, which I ran) can read all tenants' rows, update `role`, `is_active` and `can_approve_risky`, and delete rows. Only `tenant_id` and `user_id` changes are stopped at the DB (trigger probe: `IntegrityError`, also for raw SQL). Accepted for phase 1 on these grounds: the attacker must already be running code inside the backend and must name the model class; the ban and PR review are the controls for that; the severity-critical immutability is DB-enforced. R1 asks for a cheap extra and a pre-go-live decision.
+
+## F4 re-check: no cross-tenant join path left
+
+Probes, all blocked with `FieldError` or `AttributeError`: `User.objects.filter(memberships__role=...)`, `User.objects.values("memberships__role")`, `prefetch_related("memberships")`, `Tenant.objects.filter(membership__role=...)`, `Tenant.objects.values("membership")`, `membership_set`. `Tenant` has no reverse accessor (`related_name="+"` on `tenant`). Forward joins from Membership (`select_related("tenant")`, `user`) are inside the scoped manager and only reach rows of the current tenant. No admin site is installed (`django.contrib.admin` is not in `INSTALLED_APPS`), so it is not a path today; if it is added, `Membership` must get a read-only `ModelAdmin` using the scoped manager.
+
+The extended ban (49 snippets, directory skip limited to `backend/tests` and `<app>/migrations`) now catches all nine of my first-round evasions (executed). New evasions I executed that it does not catch:
+
+1. `m = request.user.get_active_membership(); C = type(m); C.objects._queryset_class(C).update(role="admin")`. `type(m)` is flagged only when its argument name contains `user`, `request`, `membership` or `actor`; `m` does not. `_queryset_class`, `.model` on a queryset and `__reduce__` are not banned.
+2. `import_string("acco" + "unts.models.Memb" + "ership")` and `sys.modules["accounts." + "models"]` (string checks need the whole literal).
+3. `inspect.getmodule(m)`.
+
+R2: flag every single-argument `type(...)` call, `_queryset_class`, `import_string`, `sys`/`inspect`/`gc` imports and `.model` on non-`self` objects outside `accounts/`. Also add `remove_membership` to `ALLOWED_SERVICE_NAMES`, otherwise the future endpoint cannot import the one removal service without editing the ban. The docstring already admits it is a tripwire; the structural controls are the ones that count.
+
+## F5 reasoning (Postgres, not executed)
+
+- One `SELECT ... FOR UPDATE ... ORDER BY pk` selects the actor row, the target row and all active admins of the tenant. Postgres locks rows as it emits them, in sort order; since `pk` is never updated, the out-of-order caveat for `ORDER BY` with `FOR UPDATE` does not apply. Every transaction therefore takes locks in ascending pk, and two admin-changing transactions always share at least the admin set, so they serialise on the lowest common row. No lock-order cycle between two such transactions.
+- Two admins demoting each other (A demotes B, B demotes A): the second blocks on the first common row; after the first commits, READ COMMITTED re-reads the updated rows. The second transaction now sees its own actor row as non-admin and fails with `ActorNotAdminError`. If the actor row stays admin but the target was changed, `NoChangeError` or `LastAdminError` follows. The tenant cannot end up with zero active admins through concurrent demotion or deactivation. Removal and deactivation use the same lock set.
+- `bootstrap_membership` locks the tenant row, which other services do not. That is safe: bootstrap only runs for a tenant with no active admin, and every other service needs an active admin actor, so they cannot overlap.
+- Deadlock (40P01) and serialization failure (40001) are mapped to `MembershipConflictError` through `exc.__cause__.sqlstate`. The driver is `psycopg[binary]` 3.x, which exposes `sqlstate`, so the attribute is correct. The mapping is unit-tested with a fake cause only.
+- Residual (R3, Low): the user and tenant `is_active` re-reads are not locked, so a deactivation committed in the same few milliseconds is not seen. Also, `MembershipConflictError` says "retry" but a retry inside the caller's outer transaction fails, because Postgres aborts the whole transaction on a deadlock. The service must be called outside an outer `atomic` (the project has no `ATOMIC_REQUESTS`); document it.
+- A real two-connection Postgres test remains an open task. Judgment: acceptable for phase 1 and for phase 2 merge, because the guarantee follows from lock ordering and is supported by CI on Postgres for the single-connection paths. It must be done before the first HTTP endpoint is exposed (a gate on the endpoint task, not on this PR). The test-only database reset it needs should be limited to the test database.
+
+## F6: bootstrap
+
+Refuses a non-admin role, refuses when the tenant has an active admin (probe: with an active admin the call is refused; in my probe the target user already had a membership, so `UserAlreadyMemberError` fired first, and the unit tests cover the `BootstrapNotAllowedError` branch), locks the tenant row, audits with a null actor. Accepted. Note R4 below.
+
+## F9: trigger migration 0005
+
+Postgres `BEFORE UPDATE ... FOR EACH ROW` raising `integrity_constraint_violation` when `tenant_id` or `user_id` differs, and a SQLite equivalent, vendor-checked and reversible; other vendors raise `NotImplementedError`. Probes: raw SQL `UPDATE ... SET tenant_id` and a plain-queryset update of `tenant_id` both raised `IntegrityError`. Notes: on SQLite a later table rebuild drops the trigger (the migration says so); on Postgres the trigger can be dropped by the table owner, so the S1-10 split between the migration role and the application role should keep the application role from owning the table in production (infra to confirm).
+
+## Test-only password hasher
+
+`PASSWORD_HASHERS = [MD5PasswordHasher]` is only in `backend/config/settings_test.py`. `settings.py` does not set it. `wsgi.py`, `celery.py` and `manage.py` default to `config.settings`, and the only reference to `config.settings_test` is the pytest section of `pyproject.toml`; no Dockerfile, compose file or workflow selects it. It cannot reach production unless someone sets `DJANGO_SETTINGS_MODULE` to it by hand. Hardening suggestion (Info): refuse to import `settings_test` when `RAILWAY_ENVIRONMENT` or similar production markers are present.
+
+## Remaining builder decisions
+
+- `MANAGE_USERS` covering `can_approve_risky`: left as is pending the owner. Still an owner decision (options in the first review). Not a blocker, but must be decided before the membership endpoint ships.
+- Existence oracle in `UserAlreadyMemberError`: unchanged and acceptable (F7); the endpoint task must unify its response for "unknown user" and "already a member elsewhere".
+- Bootstrap entry point: acceptable. A runtime entry point should be a management command and must be listed in `docs/runbooks` by `infra`.
+- `config/settings.py`: unchanged since the first review (`TENANT_EXEMPT_MODELS`, `TENANT_GLOBAL_UNIQUE_CONSTRAINTS`); still acceptable.
+- Existing security tests: not weakened. The helper `member()` now writes straight to the table for any role, which is test-only (the `tests` directory is outside the ban's scope and is not production code); the removed tests are the ones tied to the old `bootstrap_membership` signature and the lock spy, replaced by new ones.
+
+## Residual risks carried forward
+
+- R1 (Medium, pre-go-live): plain `QuerySet`/`_queryset_class` can read all tenants' memberships and change `role`, `is_active`, `can_approve_risky` or delete rows. Options for the owning agent: (a) make `MembershipManager._queryset_class` return the guarded `MembershipQuerySet` so the `type(m)` route is guarded; (b) add a Postgres trigger on role, flag and delete that requires a transaction-local setting only the services set (`SET LOCAL`), which makes the service-only rule DB-enforced. Choose (a) now, decide (b) before go-live.
+- R2 (Low): ban gaps listed in the F4 re-check; add `remove_membership` to the allowed names.
+- R3 (Low): unlocked user and tenant activity re-reads; document that services run outside an outer transaction.
+- R4 (Low): `bootstrap_membership` also works for a tenant whose only admins are inactive. Confirm this is the intended recovery behaviour.
+
+## Phase 2 checklist (updated)
+
+1. Replace `_audit` with the S1-10 `record_event`, called in the same transaction as the write, with no `try/except`; payload carries actor, tenant, target, before, after. Delete the conftest recorder and the unwired-hook test; use the real audit table in tests.
+2. Exactly one event per successful service call, none on refusal, including `membership.removed` (after is `{}`) and `membership.bootstrapped` (actor null).
+3. The audit table has no UPDATE or DELETE for the application role after the merge (S1-10).
+4. Re-run the ban with R2 changes, and decide R1 (a) now and (b) before go-live.
+5. A real two-connection Postgres test for concurrent demotion, deactivation and removal of admins; this gates the first endpoint, not this PR.
+6. Every future endpoint on these services must be in the cross-tenant harness and must map `MembershipConflictError` to a retryable response.
+7. Owner decision on `MANAGE_USERS` versus a distinct action for `can_approve_risky`.
