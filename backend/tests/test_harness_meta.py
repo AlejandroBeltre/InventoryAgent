@@ -308,3 +308,191 @@ def test_f9_source_scan_exclusions_are_exact() -> None:
     assert is_production(("accounts", "tests", "x.py"))
     assert is_production(("foo", "venv", "x.py"))
     assert is_production(("accounts", "models.py"))
+
+
+# ---- S2-13: differential leak check for list endpoints (S1-06 review gap G1) --------
+
+
+def _widget_list(world: World) -> tuple[Endpoint, Any, Any]:
+    from tests.harness import scenarios as s
+
+    registry, _ = build_registry()
+    lst = next(e for e in registry.endpoints if e.url_name == "widget-list")
+    victim_obj = s.seed(lst, world.b.tenant)
+    s.seed(lst, world.a.tenant)
+    client = World.client_for(world.a.users["admin"])
+    return lst, victim_obj, client
+
+
+def _differential(world: World) -> None:
+    from tests.harness import scenarios as s
+
+    lst, victim_obj, client = _widget_list(world)
+    s.assert_list_independent_of_victim(
+        lst, client, world.b.tenant, victim_obj, s.url_for(lst, victim_obj), "meta"
+    )
+
+
+def test_s2_13_correct_scoped_list_passes_the_differential(api: None, world: World) -> None:
+    _differential(world)
+
+
+def test_s2_13_all_tenant_count_in_a_header_is_flagged(
+    api: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The G1 case: X-Total carries the all-tenant count, no marker anywhere."""
+    original = testapi.WidgetViewSet.list
+
+    def list_with_total_header(self: Any, request: Any, *a: Any, **kw: Any) -> Any:
+        from tests.testapp.models import Widget
+
+        response = original(self, request, *a, **kw)
+        response["X-Total"] = str(Widget.objects.all_tenants().count())
+        return response
+
+    monkeypatch.setattr(testapi.WidgetViewSet, "list", list_with_total_header)
+    with pytest.raises(AssertionError, match=r"differential leak.*X-Total|x-total"):
+        _differential(world)
+
+
+def test_s2_13_header_count_is_flagged_by_the_full_member_scenario(
+    api: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The marker scans and own-count check pass this view; only the differential fails it."""
+    original = testapi.WidgetViewSet.list
+
+    def list_with_total_header(self: Any, request: Any, *a: Any, **kw: Any) -> Any:
+        from tests.testapp.models import Widget
+
+        response = original(self, request, *a, **kw)
+        response["X-Total"] = str(Widget.objects.all_tenants().count())
+        return response
+
+    monkeypatch.setattr(testapi.WidgetViewSet, "list", list_with_total_header)
+    registry, _ = build_registry()
+    lst = next(e for e in registry.endpoints if e.url_name == "widget-list")
+    with pytest.raises(AssertionError, match="differential leak"):
+        run_member_scenarios(lst, world, world.a, world.b)
+
+
+def test_s2_13_count_in_the_body_is_flagged(
+    api: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A count under a key the own-count check does not know about."""
+    from rest_framework.response import Response
+
+    original = testapi.WidgetViewSet.list
+
+    def list_with_meta(self: Any, request: Any, *a: Any, **kw: Any) -> Response:
+        from tests.testapp.models import Widget
+
+        rows = original(self, request, *a, **kw).data
+        return Response(
+            {"results": rows, "meta": {"visible_in_system": Widget.objects.all_tenants().count()}}
+        )
+
+    monkeypatch.setattr(testapi.WidgetViewSet, "list", list_with_meta)
+    with pytest.raises(AssertionError, match="differential leak.*visible_in_system"):
+        _differential(world)
+
+
+def test_s2_13_count_in_a_cookie_is_flagged(
+    api: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even a cookie named like a framework cookie is compared when its value is a count."""
+    original = testapi.WidgetViewSet.list
+
+    def list_with_cookie(self: Any, request: Any, *a: Any, **kw: Any) -> Any:
+        from tests.testapp.models import Widget
+
+        response = original(self, request, *a, **kw)
+        response.set_cookie("csrftoken", str(Widget.objects.all_tenants().count()))
+        return response
+
+    monkeypatch.setattr(testapi.WidgetViewSet, "list", list_with_cookie)
+    with pytest.raises(AssertionError, match="differential leak.*cookies"):
+        _differential(world)
+
+
+def test_s2_13_a_leak_only_visible_in_head_content_length_is_flagged(
+    api: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Content-Length is deliberately not normalised: a HEAD has no body to compare."""
+    from rest_framework.response import Response
+
+    original = testapi.WidgetViewSet.list
+
+    def padded(self: Any, request: Any, *a: Any, **kw: Any) -> Response:
+        from tests.testapp.models import Widget
+
+        rows = original(self, request, *a, **kw).data
+        return Response({"results": rows, "pad": "x" * Widget.objects.all_tenants().count()})
+
+    monkeypatch.setattr(testapi.WidgetViewSet, "list", padded)
+    with pytest.raises(AssertionError, match="differential leak"):
+        _differential(world)
+
+
+def test_s2_13_unexplained_nondeterminism_fails_loudly(
+    api: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import uuid
+
+    from rest_framework.response import Response
+
+    original = testapi.WidgetViewSet.list
+
+    def with_request_id(self: Any, request: Any, *a: Any, **kw: Any) -> Response:
+        response: Response = original(self, request, *a, **kw)
+        response["X-Request-ID"] = uuid.uuid4().hex
+        return response
+
+    monkeypatch.setattr(testapi.WidgetViewSet, "list", with_request_id)
+    with pytest.raises(AssertionError, match="nondeterministic"):
+        _differential(world)
+
+
+def test_s2_13_normalisations_hide_only_the_clock_and_random_tokens() -> None:
+    from django.http import HttpResponse
+
+    from tests.harness.scenarios import response_fingerprint
+
+    def make(date: str, token: str, expires: str, total: str) -> HttpResponse:
+        r = HttpResponse("body")
+        r["Date"] = date
+        r["X-Total"] = total
+        r.set_cookie("csrftoken", token)
+        r.cookies["csrftoken"]["expires"] = expires
+        return r
+
+    base = response_fingerprint(make("Mon", "a" * 32, "e1", "3"))
+    # N1 (Date), N2 (random token value, cookie expiry) are normalised away ...
+    assert base == response_fingerprint(make("Tue", "B" * 64, "e2", "3"))
+    # ... but a different count header, or a non-token-shaped cookie value, is not.
+    assert base != response_fingerprint(make("Mon", "a" * 32, "e1", "4"))
+    assert response_fingerprint(make("Mon", "7", "e1", "3")) != response_fingerprint(
+        make("Mon", "8", "e1", "3")
+    )
+
+
+def test_s2_13_the_differential_runs_in_the_full_scenario_for_every_role(
+    api: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests.harness import scenarios as s
+
+    calls: list[str] = []
+    original = s.assert_list_independent_of_victim
+
+    def spy(*args: Any, **kwargs: Any) -> None:
+        calls.append(args[-1])
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(s, "assert_list_independent_of_victim", spy)
+    registry, _ = build_registry()
+    lst = next(e for e in registry.endpoints if e.url_name == "widget-list")
+    run_all_scenarios(lst, world)
+    members = [c for c in calls if "@" in c]
+    from accounts.roles import Role
+
+    assert len(members) == 2 * len(Role)  # every role, both directions
+    assert {"anonymous", "no-membership", "superuser"} <= set(calls)
