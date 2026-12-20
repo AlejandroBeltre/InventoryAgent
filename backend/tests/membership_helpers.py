@@ -5,17 +5,17 @@ from __future__ import annotations
 from typing import Any
 
 from accounts.models import Membership, User
-from accounts.services import bootstrap_membership
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
 
 def member(user: User, tenant: Tenant, role: str, **kw: Any) -> Membership:
-    """Create a membership through the system path (valid inputs only)."""
-    if kw.get("is_active") is False:
-        return raw_member(user, tenant, role, **kw)
-    with tenant_context(tenant):
-        return bootstrap_membership(user=user, role=role, **kw)
+    """Create a membership as test setup (any role), writing straight to the table.
+
+    The production system path, bootstrap_membership, only creates a first admin, so
+    test fixtures cannot use it. This skips service guards and audit on purpose.
+    """
+    return raw_member(user, tenant, role, **kw)
 
 
 def raw_member(user: User, tenant: Tenant, role: str, **kw: Any) -> Membership:

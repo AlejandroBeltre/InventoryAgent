@@ -10,9 +10,11 @@ from accounts import services
 from accounts._write_guard import service_writes
 from accounts.exceptions import (
     ActorNotAdminError,
+    BootstrapNotAllowedError,
     ElevatedFlagRoleError,
     InvalidRoleError,
     LastAdminError,
+    MembershipConflictError,
     MembershipError,
     MembershipImmutableError,
     MembershipNotFoundError,
@@ -20,10 +22,12 @@ from accounts.exceptions import (
     NoChangeError,
     SelfChangeError,
     UserAlreadyMemberError,
+    UserHasMembershipError,
 )
 from accounts.models import Membership, User
+from django.core.exceptions import FieldError
 from django.core.management import call_command
-from django.db import models
+from django.db import IntegrityError, OperationalError, connection, models, transaction
 from tenants.context import tenant_context
 from tenants.exceptions import TenantContextMissing, TenantScopingError
 from tenants.models import Tenant, TenantManager
@@ -382,7 +386,7 @@ def test_last_admin_guard_unit(ta: Tenant) -> None:
     _, m1 = mk("a1@x.com", ta, "admin")
     with tenant_context(ta):
         with pytest.raises(LastAdminError):
-            services._guard_last_admin(m1)
+            services._guard_last_admin(m1, [m1])
 
 
 def test_admin_rows_are_locked_inside_a_transaction(
@@ -399,7 +403,8 @@ def test_admin_rows_are_locked_inside_a_transaction(
     monkeypatch.setattr(models.QuerySet, "select_for_update", spy)
     with tenant_context(ta):
         services.deactivate_membership(actor=org["admin"], membership_id=org["m_admin2"].pk)
-    assert locked.count("Membership") >= 2  # the target row and the admin set
+    # actor, target and admin rows are locked in ONE pass (single ordered query)
+    assert locked.count("Membership") == 1
 
 
 def test_concurrent_demotions_leave_one_admin(ta: Tenant) -> None:
@@ -474,24 +479,42 @@ def test_services_fail_loudly_without_context(ta: Tenant, org: dict[str, Any]) -
         services.bootstrap_membership(user=user("n2@x.com"), role="admin")
 
 
-def test_bootstrap_validates_and_audits(ta: Tenant, audit_calls: list[Any]) -> None:
+def test_bootstrap_only_creates_first_admin(ta: Tenant, tb: Tenant, audit_calls: list[Any]) -> None:
     u = user("first@x.com")
     with tenant_context(ta):
-        m = services.bootstrap_membership(user=u, role="admin")
-        with pytest.raises(InvalidRoleError):
-            services.bootstrap_membership(user=user("x@x.com"), role="owner")
-        with pytest.raises(ElevatedFlagRoleError):
-            services.bootstrap_membership(
-                user=user("y@x.com"), role="buyer", can_approve_risky=True
-            )
-        with pytest.raises(UserAlreadyMemberError):
-            services.bootstrap_membership(user=u, role="viewer")
+        with pytest.raises(BootstrapNotAllowedError):
+            services.bootstrap_membership(user=user("x@x.com"), role="buyer")
+        with pytest.raises(BootstrapNotAllowedError):
+            services.bootstrap_membership(user=user("y@x.com"), role="approver")
+        m = services.bootstrap_membership(user=u)
+        assert m.role == "admin"
+        # The tenant now has an active admin: no second bootstrap, whatever the role.
+        with pytest.raises(BootstrapNotAllowedError):
+            services.bootstrap_membership(user=user("z@x.com"), role="admin")
+        with pytest.raises(BootstrapNotAllowedError):
+            services.bootstrap_membership(user=user("w@x.com"), role="viewer")
     [call] = audit_calls
     assert (call.event, call.actor_user_id, call.target_membership_id) == (
         "membership.bootstrapped",
         None,
         m.pk,
     )
+    with tenant_context(tb):  # another tenant without an admin is unaffected
+        assert services.bootstrap_membership(user=user("tb@x.com")).tenant_id == tb.pk
+
+
+def test_bootstrap_allowed_again_when_only_admin_is_inactive(ta: Tenant) -> None:
+    _, m = mk("a1@x.com", ta, "admin")
+    with service_writes(), tenant_context(ta):
+        Membership.objects.filter(pk=m.pk).update(is_active=False)
+    with tenant_context(ta):
+        services.bootstrap_membership(user=user("a2@x.com"))
+
+
+def test_bootstrap_still_checks_user_state(ta: Tenant) -> None:
+    u, _ = mk("a1@x.com", ta, "viewer")
+    with tenant_context(ta), pytest.raises(UserAlreadyMemberError):
+        services.bootstrap_membership(user=u)
 
 
 def test_unwired_audit_hook_fails_loudly_and_rolls_back(ta: Tenant, real_audit_hook: None) -> None:
@@ -508,3 +531,193 @@ def mk_raw_admin(tenant: Tenant) -> tuple[User, Membership]:
 
     u = user("root@x.com")
     return u, raw_member(u, tenant, "admin")
+
+
+# ---- S1-12 security review fixes ---------------------------------------------------------
+
+
+def test_user_with_membership_cannot_be_deleted(ta: Tenant, tb: Tenant) -> None:
+    """F1: the collector never removes memberships behind the guards."""
+    u, m = mk("a@x.com", ta, "admin")
+    for ctx in (ta, tb, None):
+        with tenant_context(ctx):
+            with pytest.raises(UserHasMembershipError):
+                u.delete()
+            with pytest.raises(UserHasMembershipError):
+                User.objects.filter(pk=u.pk).delete()
+    assert Membership.own_access.resolve_for(u) == m
+
+
+def test_membership_fk_is_protect() -> None:
+    assert Membership._meta.get_field("user").remote_field.on_delete is models.PROTECT
+    assert Membership._meta.get_field("tenant").remote_field.on_delete is models.PROTECT
+
+
+def test_protect_blocks_collector_even_if_service_check_is_skipped(ta: Tenant) -> None:
+    from django.db.models.deletion import ProtectedError
+
+    u, _ = mk("a@x.com", ta, "admin")
+    with tenant_context(ta), pytest.raises(ProtectedError):
+        models.Model.delete(u)  # skips User.delete(): the PROTECT FK still refuses
+
+
+def test_tenant_with_memberships_cannot_be_deleted(ta: Tenant) -> None:
+    from django.db.models.deletion import ProtectedError
+
+    mk("a@x.com", ta, "admin")
+    with tenant_context(ta), pytest.raises(ProtectedError):
+        ta.delete()
+
+
+def test_user_without_membership_can_be_deleted_only_with_a_tenant_context(ta: Tenant) -> None:
+    """The deletion collector reads memberships through the scoped manager: no context,
+    no deletion (loud). Documented consequence of PROTECT on a tenant-scoped model."""
+    free = user("free@x.com")
+    with pytest.raises(TenantContextMissing):
+        free.delete()
+    with tenant_context(ta):
+        free.delete()
+    assert not User.objects.filter(email="free@x.com").exists()
+
+
+def test_remove_membership_guards_and_audit(
+    ta: Tenant, tb: Tenant, org: dict[str, Any], audit_calls: list[Any]
+) -> None:
+    _, other = mk("o@x.com", tb, "viewer")
+    audit_calls.clear()
+    with tenant_context(ta):
+        with pytest.raises(SelfChangeError):
+            services.remove_membership(actor=org["admin"], membership_id=org["m_admin"].pk)
+        with pytest.raises(ActorNotAdminError):
+            services.remove_membership(actor=org["buyer"], membership_id=org["m_appr"].pk)
+        with pytest.raises(MembershipNotFoundError):
+            services.remove_membership(actor=org["admin"], membership_id=other.pk)
+        assert audit_calls == []
+        services.remove_membership(actor=org["admin"], membership_id=org["m_appr"].pk)
+        assert not Membership.objects.filter(pk=org["m_appr"].pk).exists()
+    [call] = audit_calls
+    assert call.event == "membership.removed"
+    assert call.target_membership_id == org["m_appr"].pk
+    assert call.before is not None and call.after == {}
+    assert Membership.own_access.resolve_for(other.user) is not None  # tenant B untouched
+
+
+def test_remove_last_admin_guard_unit_and_other_admin_removal(
+    ta: Tenant, org: dict[str, Any]
+) -> None:
+    with tenant_context(ta):
+        services.remove_membership(actor=org["admin"], membership_id=org["m_admin2"].pk)
+        with pytest.raises(SelfChangeError):
+            services.remove_membership(actor=org["admin"], membership_id=org["m_admin"].pk)
+
+
+def test_save_base_and_plain_instance_writes_refused(ta: Tenant, tb: Tenant) -> None:
+    """F2: save_base, and saving a new instance over an existing pk."""
+    u, m = mk("a@x.com", ta, "admin")
+    m.role = "viewer"
+    with tenant_context(ta):
+        with pytest.raises(MembershipWriteForbidden):
+            m.save_base()
+    other = user("o@x.com")
+    with service_writes(), tenant_context(ta):
+        clone = Membership(pk=m.pk, tenant=ta, user=other, role="viewer")
+        with pytest.raises(IntegrityError):
+            with transaction.atomic():
+                clone.save()  # force_insert: no UPDATE of the existing row
+        with pytest.raises(MembershipWriteForbidden):
+            Membership(tenant=ta, user=other, role="viewer").save_base()  # no force_insert
+    assert Membership.own_access.resolve_for(u).role == "admin"  # type: ignore[union-attr]
+
+
+def test_stale_actor_object_cannot_act(ta: Tenant, org: dict[str, Any]) -> None:
+    """F3: activity of actor and tenant is re-read from the database."""
+    stale = org["admin"]
+    assert stale.is_active  # the in-memory object still says active
+    User.objects.filter(pk=stale.pk).update(is_active=False)
+    with tenant_context(ta):
+        with pytest.raises(ActorNotAdminError):
+            services.change_role(actor=stale, membership_id=org["m_buyer"].pk, role="viewer")
+        with pytest.raises(ActorNotAdminError):
+            services.create_membership(actor=stale, user=user("n@x.com"), role="viewer")
+
+
+def test_stale_tenant_object_cannot_act(ta: Tenant, org: dict[str, Any]) -> None:
+    Tenant.objects.filter(pk=ta.pk).update(is_active=False)
+    assert ta.is_active  # stale in-memory tenant
+    with tenant_context(ta), pytest.raises(ActorNotAdminError):
+        services.change_role(actor=org["admin"], membership_id=org["m_buyer"].pk, role="viewer")
+
+
+def test_stale_actor_membership_demoted_in_db(ta: Tenant, org: dict[str, Any]) -> None:
+    with service_writes(), tenant_context(ta):
+        Membership.objects.filter(pk=org["m_admin"].pk).update(role="viewer")
+    with tenant_context(ta), pytest.raises(ActorNotAdminError):
+        services.change_role(actor=org["admin"], membership_id=org["m_buyer"].pk, role="viewer")
+
+
+def test_locking_query_is_one_ordered_pass(ta: Tenant, org: dict[str, Any]) -> None:
+    from django.db import connection
+    from django.test.utils import CaptureQueriesContext
+
+    with tenant_context(ta), CaptureQueriesContext(connection) as ctx:
+        services.deactivate_membership(actor=org["admin"], membership_id=org["m_admin2"].pk)
+    selects = [q["sql"] for q in ctx.captured_queries if 'FROM "accounts_membership"' in q["sql"]]
+    locking = [q for q in selects if "ORDER BY" in q and " OR " in q]
+    assert len(locking) == 1 and 'ORDER BY "accounts_membership"."id"' in locking[0]
+
+
+@pytest.mark.parametrize(
+    ("sqlstate", "typed"), [("40P01", True), ("40001", True), ("08006", False)]
+)
+def test_deadlock_and_serialization_errors_become_typed(
+    ta: Tenant, org: dict[str, Any], monkeypatch: pytest.MonkeyPatch, sqlstate: str, typed: bool
+) -> None:
+    class Cause(Exception):
+        pass
+
+    cause = Cause("x")
+    cause.sqlstate = sqlstate  # type: ignore[attr-defined]
+
+    def boom(*a: Any, **k: Any) -> Any:
+        raise OperationalError("db") from cause
+
+    monkeypatch.setattr(services, "_lock", boom)
+    expected = MembershipConflictError if typed else OperationalError
+    with tenant_context(ta), pytest.raises(expected):
+        services.change_role(actor=org["admin"], membership_id=org["m_buyer"].pk, role="viewer")
+
+
+@pytest.mark.parametrize(
+    "lookup",
+    [
+        {"memberships__role": "admin"},
+        {"memberships__tenant_id": 1},
+        {"memberships": None},
+    ],
+)
+def test_user_to_membership_joins_do_not_exist(ta: Tenant, lookup: dict[str, Any]) -> None:
+    """F4: User is unscoped, so a reverse join to memberships would cross tenants."""
+    mk("a@x.com", ta, "admin")
+    with pytest.raises(FieldError):
+        list(User.objects.filter(**lookup))
+    with pytest.raises((FieldError, AttributeError)):
+        list(User.objects.prefetch_related("memberships"))  # type: ignore[misc]
+    with pytest.raises(FieldError):
+        list(User.objects.values("memberships__role"))  # type: ignore[misc]
+    assert not hasattr(User(), "memberships")
+
+
+def test_db_trigger_blocks_tenant_and_user_change_in_raw_sql(ta: Tenant, tb: Tenant) -> None:
+    """F9: the backstop holds even when every Python guard is skipped."""
+    u, m = mk("a@x.com", ta, "admin")
+    statements = {
+        "tenant_id": "UPDATE accounts_membership SET tenant_id = %s WHERE id = %s",
+        "user_id": "UPDATE accounts_membership SET user_id = %s WHERE id = %s",
+    }
+    values = {"tenant_id": tb.pk, "user_id": user("o@x.com").pk}
+    for column, statement in statements.items():
+        with pytest.raises(IntegrityError), transaction.atomic(), connection.cursor() as cur:
+            cur.execute(statement, [values[column], m.pk])
+    with connection.cursor() as cur:  # an unrelated column still updates
+        cur.execute("UPDATE accounts_membership SET is_active = %s WHERE id = %s", [False, m.pk])
+    assert Membership.own_access.resolve_for(u).tenant_id == ta.pk  # type: ignore[union-attr]

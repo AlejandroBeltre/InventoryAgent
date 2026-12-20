@@ -15,19 +15,24 @@ production before phase 2 replaces `_audit`. Tests replace it with a recorder.
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, transaction
+from django.db.models import Q
 from tenants.context import get_current_tenant
 from tenants.models import Tenant
 
 from ._write_guard import service_writes
 from .exceptions import (
     ActorNotAdminError,
+    BootstrapNotAllowedError,
     ElevatedFlagRoleError,
     InvalidRoleError,
     LastAdminError,
+    MembershipConflictError,
     MembershipNotFoundError,
     NoChangeError,
     SelfChangeError,
@@ -61,21 +66,72 @@ def _audit(change: MembershipChange) -> None:
     )
 
 
+_RETRYABLE_SQLSTATES = {"40P01", "40001"}  # deadlock_detected, serialization_failure
+
+
+def _service[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
+    """Run `fn` in one transaction; map deadlock/serialization errors to a typed error."""
+
+    @functools.wraps(fn)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
+        try:
+            with transaction.atomic():
+                return fn(*args, **kwargs)
+        except OperationalError as exc:
+            if getattr(exc.__cause__, "sqlstate", None) in _RETRYABLE_SQLSTATES:
+                raise MembershipConflictError(
+                    "Concurrent membership change; nothing was written, retry the call"
+                ) from exc
+            raise
+
+    return wrapper
+
+
 def _snapshot(m: Membership) -> dict[str, Any]:
     return {"role": m.role, "is_active": m.is_active, "can_approve_risky": m.can_approve_risky}
 
 
-def _require_admin_actor(actor: User) -> Membership:
-    """The actor's active admin membership in the CURRENT tenant, or raise."""
+@dataclass(frozen=True)
+class _Locked:
+    actor: Membership
+    target: Membership | None
+    admins: list[Membership]
+
+    def require_target(self) -> Membership:
+        if self.target is None:
+            raise MembershipNotFoundError("No target membership was requested")
+        return self.target
+
+
+def _lock(actor: User, membership_id: int | None = None) -> _Locked:
+    """Re-read the actor, tenant and rows from the DB and lock them in ONE ordered pass.
+
+    Nothing about the actor or tenant is taken from the in-memory objects: a stale
+    `User` (deactivated in the database) cannot act. The actor row, the target row and
+    every active admin row are locked together, ordered by pk, so two callers always
+    take locks in the same order (no deadlock between two admins demoting each other).
+    """
     tenant = get_current_tenant()  # TenantContextMissing without a context
-    if not isinstance(actor, User) or actor.pk is None or not actor.is_active:
+    if not isinstance(actor, User) or actor.pk is None:
+        raise ActorNotAdminError("The acting user is not a saved user")
+    if not User.objects.filter(pk=actor.pk, is_active=True).exists():
         raise ActorNotAdminError("The acting user is not an active user")
-    if not tenant.is_active:
+    if not Tenant.objects.filter(pk=tenant.pk, is_active=True).exists():
         raise ActorNotAdminError("The current tenant is not active")
-    mine = Membership.objects.filter(user_id=actor.pk, is_active=True).first()
-    if mine is None or not role_allows(Role(mine.role), Action.MANAGE_USERS):
+    wanted = Q(user_id=actor.pk) | Q(role=Role.ADMIN.value, is_active=True)
+    if membership_id is not None:
+        wanted |= Q(pk=membership_id)
+    rows = list(Membership.objects.select_for_update().filter(wanted).order_by("pk"))
+    mine = next((r for r in rows if r.user_id == actor.pk), None)
+    if mine is None or not mine.is_active or not role_allows(Role(mine.role), Action.MANAGE_USERS):
         raise ActorNotAdminError("The acting user is not an admin of the current tenant")
-    return mine
+    target = None
+    if membership_id is not None:
+        target = next((r for r in rows if r.pk == membership_id), None)
+        if target is None:
+            raise MembershipNotFoundError("No such membership in the current tenant")
+    admins = [r for r in rows if r.role == Role.ADMIN.value and r.is_active]
+    return _Locked(mine, target, admins)
 
 
 def _parse_role(role: str) -> Role:
@@ -90,19 +146,8 @@ def _check_flag_role(role: Role, can_approve_risky: bool) -> None:
         raise ElevatedFlagRoleError("can_approve_risky is only allowed on the approver role")
 
 
-def _locked_target(membership_id: int) -> Membership:
-    """The membership row, locked, from the current tenant only (foreign == missing)."""
-    target = Membership.objects.select_for_update().filter(pk=membership_id).first()
-    if target is None:
-        raise MembershipNotFoundError("No such membership in the current tenant")
-    return target
-
-
-def _guard_last_admin(target: Membership) -> None:
-    """Refuse when `target` is the only active admin. Locks all active admin rows."""
-    admins = list(
-        Membership.objects.select_for_update().filter(role=Role.ADMIN.value, is_active=True)
-    )
+def _guard_last_admin(target: Membership, admins: list[Membership]) -> None:
+    """Refuse when `target` is the only active admin (`admins` is the locked admin set)."""
     if len(admins) <= 1 and any(a.pk == target.pk for a in admins):
         raise LastAdminError("The tenant would be left without an active admin")
 
@@ -112,16 +157,12 @@ def _no_self(actor: User, target: Membership) -> None:
         raise SelfChangeError("A user cannot change their own role, flags or activation")
 
 
-def _commit_change(
-    event: str, actor: User | None, target: Membership, before: dict[str, Any] | None
-) -> Membership:
-    with service_writes():
-        target.save()
-    return _emit(event, actor, target, before)
-
-
 def _emit(
-    event: str, actor: User | None, target: Membership, before: dict[str, Any] | None
+    event: str,
+    actor: User | None,
+    target: Membership,
+    before: dict[str, Any] | None,
+    after: dict[str, Any] | None = None,
 ) -> Membership:
     _audit(
         MembershipChange(
@@ -131,10 +172,18 @@ def _emit(
             target_membership_id=target.pk,
             target_user_id=target.user_id,
             before=before,
-            after=_snapshot(target),
+            after=_snapshot(target) if after is None else after,
         )
     )
     return target
+
+
+def _commit_change(
+    event: str, actor: User | None, target: Membership, before: dict[str, Any] | None
+) -> Membership:
+    with service_writes():
+        target.save()
+    return _emit(event, actor, target, before)
 
 
 def _create(
@@ -161,48 +210,55 @@ def _create(
     return _emit(event, actor, membership, None)
 
 
-@transaction.atomic
+@_service
 def create_membership(
     *, actor: User, user: User, role: str, can_approve_risky: bool = False
 ) -> Membership:
     """Add `user` to the current tenant. The actor must be an admin of that tenant."""
-    admin = _require_admin_actor(actor)
-    if user.pk == admin.user_id:
+    locked = _lock(actor)
+    if user.pk == locked.actor.user_id:
         raise SelfChangeError("A user cannot change their own role, flags or activation")
     return _create("membership.created", actor, user, role, can_approve_risky)
 
 
-@transaction.atomic
-def bootstrap_membership(*, user: User, role: str, can_approve_risky: bool = False) -> Membership:
-    """System path, no acting admin: provisioning a tenant's first admin, seeds, tests.
+@_service
+def bootstrap_membership(*, user: User, role: str = "admin") -> Membership:
+    """System path, no acting admin: the FIRST admin of a tenant that has none.
 
-    It still needs a tenant context and still audits (actor is recorded as None).
-    It is not an API for request handling; importing it outside accounts/ and
-    tests is banned by the hardening tests.
+    Refused unless the current tenant has no active admin and `role` is admin, so it
+    cannot add privileges to a tenant that is already administered. The tenant row is
+    locked so two concurrent bootstraps cannot both pass. Not an API for request
+    handling: importing it outside accounts/ and tests is banned by the hardening
+    tests; a runtime entry point should be a management command.
     """
-    return _create("membership.bootstrapped", None, user, role, can_approve_risky)
+    tenant = get_current_tenant()
+    Tenant.objects.select_for_update().get(pk=tenant.pk)
+    if role != Role.ADMIN.value:
+        raise BootstrapNotAllowedError("bootstrap_membership only creates an admin")
+    if Membership.objects.filter(role=Role.ADMIN.value, is_active=True).exists():
+        raise BootstrapNotAllowedError("The tenant already has an active admin")
+    return _create("membership.bootstrapped", None, user, role, False)
 
 
-@transaction.atomic
+@_service
 def change_role(*, actor: User, membership_id: int, role: str) -> Membership:
-    _require_admin_actor(actor)
+    locked = _lock(actor, membership_id)
+    target = locked.require_target()
     parsed = _parse_role(role)
-    target = _locked_target(membership_id)
     _no_self(actor, target)
     if target.role == parsed.value:
         raise NoChangeError("The membership already has this role")
     _check_flag_role(parsed, target.can_approve_risky)
     if target.role == Role.ADMIN.value and target.is_active:
-        _guard_last_admin(target)
+        _guard_last_admin(target, locked.admins)
     before = _snapshot(target)
     target.role = parsed.value
     return _commit_change("membership.role_changed", actor, target, before)
 
 
-@transaction.atomic
+@_service
 def set_can_approve_risky(*, actor: User, membership_id: int, value: bool) -> Membership:
-    _require_admin_actor(actor)
-    target = _locked_target(membership_id)
+    target = _lock(actor, membership_id).require_target()
     _no_self(actor, target)
     if target.can_approve_risky == value:
         raise NoChangeError("The flag already has this value")
@@ -212,27 +268,43 @@ def set_can_approve_risky(*, actor: User, membership_id: int, value: bool) -> Me
     return _commit_change("membership.risky_flag_changed", actor, target, before)
 
 
-@transaction.atomic
+@_service
 def deactivate_membership(*, actor: User, membership_id: int) -> Membership:
-    _require_admin_actor(actor)
-    target = _locked_target(membership_id)
+    locked = _lock(actor, membership_id)
+    target = locked.require_target()
     _no_self(actor, target)
     if not target.is_active:
         raise NoChangeError("The membership is already inactive")
     if target.role == Role.ADMIN.value:
-        _guard_last_admin(target)
+        _guard_last_admin(target, locked.admins)
     before = _snapshot(target)
     target.is_active = False
     return _commit_change("membership.deactivated", actor, target, before)
 
 
-@transaction.atomic
+@_service
 def reactivate_membership(*, actor: User, membership_id: int) -> Membership:
-    _require_admin_actor(actor)
-    target = _locked_target(membership_id)
+    target = _lock(actor, membership_id).require_target()
     _no_self(actor, target)
     if target.is_active:
         raise NoChangeError("The membership is already active")
     before = _snapshot(target)
     target.is_active = True
     return _commit_change("membership.reactivated", actor, target, before)
+
+
+@_service
+def remove_membership(*, actor: User, membership_id: int) -> None:
+    """Delete a membership. The only supported way to remove one."""
+    locked = _lock(actor, membership_id)
+    target = locked.require_target()
+    _no_self(actor, target)
+    if target.role == Role.ADMIN.value and target.is_active:
+        _guard_last_admin(target, locked.admins)
+    before = _snapshot(target)
+    snapshot = Membership(
+        pk=target.pk, tenant_id=target.tenant_id, user_id=target.user_id, role=target.role
+    )
+    with service_writes():
+        target.delete()
+    _emit("membership.removed", actor, snapshot, before, after={})

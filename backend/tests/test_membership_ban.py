@@ -6,6 +6,15 @@ scoped default manager and the service-only write path; this ban keeps other app
 from even importing the account models, so the only surface is accounts.services
 and `user.get_active_membership()`.
 
+HONEST SCOPE: this is a tripwire against accidents and spelling variants, not a
+barrier. A static scan cannot prove absence of a dynamic access. The structural
+controls are: the tenant-scoped default manager; related_name="+" on
+Membership.user (no User-to-membership joins); PROTECT on the user FK; the
+service-only write guards (save, save_base, update, bulk_*, delete); the database
+trigger that freezes tenant_id and user_id; and `Membership.own_access` exposing no
+queryset. Still only a tripwire: `QuerySet(Model)` built from a model class obtained
+some unlisted way (it is unscoped and unguarded for reads and updates).
+
 The detector flags NAMES, so it does not depend on how a name is later used:
 imports (any alias), attribute access, bare names, string constants, `type(x.user)`,
 `__class__`, and the Django registry lookups.
@@ -83,43 +92,6 @@ def _mentions_userish(node: ast.AST) -> bool:
     return False
 
 
-def account_ban_offenders(source: str, rel: str) -> list[str]:
-    found: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        line = getattr(node, "lineno", 0)
-        if isinstance(node, ast.ImportFrom):
-            module = node.module or ""
-            if module == "accounts" or module.startswith("accounts."):
-                for alias in node.names:
-                    if module in ALLOWED_MODULES:
-                        continue
-                    if module == "accounts.services" and alias.name in ALLOWED_SERVICE_NAMES:
-                        continue
-                    found.append(f"{rel}:{line} imports {module}.{alias.name}")
-            for alias in node.names:
-                if alias.name in BANNED_NAMES | {"User"} and not module.startswith("accounts"):
-                    found.append(f"{rel}:{line} imports {alias.name}")
-        elif isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.name == "accounts" or alias.name.startswith("accounts."):
-                    found.append(f"{rel}:{line} imports {alias.name}")
-        elif isinstance(node, ast.Name) and node.id in BANNED_NAMES:
-            found.append(f"{rel}:{line} name {node.id}")
-        elif isinstance(node, ast.Attribute) and node.attr in BANNED_ATTRS:
-            found.append(f"{rel}:{line} attribute .{node.attr}")
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if node.value in BANNED_STRINGS:
-                found.append(f"{rel}:{line} string {node.value!r}")
-        elif (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id in {"type", "__import__"}
-            and (node.func.id == "__import__" or any(_mentions_userish(a) for a in node.args))
-        ):
-            found.append(f"{rel}:{line} {node.func.id}(...) on a user object")
-    return found
-
-
 # Files that may use generic model introspection or the user-model setting. Each
 # is reviewed infrastructure that never names Membership; adding one needs a reason.
 FILE_ALLOWLIST = {
@@ -127,11 +99,119 @@ FILE_ALLOWLIST = {
     "tenants/checks.py",  # system checks inspect every model's managers
     "tenants/models.py",  # FK validation resolves related models generically
 }
+# The one public accessor outside code may call on a user object.
+ALLOWED_ATTRS = {"get_active_membership"}
+
+# Substring bans: any identifier, attribute, keyword or string containing this.
+_SUBSTRINGS = ("membership",)
+# Calls that reach the model class or write rows without the managers.
+_BANNED_CALL_NAMES = {"QuerySet", "import_module", "__import__", "importlib"}
+_BANNED_META_ATTRS = {"model", "concrete_model", "related_objects", "related_model"}
+_DYNAMIC_ACCESS = {"getattr", "setattr", "delattr", "vars"}
+_MODEL_NAMES = BANNED_NAMES | {"User"}
+
+
+def _resolve_relative(rel: str, module: str | None, level: int) -> str:
+    package = rel.split("/")[:-1]
+    base = package[: max(len(package) - (level - 1), 0)]
+    return ".".join([*base, *([module] if module else [])])
+
+
+def account_ban_offenders(source: str, rel: str) -> list[str]:
+    found: list[str] = []
+    tree = ast.parse(source)
+    docstrings: set[int] = set()
+    for scope in ast.walk(tree):
+        if isinstance(scope, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+            first = scope.body[0] if scope.body else None
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                docstrings.add(id(first.value))
+    for node in ast.walk(tree):
+        line = getattr(node, "lineno", 0)
+        if id(node) in docstrings:
+            continue
+        if isinstance(node, ast.ImportFrom):
+            module = node.module or ""
+            if node.level:
+                module = _resolve_relative(rel, node.module, node.level)
+            names = {alias.name for alias in node.names}
+            from_accounts = module == "accounts" or module.startswith("accounts.")
+            if from_accounts:
+                for alias in node.names:
+                    if alias.name in _MODEL_NAMES or alias.name.startswith("_"):
+                        found.append(f"{rel}:{line} imports {module}.{alias.name}")
+                    elif module in ALLOWED_MODULES:
+                        continue
+                    elif module == "accounts.services" and alias.name in ALLOWED_SERVICE_NAMES:
+                        continue
+                    else:
+                        found.append(f"{rel}:{line} imports {module}.{alias.name}")
+            elif "accounts" in names and module in {"", "."}:
+                found.append(f"{rel}:{line} relative import of accounts")
+            for alias in node.names:
+                if alias.name in _MODEL_NAMES and not from_accounts:
+                    found.append(f"{rel}:{line} imports {alias.name}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "accounts" or alias.name.startswith("accounts."):
+                    found.append(f"{rel}:{line} imports {alias.name}")
+                if alias.name == "importlib" or alias.name.startswith("importlib."):
+                    found.append(f"{rel}:{line} imports {alias.name}")
+        elif isinstance(node, ast.Name):
+            if node.id in _MODEL_NAMES or node.id in _BANNED_CALL_NAMES:
+                found.append(f"{rel}:{line} name {node.id}")
+            elif any(w in node.id.lower() for w in _SUBSTRINGS):
+                found.append(f"{rel}:{line} name {node.id}")
+        elif isinstance(node, ast.Attribute):
+            if node.attr in BANNED_ATTRS or node.attr in _BANNED_CALL_NAMES:
+                found.append(f"{rel}:{line} attribute .{node.attr}")
+            elif node.attr in {"save_base", "_raw_delete", "_update", "_meta"}:
+                found.append(f"{rel}:{line} attribute .{node.attr}")
+            elif node.attr not in ALLOWED_ATTRS and any(
+                w in node.attr.lower() for w in _SUBSTRINGS
+            ):
+                found.append(f"{rel}:{line} attribute .{node.attr}")
+        elif isinstance(node, ast.keyword):
+            if node.arg and any(w in node.arg.lower() for w in _SUBSTRINGS):
+                found.append(f"{rel}:{line} keyword {node.arg}")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value.lower()
+            if node.value in BANNED_STRINGS or any(w in text for w in _SUBSTRINGS):
+                found.append(f"{rel}:{line} string {node.value!r}")
+            elif "accounts" in text and any(w in text for w in ("models", "services", "_write")):
+                found.append(f"{rel}:{line} string {node.value!r}")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            name = node.func.id
+            if name in {"type", "__import__"} and (
+                name == "__import__" or any(_mentions_userish(a) for a in node.args)
+            ):
+                found.append(f"{rel}:{line} {name}(...) on a user object")
+            if name in _DYNAMIC_ACCESS and not (
+                len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+            ):
+                found.append(f"{rel}:{line} {name}() with a non-literal attribute name")
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "vars"
+        ):
+            found.append(f"{rel}:{line} vars()")
+    return found
 
 
 def _sources() -> list[Path]:
-    skip = {"tests", "migrations", ".venv", "venv", "__pycache__"}
-    return [p for p in BACKEND.rglob("*.py") if not skip & set(p.relative_to(BACKEND).parts)]
+    """Every production file: all of backend/ except backend/tests/ and <app>/migrations/."""
+    out: list[Path] = []
+    for p in BACKEND.rglob("*.py"):
+        parts = p.relative_to(BACKEND).parts
+        if parts[0] in {"tests", ".venv", "venv"} or "__pycache__" in parts:
+            continue
+        if len(parts) >= 3 and parts[1] == "migrations":
+            continue
+        out.append(p)
+    return out
 
 
 def test_account_models_not_used_outside_accounts() -> None:
@@ -142,6 +222,14 @@ def test_account_models_not_used_outside_accounts() -> None:
             continue
         offenders += account_ban_offenders(path.read_text(encoding="utf-8"), rel)
     assert offenders == []
+
+
+def test_skip_rule_only_exempts_backend_tests_and_app_migrations() -> None:
+    sources = {p.relative_to(BACKEND).as_posix() for p in _sources()}
+    assert not any(s.startswith("tests/") or "/migrations/" in s for s in sources)
+    assert "core/health.py" in sources  # a nested package named tests would NOT be skipped
+    parts = Path("pkg/tests/x.py").parts
+    assert parts[0] not in {"tests", ".venv", "venv"}
 
 
 EVASIONS = [
@@ -175,6 +263,26 @@ EVASIONS = [
     "from accounts.models import *",
     "Membership(user=u, role='admin')",
     "request.user.get_active_membership().own_access",
+    # S1-12 security review F4
+    "from accounts.permissions import User\nUser.objects.all()",
+    "Foo.objects.filter(user__memberships__role='admin')",
+    "qs.prefetch_related('user__memberships')",
+    "Foo.objects.values('user__memberships__tenant_id')",
+    "m = request.user.get_active_membership()\nm.role = 'admin'\nm.save_base()",
+    "QuerySet(m._meta.model).update(role='admin')",
+    "from django.db.models import QuerySet\nQuerySet(x)",
+    "from .. import accounts",
+    "from ..accounts import models",
+    "importlib.import_module('accounts.' + 'models')",
+    "from importlib import import_module\nimport_module(a + b)",
+    "getattr(m._meta.model, 'own_' + 'access')",
+    "getattr(m, name)",
+    "setattr(m, name, 1)",
+    "x = request.user.get_active_membership()._meta.concrete_model",
+    "Foo.objects.filter(Q(user__memberships__is_active=True))",
+    "Foo.objects.filter(**{'user__memberships__role': 'admin'})",
+    "Foo.objects.annotate(n=Count('user__memberships'))",
+    "Foo.objects.filter(memberships__role='admin')",
 ]
 
 
@@ -200,4 +308,7 @@ def test_ban_allows_the_service_api(snippet: str) -> None:
 def test_allowlisted_files_never_name_membership() -> None:
     for rel in FILE_ALLOWLIST:
         hits = account_ban_offenders((BACKEND / rel).read_text(encoding="utf-8"), rel)
-        assert [h for h in hits if "Membership" in h or "membership" in h] == [], rel
+        named = [
+            h for h in hits if "embership" in h and "accounts_membership_one_per_user" not in h
+        ]
+        assert named == [], rel
