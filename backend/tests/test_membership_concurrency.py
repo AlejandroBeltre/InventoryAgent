@@ -17,6 +17,18 @@ so MembershipConflictError is counted and the run asserts it never occurred. If 
 broke, PostgreSQL would abort one call with a deadlock and the service would map it to that
 error; asserting zero makes such a regression visible instead of letting it pass as "typed".
 
+What decides these races (stated plainly): in a race between two admins acting on each
+other, the loser is stopped by the actor re-read in `_lock` (the winner already demoted,
+deactivated or removed it), so the loser raises ActorNotAdminError. `_guard_last_admin` and
+the admin-set lock do NOT decide any race here: an actor must itself be an active admin, so
+the "target is the only active admin" case cannot be reached through the services, and no
+scenario can discriminate a weakened guard (e.g. `len(admins) <= 0`); the guard is
+defence in depth, covered by the single-connection tests in test_membership_services.py.
+The three-admin scenarios are the ones where nothing but the actor re-read stops a stale
+actor (the last-admin guard would not fire because a third admin remains), so dropping
+the `not mine.is_active` re-check fails them. Races NOT covered (follow-ups):
+reactivate_membership, create_membership, set_can_approve_risky and HTTP-level races.
+
 Hang-safety: pytest-timeout is not installed, so the threads are joined with a timeout and the
 test fails if any is still alive; Barrier.wait() has a timeout too. No sleeps.
 
@@ -38,8 +50,6 @@ from accounts import services
 from accounts.exceptions import (
     ActorNotAdminError,
     BootstrapNotAllowedError,
-    LastAdminError,
-    MembershipConflictError,
     MembershipError,
     NoChangeError,
 )
@@ -87,13 +97,15 @@ class Scenario:
     name: str
     roles: tuple[str, ...]  # one membership per role, in order
     build: Build
-    events: frozenset[str]  # event types the single winner may have written
+    call_events: tuple[str, str]  # event type each call writes if it succeeds
     loser_errors: tuple[type[MembershipError], ...]
+    both_may_win: bool = False  # the calls are compatible: one or two successes are fine
 
 
-# Typed errors a loser may raise. ActorNotAdminError is the "actor was demoted/deactivated/
-# removed by the winner" case; LastAdminError the "target is now the only admin" case.
-_LOSERS = (ActorNotAdminError, LastAdminError, MembershipConflictError)
+# The only legitimate loser error in an admin-vs-admin race: the winner already demoted,
+# deactivated or removed the loser's actor, and `_lock` re-reads the actor. LastAdminError and
+# MembershipConflictError are deliberately NOT allowed (a deadlock is a failure).
+_LOSERS: tuple[type[MembershipError], ...] = (ActorNotAdminError,)
 
 
 def _setup(index: int, roles: tuple[str, ...]) -> Setup:
@@ -146,48 +158,68 @@ def _scenarios() -> list[Scenario]:
             lambda: services.change_role(actor=u2, membership_id=m1.pk, role="viewer"),
         )
 
+    def three_mutual_deactivate(s: Setup) -> tuple[Call, Call]:
+        (u1, u2, _u3), (m1, m2, _m3) = s.users, s.memberships
+        return (
+            lambda: services.deactivate_membership(actor=u1, membership_id=m2.pk),
+            lambda: services.deactivate_membership(actor=u2, membership_id=m1.pk),
+        )
+
+    def three_mutual_remove(s: Setup) -> tuple[Call, Call]:
+        (u1, u2, _u3), (m1, m2, _m3) = s.users, s.memberships
+        return (
+            lambda: services.remove_membership(actor=u1, membership_id=m2.pk),
+            lambda: services.remove_membership(actor=u2, membership_id=m1.pk),
+        )
+
+    def three_chain(s: Setup) -> tuple[Call, Call]:
+        # The actor of call 2 (u3) is not the target of call 1; call 2 targets call 1's actor.
+        (u1, _u2, u3), (m1, m2, _m3) = s.users, s.memberships
+        return (
+            lambda: services.change_role(actor=u1, membership_id=m2.pk, role="approver"),
+            lambda: services.deactivate_membership(actor=u3, membership_id=m1.pk),
+        )
+
+    adm2 = ("admin", "admin")
+    adm3 = ("admin", "admin", "admin")
+    demote, deact, remove = (
+        "membership.role_changed",
+        "membership.deactivated",
+        "membership.removed",
+    )
     return [
-        Scenario(
-            "mutual_demote",
-            ("admin", "admin"),
-            mutual_demote,
-            frozenset({"membership.role_changed"}),
-            _LOSERS,
-        ),
-        Scenario(
-            "mutual_deactivate",
-            ("admin", "admin"),
-            mutual_deactivate,
-            frozenset({"membership.deactivated"}),
-            _LOSERS,
-        ),
+        Scenario("mutual_demote", adm2, mutual_demote, (demote, demote), _LOSERS),
+        Scenario("mutual_deactivate", adm2, mutual_deactivate, (deact, deact), _LOSERS),
         Scenario(
             "same_target_deactivate_three_admins",
-            ("admin", "admin", "admin"),
+            adm3,
             same_target_deactivate,
-            frozenset({"membership.deactivated"}),
-            (*_LOSERS, NoChangeError),
+            (deact, deact),
+            (NoChangeError,),
         ),
+        Scenario("demote_vs_deactivate", adm2, demote_vs_deactivate, (demote, deact), _LOSERS),
+        Scenario("mutual_remove", adm2, mutual_remove, (remove, remove), _LOSERS),
+        Scenario("remove_vs_demote", adm2, remove_vs_demote, (remove, demote), _LOSERS),
+        # Three admins: the last-admin guard cannot fire, only the actor re-read stops a
+        # stale actor, so these fail if `_lock` stops re-checking the actor's is_active/role.
         Scenario(
-            "demote_vs_deactivate",
-            ("admin", "admin"),
-            demote_vs_deactivate,
-            frozenset({"membership.role_changed", "membership.deactivated"}),
+            "three_admins_mutual_deactivate",
+            adm3,
+            three_mutual_deactivate,
+            (deact, deact),
             _LOSERS,
         ),
         Scenario(
-            "mutual_remove",
-            ("admin", "admin"),
-            mutual_remove,
-            frozenset({"membership.removed"}),
-            _LOSERS,
+            "three_admins_mutual_remove", adm3, three_mutual_remove, (remove, remove), _LOSERS
         ),
+        # Actor of call 2 is outside the contested pair: both may succeed (u3 stays admin).
         Scenario(
-            "remove_vs_demote",
-            ("admin", "admin"),
-            remove_vs_demote,
-            frozenset({"membership.removed", "membership.role_changed"}),
+            "three_admins_chain",
+            adm3,
+            three_chain,
+            (demote, deact),
             _LOSERS,
+            both_may_win=True,
         ),
     ]
 
@@ -244,15 +276,21 @@ def _judge(scenario: Scenario, setup: Setup, results: list[Result], outcomes: Co
     for r in results:
         # A raw database error (OperationalError, IntegrityError, deadlock) lands here.
         assert r.error is None or isinstance(r.error, MembershipError), where
-    winners = [r for r in results if r.error is None]
-    losers = [r for r in results if r.error is not None]
-    assert len(winners) == 1 and len(losers) == 1, where
-    loser_error = losers[0].error
-    assert isinstance(loser_error, scenario.loser_errors), where
-    outcomes[f"loser:{type(loser_error).__name__}"] += 1
+    winner_slots = [n for n, r in enumerate(results) if r.error is None]
+    loser_slots = [n for n, r in enumerate(results) if r.error is not None]
+    allowed = (1, 2) if scenario.both_may_win else (1,)
+    assert len(winner_slots) in allowed, where
+    for n in loser_slots:
+        loser_error = results[n].error
+        assert isinstance(loser_error, scenario.loser_errors), where
+        outcomes[f"loser:{type(loser_error).__name__}"] += 1
+    outcomes[f"wins:{len(winner_slots)}"] += 1
     assert _active_admins(setup.tenant) >= 1, where
-    events = _audit_types(setup.tenant)
-    assert len(events) == 1 and events[0] in scenario.events, f"{where}; audit={events}"
+    # One event per successful call, of the type THAT call writes; none for refused calls.
+    expected = sorted(scenario.call_events[n] for n in winner_slots)
+    assert sorted(_audit_types(setup.tenant)) == expected, (
+        f"{where}; audit={_audit_types(setup.tenant)}"
+    )
 
 
 @requires_postgres
