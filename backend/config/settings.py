@@ -79,10 +79,16 @@ AUTH_PASSWORD_VALIDATORS = [
 
 AUTH_USER_MODEL = "accounts.User"
 
-# User and Membership are looked up before any tenant context exists (the middleware
-# reads Membership to find the tenant), so they cannot use the scoped manager.
-# See the accounts.models docstring for how their isolation is enforced instead.
-TENANT_EXEMPT_MODELS = ["tenants.Tenant", "accounts.User", "accounts.Membership"]
+# Models that are deliberately not tenant-owned. User is one account per person
+# (a user belongs to at most one tenant through Membership); Membership itself is
+# tenant-owned (S1-12), so it is no longer listed here.
+TENANT_EXEMPT_MODELS = ["tenants.Tenant", "accounts.User"]
+
+# Named UniqueConstraints that are deliberately global across tenants (tenants.E003
+# skips them). Each entry needs a written justification.
+# accounts_membership_one_per_user: MVP rule, one tenant per user (owner decision
+# 2026-12-09). It must be global, or a user could join several tenants.
+TENANT_GLOBAL_UNIQUE_CONSTRAINTS = ["accounts_membership_one_per_user"]
 
 # NFR-4 guard (see audit/checks.py). True makes `check --deploy` fail unless the app's
 # database role is unable to UPDATE/DELETE/TRUNCATE the audit table. Defaults to True

@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from accounts.models import Membership, User
+from accounts.models import User
 from django.core.management import call_command
 from django.db import IntegrityError, models, transaction
 from django.db.models import F, Value
@@ -16,6 +16,7 @@ from tenants.context import get_current_tenant_or_none, tenant_context
 from tenants.exceptions import TenantContextMissing, TenantMismatch, TenantScopingError
 from tenants.models import Tenant, TenantManager, TenantOwnedModel
 
+from tests.membership_helpers import member
 from tests.testapp.models import Part, Widget
 
 pytestmark = pytest.mark.django_db
@@ -191,64 +192,8 @@ def test_no_unscoped_call_sites_outside_allowlist() -> None:
     assert offenders == []
 
 
-# ---- S1-07 F2: Membership/User are unscoped, so only accounts/ may touch them ----
-
-ACCOUNT_MODELS = {"Membership", "User"}
-
-
-def _account_access_offenders(source: str, rel: str) -> list[str]:
-    """Direct use of the unscoped account models: `.objects`, `.memberships`, construction."""
-    found: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Attribute):
-            base = node.value
-            if node.attr == "objects" and (
-                (isinstance(base, ast.Name) and base.id in ACCOUNT_MODELS)
-                or (
-                    isinstance(base, ast.Call)
-                    and isinstance(base.func, ast.Name)
-                    and base.func.id == "get_user_model"
-                )
-            ):
-                found.append(f"{rel}:{node.lineno} direct .objects on an account model")
-            if node.attr in {"memberships", "_default_manager", "_base_manager"} and (
-                node.attr == "memberships"
-                or (isinstance(base, ast.Name) and base.id in ACCOUNT_MODELS)
-            ):
-                found.append(f"{rel}:{node.lineno} .{node.attr}")
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Name)
-            and node.func.id == "Membership"
-        ):
-            found.append(f"{rel}:{node.lineno} Membership(...) constructed")
-    return found
-
-
-def test_account_models_only_used_inside_accounts_app() -> None:
-    """Outside accounts/, use user.get_active_membership() or in_current_tenant()."""
-    offenders: list[str] = []
-    for path in _production_sources():
-        rel = path.relative_to(BACKEND).as_posix()
-        if rel.startswith("accounts/"):
-            continue
-        offenders += _account_access_offenders(path.read_text(encoding="utf-8"), rel)
-    assert offenders == []
-
-
-@pytest.mark.parametrize(
-    "snippet",
-    [
-        "Membership.objects.all()",
-        "User.objects.get(pk=1)",
-        "get_user_model().objects.all()",
-        "Membership(user=u, role='admin')",
-        "u.memberships.all()",
-    ],
-)
-def test_account_ban_detects_offenders(snippet: str) -> None:
-    assert _account_access_offenders(snippet, "x.py") != []
-
+# The S1-07 F2 AST tripwire for Membership/User moved to tests/test_membership_ban.py
+# (S1-12: name-based ban; Membership is now tenant-scoped by structure).
 
 # ---- F2: system checks ------------------------------------------------------
 
@@ -333,9 +278,7 @@ def stack(settings: Any) -> dict[str, Tenant]:
         with tenant_context(t):
             Widget.objects.create(name=f"w-{n}")
     for n, t in tenants.items():
-        Membership.objects.create(
-            user=User.objects.create_user(f"{n}@example.com", "pw"), tenant=t, role="viewer"
-        )
+        member(User.objects.create_user(f"{n}@example.com", "pw"), t, "viewer")
     return tenants
 
 

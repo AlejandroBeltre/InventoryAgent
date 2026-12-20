@@ -12,6 +12,7 @@ from tenants.context import get_current_tenant_or_none, tenant_context
 from tenants.exceptions import TenantContextMissing
 from tenants.models import Tenant
 
+from tests.membership_helpers import member, raw_member
 from tests.testapp.models import Widget
 
 pytestmark = pytest.mark.django_db
@@ -20,7 +21,7 @@ pytestmark = pytest.mark.django_db
 def make_user(email: str, tenant: Tenant | None = None, role: str = "viewer", **kw: Any) -> User:
     user = User.objects.create_user(email, "pw")
     if tenant is not None:
-        Membership.objects.create(user=user, tenant=tenant, role=role, **kw)
+        member(user, tenant, role, **kw)
     return user
 
 
@@ -62,21 +63,21 @@ def test_active_member_gets_own_tenant(two: dict[str, Tenant]) -> None:
 def test_one_membership_per_user_enforced_by_db(two: dict[str, Tenant]) -> None:
     user = make_user("a@x.com", two["a"])
     with pytest.raises(IntegrityError), transaction.atomic():
-        Membership.objects.create(user=user, tenant=two["b"], role="viewer")
+        raw_member(user, two["b"], "viewer")
 
 
 def test_invalid_role_rejected_by_db(two: dict[str, Tenant]) -> None:
     user = User.objects.create_user("a@x.com", "pw")
     with pytest.raises(IntegrityError), transaction.atomic():
-        Membership.objects.create(user=user, tenant=two["a"], role="owner")
+        raw_member(user, two["a"], "owner")
 
 
 @pytest.mark.parametrize("role", ["admin", "buyer", "viewer"])
 def test_elevated_flag_only_on_approver(two: dict[str, Tenant], role: str) -> None:
     user = User.objects.create_user("a@x.com", "pw")
     with pytest.raises(IntegrityError), transaction.atomic():
-        Membership.objects.create(user=user, tenant=two["a"], role=role, can_approve_risky=True)
-    Membership.objects.create(user=user, tenant=two["a"], role="approver", can_approve_risky=True)
+        raw_member(user, two["a"], role, can_approve_risky=True)
+    member(user, two["a"], "approver", can_approve_risky=True)
 
 
 def test_no_membership_gets_403(two: dict[str, Tenant]) -> None:

@@ -1,12 +1,12 @@
 """Custom user, and the Membership that ties a user to a tenant with a role.
 
-Classification for the tenants system checks (E001-E004): User and Membership are
-NOT TenantOwnedModel and are listed in settings.TENANT_EXEMPT_MODELS. They cannot
-be tenant-scoped, because TenantMiddleware resolves the tenant by reading the
-user's Membership before any tenant context exists (a scoped manager would raise
-TenantContextMissing). They are still isolated: a user only ever reaches their own
-membership (`User.get_active_membership`), and listing members of a tenant goes
-through `Membership.objects.in_current_tenant()`.
+Classification for the tenants system checks (E001-E004): User is exempt (listed
+in settings.TENANT_EXEMPT_MODELS; one account, at most one tenant). Membership is a
+TenantOwnedModel: its default manager is tenant-scoped by structure. The one
+read made before a tenant context exists (TenantMiddleware resolving the tenant)
+goes through `Membership.own_access.resolve_for(user)`, a manager that exposes no
+queryset and returns only that user's own membership. Writes go only through
+accounts.services.
 """
 
 from __future__ import annotations
@@ -18,8 +18,11 @@ from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, Permis
 from django.db import models
 from django.db.models.functions import Lower
 from tenants.context import get_current_tenant
-from tenants.models import Tenant
+from tenants.exceptions import TenantScopingError
+from tenants.models import Tenant, TenantManager, TenantOwnedModel, TenantQuerySet
 
+from ._write_guard import require_service_write
+from .exceptions import MembershipImmutableError, MembershipWriteForbidden, UserHasMembershipError
 from .roles import Role
 
 
@@ -32,8 +35,26 @@ class DenialReason(StrEnum):
     TENANT_INACTIVE = "tenant_inactive"
 
 
+class UserQuerySet(models.QuerySet["User"]):
+    def delete(self) -> tuple[int, dict[str, int]]:
+        """Refuse when any selected user has a membership (remove it via the service first)."""
+        for user in self:
+            _refuse_if_member(user)
+        return super().delete()
+
+
+def _refuse_if_member(user: User) -> None:
+    if Membership.own_access.resolve_for(user) is not None:
+        raise UserHasMembershipError(
+            "A user with a membership cannot be deleted; remove the membership first"
+        )
+
+
 class UserManager(BaseUserManager["User"]):
     use_in_migrations = True
+
+    def get_queryset(self) -> UserQuerySet:
+        return UserQuerySet(self.model, using=self._db)
 
     def _create(self, email: str, password: str | None, **extra: Any) -> User:
         email = (email or "").strip()
@@ -97,15 +118,19 @@ class User(AbstractBaseUser, PermissionsMixin):
         self.email = self.email.strip().lower()
         super().save(*args, **kwargs)
 
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        _refuse_if_member(self)
+        return super().delete(*args, **kwargs)
+
     def _resolve_access(self) -> tuple[Membership | None, DenialReason | None]:
         """The single place that decides tenant access. Fails closed.
 
-        Reads Membership through its plain manager on purpose: there is no tenant
-        context yet when the middleware calls this.
+        Reads the membership through `Membership.own_access`, the single unscoped
+        path: there is no tenant context yet when the middleware calls this.
         """
         if not self.is_active:
             return None, DenialReason.USER_INACTIVE
-        membership = Membership.objects.for_user(self).select_related("tenant").first()
+        membership = Membership.own_access.resolve_for(self)
         if membership is None:
             return None, DenialReason.NO_MEMBERSHIP
         if not membership.is_active:
@@ -128,35 +153,115 @@ class User(AbstractBaseUser, PermissionsMixin):
         return membership.tenant if membership is not None else None
 
 
-class MembershipQuerySet(models.QuerySet["Membership"]):
+_IMMUTABLE_FIELDS = frozenset({"tenant", "tenant_id", "user", "user_id"})
+
+
+class MembershipQuerySet(TenantQuerySet["Membership"]):
+    """Scoped queryset. Writes are service-only; tenant and user can never change.
+
+    A fresh queryset (no `query` passed) is filtered to the current tenant in
+    __init__, so every route that builds one, including
+    `Membership.objects._queryset_class(Membership)`, is scoped and raises
+    TenantContextMissing without a tenant. Clones pass their own query and keep it.
+    """
+
+    def __init__(self, model: Any = None, query: Any = None, *args: Any, **kwargs: Any) -> None:
+        super().__init__(model, query, *args, **kwargs)
+        if query is None:
+            self.query.add_q(models.Q(tenant_id=get_current_tenant().pk))
+
     def for_user(self, user: User) -> MembershipQuerySet:
-        """The given user's own memberships (the only lookup besides in_current_tenant)."""
+        """The given user's membership within the current tenant."""
         return self.filter(user_id=user.pk)
 
     def in_current_tenant(self) -> MembershipQuerySet:
-        """Memberships of the current tenant only. Raises TenantContextMissing without one."""
+        """Memberships of the current tenant (the manager already scopes; kept for clarity)."""
         return self.filter(tenant_id=get_current_tenant().pk)
 
+    def update(self, **kwargs: Any) -> int:
+        if _IMMUTABLE_FIELDS & kwargs.keys():
+            raise MembershipImmutableError("tenant and user of a membership cannot be updated")
+        require_service_write("update()")
+        return super().update(**kwargs)
 
-class Membership(models.Model):
-    """A user's role in a tenant. Not TenantOwnedModel (see module docstring).
+    def bulk_create(self, objs: Any, *args: Any, **kwargs: Any) -> list[Any]:
+        require_service_write("bulk_create()")
+        return super().bulk_create(objs, *args, **kwargs)
 
-    MVP rule (owner decision 2026-12-09): one tenant per user. The unique
-    constraint on `user` enforces it in the database; dropping it later is the
-    only change needed to allow several tenants per user.
+    def bulk_update(self, objs: Any, fields: Any, *args: Any, **kwargs: Any) -> int:
+        field_list = list(fields)
+        if _IMMUTABLE_FIELDS & set(field_list):
+            raise MembershipImmutableError("tenant and user of a membership cannot be updated")
+        require_service_write("bulk_update()")
+        return super().bulk_update(objs, field_list, *args, **kwargs)
+
+    def delete(self) -> tuple[int, dict[str, int]]:
+        require_service_write("delete()")
+        return super().delete()
+
+
+class MembershipManager(TenantManager["Membership"]):
+    """Default manager: tenant-scoped, with the Membership queryset guards."""
+
+    _queryset_class = MembershipQuerySet
+
+    def get_queryset(self) -> MembershipQuerySet:
+        return MembershipQuerySet(self.model, using=self._db)
+
+    def for_user(self, user: User) -> MembershipQuerySet:
+        return self.get_queryset().for_user(user)
+
+    def in_current_tenant(self) -> MembershipQuerySet:
+        return self.get_queryset().in_current_tenant()
+
+
+class OwnAccessManager(models.Manager["Membership"]):
+    """The ONE unscoped path to Membership, for the access resolver only.
+
+    It exposes no queryset: get_queryset() raises, and the only method returns a
+    single instance, the given user's own membership. It cannot be used to list,
+    filter or count memberships.
     """
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
-    tenant = models.ForeignKey(Tenant, on_delete=models.PROTECT, related_name="+")
+    def get_queryset(self) -> Any:
+        raise TenantScopingError(
+            "Membership.own_access has no queryset; use resolve_for(user) in the access resolver."
+        )
+
+    def resolve_for(self, user: User) -> Membership | None:
+        if not isinstance(user, User) or user.pk is None:
+            raise TypeError("resolve_for() needs a saved User")
+        found: Membership | None = (
+            super().get_queryset().filter(user_id=user.pk).select_related("tenant").first()
+        )
+        return found
+
+
+class Membership(TenantOwnedModel):
+    """A user's role in a tenant. Tenant-scoped; writes only via accounts.services.
+
+    MVP rule (owner decision 2026-12-09): one tenant per user. The unique
+    constraint on `user` enforces it in the database (it is the one global unique
+    constraint, listed in settings.TENANT_GLOBAL_UNIQUE_CONSTRAINTS); dropping it
+    later is the only change needed to allow several tenants per user.
+    """
+
+    # PROTECT: a user cannot be deleted while a membership exists, so the deletion
+    # collector never removes memberships behind the service guards. related_name="+"
+    # also hides the reverse query name: `User.objects.filter(memberships__...)` is a
+    # FieldError, because such joins would cross tenants (User is unscoped).
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
     role = models.CharField(max_length=20, choices=[(r.value, r.name.title()) for r in Role])
     is_active = models.BooleanField(default=True)
     # Elevated approver permission (FR-F4): only used by the future approval task.
     can_approve_risky = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
-    objects = MembershipQuerySet.as_manager()
+    # The scoped manager must be declared first: it becomes the default manager.
+    objects: MembershipManager = MembershipManager()
+    own_access = OwnAccessManager()
 
-    class Meta:
+    class Meta(TenantOwnedModel.Meta):
         constraints = [
             models.UniqueConstraint(fields=["user"], name="accounts_membership_one_per_user"),
             models.CheckConstraint(
@@ -171,3 +276,29 @@ class Membership(models.Model):
 
     def __str__(self) -> str:
         return f"{self.user_id}@{self.tenant_id}:{self.role}"
+
+    def save_base(self, *args: Any, **kwargs: Any) -> None:
+        # save() and every ORM write of an instance end here (also save_base() called
+        # directly and fixtures). New rows must be real INSERTs, never an UPDATE of an
+        # existing pk.
+        require_service_write("save_base()")
+        if self._state.adding and not kwargs.get("force_insert", False):
+            if not (len(args) >= 2 and args[1]):  # (raw, force_insert, ...)
+                raise MembershipWriteForbidden("A new Membership must be saved with force_insert")
+        super().save_base(*args, **kwargs)
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        require_service_write("save()")
+        if self._state.adding:
+            kwargs["force_insert"] = True
+        else:
+            stored = (
+                Membership.objects.filter(pk=self.pk).values_list("tenant_id", "user_id").first()
+            )
+            if stored is None or stored != (self.tenant_id, self.user_id):
+                raise MembershipImmutableError("tenant and user of a membership cannot change")
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        require_service_write("delete()")
+        return super().delete(*args, **kwargs)

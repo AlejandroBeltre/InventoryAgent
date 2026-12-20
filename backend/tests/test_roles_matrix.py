@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounts.models import Membership, User
+from accounts.models import User
 from accounts.permissions import (
     IsElevatedApprover,
     IsTenantAdmin,
@@ -22,6 +22,8 @@ from rest_framework.views import APIView
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
+from tests.membership_helpers import member
+
 pytestmark = pytest.mark.django_db
 
 A, B, P, V = Role.ADMIN, Role.BUYER, Role.APPROVER, Role.VIEWER
@@ -34,6 +36,7 @@ MATRIX: dict[Action, dict[Role, bool]] = {
     Action.APPROVE_PO: {A: False, B: False, P: True, V: False},
     Action.APPROVE_RISKY_PO: {A: False, B: False, P: False, V: False},
     Action.MANAGE_USERS: {A: True, B: False, P: False, V: False},
+    Action.MANAGE_APPROVAL_FLAGS: {A: True, B: False, P: False, V: False},
     Action.MANAGE_SETTINGS: {A: True, B: False, P: False, V: False},
 }
 CASES = [(r, a, ok) for a, row in MATRIX.items() for r, ok in row.items()]
@@ -76,7 +79,7 @@ def tenants() -> tuple[Tenant, Tenant]:
 
 def _member(tenant: Tenant, role: Role, **kw: Any) -> User:
     user = User.objects.create_user(f"{role.value}{tenant.pk}{len(kw)}@x.com", "pw")
-    Membership.objects.create(user=user, tenant=tenant, role=role.value, **kw)
+    member(user, tenant, role.value, **kw)
     return user
 
 
