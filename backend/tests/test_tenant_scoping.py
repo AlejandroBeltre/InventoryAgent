@@ -168,6 +168,9 @@ class FakeUser:
     def get_active_tenant(self) -> Tenant | None:
         return self.tenant
 
+    def get_tenant_denial_reason(self) -> str | None:
+        return None if self.tenant else "no_membership"
+
 
 def _call(user: object, view: Callable[[HttpRequest], HttpResponse]) -> HttpResponse:
     request = RequestFactory().get("/")
@@ -196,14 +199,22 @@ def test_middleware_clears_on_exception(tenant_a: Tenant) -> None:
     assert get_current_tenant_or_none() is None
 
 
-@pytest.mark.parametrize("user", [FakeUser(False), FakeUser(True, None)])
-def test_middleware_no_tenant_for_anonymous_or_tenantless(user: FakeUser) -> None:
+def test_middleware_no_tenant_for_anonymous() -> None:
     def view(_: HttpRequest) -> HttpResponse:
         Widget.objects.all()
         return HttpResponse("unreachable")
 
     with pytest.raises(TenantContextMissing):
-        _call(user, view)
+        _call(FakeUser(False), view)
+
+
+def test_middleware_tenantless_user_gets_403_and_view_never_runs() -> None:
+    def view(_: HttpRequest) -> HttpResponse:
+        raise AssertionError("view must not run")
+
+    response = _call(FakeUser(True, None), view)
+    assert response.status_code == 403
+    assert get_current_tenant_or_none() is None
 
 
 def test_middleware_hides_outer_tenant_for_anonymous(tenant_a: Tenant) -> None:
