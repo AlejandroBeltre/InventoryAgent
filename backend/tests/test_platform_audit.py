@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import ast
 import importlib
+import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
 
@@ -35,12 +37,17 @@ from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import FieldError
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Count, ProtectedError
+from django.db.models import Count, Exists, OuterRef, ProtectedError, Subquery
 from tenants.context import tenant_context
 from tenants.models import Tenant, TenantManager, TenantOwnedModel
 
 from tests.harness.sources import production_sources
-from tests.test_audit import IS_POSTGRES, _event_construction_offenders, _pg_error_code
+from tests.test_audit import (
+    IS_POSTGRES,
+    SETTINGS_LABEL_LITERAL,
+    _event_construction_offenders,
+    _pg_error_code,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -113,7 +120,10 @@ def test_works_inside_a_tenant_context_too(tenant: Tenant, user: User) -> None:
     assert ev.pk is not None
 
 
-@pytest.mark.parametrize("bad", ["", "created", "Item.Created", "a..b", "a.b c", "x" * 101])
+@pytest.mark.parametrize(
+    "bad",
+    ["", "created", "Item.Created", "a..b", "a.b c", "x" * 101, "a.b\n", "a.b\r\n", "\na.b"],
+)
 def test_rejects_bad_event_type(bad: str) -> None:
     with pytest.raises(InvalidAuditEvent):
         record_platform_event(event_type=bad, actor=None)
@@ -156,7 +166,7 @@ def test_target_must_be_saved() -> None:
         record_platform_event(event_type="a.b", actor=None, target=Tenant(name="n", slug="n"))
 
 
-@pytest.mark.parametrize("bad", ["", "x" * 65, "a b", "a/b", "é", "a\nb"])
+@pytest.mark.parametrize("bad", ["", "x" * 65, "a b", "a/b", "é", "a\nb", "ok\n"])
 def test_correlation_id_is_bounded(bad: str) -> None:
     with pytest.raises(InvalidAuditEvent):
         record_platform_event(event_type="a.b", actor=None, correlation_id=bad)
@@ -172,11 +182,97 @@ def test_correlation_id_is_bounded(bad: str) -> None:
         {"list": [{"client_secret": "x"}]},
         {"otp": "123456"},
         {"Authorization": "Bearer x"},
+        # S2-17 review F2: keys that used to be accepted
+        {"passphrase": "x"},
+        {"jwt": "x"},
+        {"bearer": "x"},
+        {"cookie": "x"},
+        {"dsn": "x"},
+        {"database_url": "x"},
+        {"access_key": "x"},
+        {"signing_key": "x"},
+        {"key": "x"},
+        {"hash": "x"},
+        {"pwd": "x"},
+        {"pin": "x"},
+        {"mfa_seed": "x"},
+        {"sessionid": "x"},
+        {"pass-word": "x"},
+        {"Pass Word": "x"},
+        {"PASS_WORD": "x"},
+        {"new_otp": "x"},
+        {"p\u0430ssword": "x"},  # Cyrillic a: non-ASCII keys are refused outright
+        {"\uff50assword": "x"},  # fullwidth p
+        {"a": {"b": [{"c": {"session_key": "x"}}]}},
     ],
 )
 def test_secret_looking_payload_keys_are_refused(payload: dict[str, Any]) -> None:
-    with pytest.raises(InvalidAuditEvent, match="secrets"):
+    with pytest.raises(InvalidAuditEvent):
         record_platform_event(event_type="a.b", actor=None, payload=payload)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "Bearer abcdefgh12345678",
+        "basic dXNlcjpwYXNzd29yZA==",
+        "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdef",
+        "-----BEGIN RSA PRIVATE KEY-----",
+        "postgres://user:hunter2@db.example.com/app",
+        "0123456789abcdef0123456789abcdef",
+        "QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVowMTIzNDU2Nzg5",
+        '{"password": "x"}',
+        '{"a": [{"api_key": "x"}]}',
+    ],
+)
+def test_secret_shaped_values_are_refused_under_any_key(value: str) -> None:
+    with pytest.raises(InvalidAuditEvent, match="secrets"):
+        record_platform_event(event_type="a.b", actor=None, payload={"note": value})
+    with pytest.raises(InvalidAuditEvent, match="secrets"):
+        record_platform_event(event_type="a.b", actor=None, payload={"l": [{"x": value}]})
+
+
+def test_refusal_message_does_not_echo_the_secret_value() -> None:
+    with pytest.raises(InvalidAuditEvent) as info:
+        record_platform_event(
+            event_type="a.b", actor=None, payload={"note": "Bearer supersecretvalue123"}
+        )
+    assert "supersecretvalue123" not in str(info.value)
+
+
+def _nested(levels: int) -> dict[str, Any]:
+    root: dict[str, Any] = {}
+    node = root
+    for _ in range(levels - 1):
+        node["a"] = {}
+        node = node["a"]
+    return root
+
+
+def test_payload_size_and_depth_are_capped() -> None:
+    with pytest.raises(InvalidAuditEvent, match="nested"):  # not a raw RecursionError
+        record_platform_event(event_type="a.b", actor=None, payload=_nested(3000))
+    with pytest.raises(InvalidAuditEvent, match="nested"):
+        record_platform_event(event_type="a.b", actor=None, payload=_nested(9))
+    record_platform_event(event_type="a.b", actor=None, payload=_nested(8))
+    with pytest.raises(InvalidAuditEvent, match="larger"):
+        record_platform_event(event_type="a.b", actor=None, payload={"x": "y" * 20_000})
+    with pytest.raises(InvalidAuditEvent, match="larger"):
+        record_platform_event(event_type="a.b", actor=None, payload={"x": ["\u00e9" * 1000] * 10})
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"hotpath": 1},
+        {"key_id": "k1"},
+        {"monkey": "x"},
+        {"id": "3f2b8c1e-5d4a-4e6b-9c7d-1a2b3c4d5e6f"},
+        {"at": "2026-12-20T10:00:00+00:00", "email_domain": "example.com"},
+    ],
+)
+def test_tripwire_does_not_refuse_ordinary_payloads(payload: dict[str, Any]) -> None:
+    record_platform_event(event_type="a.b", actor=None, payload=payload)
 
 
 def test_non_secret_payload_passes() -> None:
@@ -336,6 +432,54 @@ def test_default_manager_refuses_every_read(
     for manager in (PlatformAuditEvent.objects, PlatformAuditEvent._default_manager):
         with pytest.raises(PlatformAuditReadForbidden):
             read(manager)
+
+
+def _subquery_forms() -> list[Callable[[Any], Any]]:
+    """Forms that embed the platform queryset in ANOTHER model's query (S2-17 review F1)."""
+    return [
+        lambda m: list(User.objects.annotate(has=Exists(m.filter(actor=OuterRef("pk"))))),
+        lambda m: list(User.objects.filter(pk__in=m.values("actor"))),
+        lambda m: list(User.objects.filter(pk__in=m.filter(event_type="a.b").values("actor_id"))),
+        lambda m: list(
+            User.objects.annotate(x=Subquery(m.filter(actor=OuterRef("pk")).values("payload")[:1]))
+        ),
+        lambda m: list(User.objects.filter(Exists(m.filter(actor=OuterRef("pk"))))),
+        lambda m: list(User.objects.exclude(pk__in=m.values("actor"))),
+        lambda m: User.objects.filter(pk__in=m.values("actor")).exists(),
+        lambda m: User.objects.filter(pk__in=m.values("actor")).count(),
+    ]
+
+
+@pytest.mark.parametrize("form", range(8))
+def test_default_manager_refuses_subquery_forms_inside_a_tenant_context(
+    form: int, tenant: Tenant, event: PlatformAuditEvent
+) -> None:
+    """Closed at runtime: the locked query refuses to be compiled into another query."""
+    run = _subquery_forms()[form]
+    with tenant_context(tenant):
+        with pytest.raises(PlatformAuditReadForbidden):
+            run(PlatformAuditEvent.objects)
+        with pytest.raises(PlatformAuditReadForbidden):
+            run(PlatformAuditEvent._default_manager)
+
+
+def test_subquery_forms_work_for_the_operator_path(
+    event: PlatformAuditEvent, operator: User, user: User
+) -> None:
+    unlocked = PlatformAuditEvent.objects.read_as_platform_operator(operator=operator)
+    rows = list(User.objects.annotate(has=Exists(unlocked.filter(actor=OuterRef("pk")))))
+    assert {u.pk: getattr(u, "has") for u in rows}[user.pk] is True  # noqa: B009
+    assert list(User.objects.filter(pk__in=unlocked.values("actor"))) == [user]
+
+
+def test_limit_the_internal_base_manager_can_still_be_used_in_subqueries(
+    tenant: Tenant, event: PlatformAuditEvent, user: User
+) -> None:
+    """Known limit: `_base_manager` (Django's own, needed by the PROTECT check) is unlocked.
+    Only the AST ban on naming the model or `_base_manager` stops its use outside audit/."""
+    with tenant_context(tenant):
+        qs = User.objects.filter(pk__in=PlatformAuditEvent._base_manager.values("actor"))
+        assert list(qs) == [user]
 
 
 def test_a_chained_queryset_is_still_refused(event: PlatformAuditEvent) -> None:
@@ -611,6 +755,77 @@ def test_guard_covers_the_platform_table(event: PlatformAuditEvent) -> None:
         )
 
 
+def _audit_tables_from_the_registry() -> set[str]:
+    """Every table of the audit app, plus any other model whose table name says 'audit'."""
+    tables = {m._meta.db_table for m in apps.get_app_config("audit").get_models()}
+    tables |= {m._meta.db_table for m in apps.get_models() if "audit" in m._meta.db_table.lower()}
+    return tables
+
+
+def test_protected_tables_match_the_models_registry() -> None:
+    """A new audit model must be added to PROTECTED_TABLES, or this fails (S2-12 F2)."""
+    assert _audit_tables_from_the_registry() == {t.table for t in PROTECTED_TABLES}
+
+
+def test_every_append_only_model_has_a_protected_table(tenant: Tenant) -> None:
+    """Also catches an append-only model outside the audit app: any model whose default or
+    base manager returns a queryset built on the append-only mixin."""
+    from audit.models import _AppendOnlyMixin
+
+    found: set[str] = set()
+    with tenant_context(tenant):
+        for model in apps.get_models():
+            for manager in (model._default_manager, model._base_manager):
+                if isinstance(manager.all(), _AppendOnlyMixin):
+                    found.add(model._meta.db_table)
+    assert found == {t.table for t in PROTECTED_TABLES}
+
+
+def test_every_protected_table_has_its_triggers_installed() -> None:
+    with connection.cursor() as cur:
+        for spec in PROTECTED_TABLES:
+            if IS_POSTGRES:
+                cur.execute(
+                    "SELECT tgname FROM pg_trigger WHERE tgrelid = %s::regclass "
+                    "AND NOT tgisinternal",
+                    [spec.table],
+                )
+                expected = spec.postgres_triggers
+            else:
+                cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name=%s",
+                    [spec.table],
+                )
+                expected = spec.sqlite_triggers
+            assert {r[0] for r in cur.fetchall()} == set(expected), spec.table
+
+
+GRANTS_SQL = Path(__file__).resolve().parent.parent.parent / ".github" / "scripts" / "db-grants.sql"
+
+
+def grants_append_only_tables(sql: str) -> set[str]:
+    """The table names in the `\\set append_only_tables 'a,b'` line of db-grants.sql."""
+    found = re.findall(r"^\\set\s+append_only_tables\s+'([^']*)'", sql, flags=re.MULTILINE)
+    assert len(found) == 1, "expected exactly one append_only_tables line"
+    return {name.strip() for name in found[0].split(",") if name.strip()}
+
+
+def test_grants_list_parser() -> None:
+    sql = "x\n\\set append_only_tables 'audit_auditevent,audit_platformauditevent'\ny"
+    assert grants_append_only_tables(sql) == {"audit_auditevent", "audit_platformauditevent"}
+    with pytest.raises(AssertionError):
+        grants_append_only_tables("nothing here")
+
+
+@pytest.mark.skipif(
+    not GRANTS_SQL.exists(),
+    reason=".github/scripts/db-grants.sql is absent on this branch (arrives with S2-12, PR #13)",
+)
+def test_grants_script_lists_exactly_the_protected_tables() -> None:
+    sql = GRANTS_SQL.read_text(encoding="utf-8")
+    assert grants_append_only_tables(sql) == {t.table for t in PROTECTED_TABLES}
+
+
 def test_guard_checks_both_tables_on_any_backend() -> None:
     assert [t.table for t in PROTECTED_TABLES] == ["audit_auditevent", TABLE]
     if not IS_POSTGRES:
@@ -628,10 +843,9 @@ def test_guard_reports_missing_platform_triggers_on_sqlite() -> None:
 
 # ---- no view, serializer or other code can expose the log by accident -------------------------
 
-# The only production file outside audit/ that may contain the model's name: settings holds
-# the label string in TENANT_EXEMPT_MODELS. Nothing else, until a reviewed platform-operator
-# surface exists.
-PLATFORM_MENTION_ALLOWLIST = {"config/settings.py"}
+# No production file outside audit/ is exempt. config/settings.py holds the label string
+# "audit.PlatformAuditEvent" in TENANT_EXEMPT_MODELS: exactly that literal is blanked before
+# scanning (it must occur once); every other mention in the file still fails the test.
 PLATFORM_FRAGMENTS = ("platformaudit", "platform_audit", "read_as_platform_operator")
 PLATFORM_PRIVATE = ("internal_reads", "_allow_platform_write", "_platform_write_allowed")
 
@@ -682,19 +896,33 @@ def platform_mention_offenders(source: str, rel: str) -> list[str]:
     return found
 
 
+def _blank_settings_label(rel: str, source: str) -> str:
+    if rel == "config/settings.py":
+        assert source.count(SETTINGS_LABEL_LITERAL) == 1
+        return source.replace(SETTINGS_LABEL_LITERAL, '""')
+    return source
+
+
 def test_nothing_outside_audit_names_the_platform_log() -> None:
     offenders: list[str] = []
     for rel, source in production_sources():
-        if rel.startswith("audit/") or rel in PLATFORM_MENTION_ALLOWLIST:
+        if rel.startswith("audit/"):
             continue
-        offenders += platform_mention_offenders(source, rel)
+        offenders += platform_mention_offenders(_blank_settings_label(rel, source), rel)
     assert offenders == []
 
 
 def test_the_settings_mention_is_only_the_exempt_label() -> None:
-    sources = dict(production_sources())
-    mentions = platform_mention_offenders(sources["config/settings.py"], "config/settings.py")
-    assert [m.split(" ", 1)[1] for m in mentions] == ["'audit.PlatformAuditEvent'"]
+    """Pins the single exempt literal, for platform AND tenant-log names."""
+    source = dict(production_sources())["config/settings.py"]
+    assert source.count(SETTINGS_LABEL_LITERAL) == 1
+    blanked = _blank_settings_label("config/settings.py", source)
+    assert platform_mention_offenders(blanked, "config/settings.py") == []
+    assert _event_construction_offenders(blanked, "config/settings.py") == []
+    for node in ast.walk(ast.parse(source)):
+        text = _static_str(node)
+        if text is not None and "auditevent" in text.lower():
+            assert text == "audit.PlatformAuditEvent"
 
 
 def test_inside_audit_only_the_core_modules_name_the_model() -> None:

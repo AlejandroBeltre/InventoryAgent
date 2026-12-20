@@ -116,25 +116,48 @@ depth. That key list is a tripwire, not proof.
 
 ### Reading: there is no tenant to scope by, so reads are refused by default
 
-`PlatformAuditEvent.objects` (the default manager) refuses every read with
-`PlatformAuditReadForbidden`: iteration, `count`, `exists`, `get`, `first`, `values`, `aggregate`,
-`iterator`, `raw`, and so on, also on chained querysets. The one path is
-`PlatformAuditEvent.objects.read_as_platform_operator(operator=user)`, which also refuses while a
-tenant context is active and unless `operator` is a saved, active user. It does NOT decide who is a
-platform operator (open decision, below).
+`PlatformAuditEvent.objects` (the default manager) refuses READS with `PlatformAuditReadForbidden`.
+Two runtime guards, not "every possible read form":
 
-Residual risks, stated plainly:
+* Materialisation: iteration, `count`, `exists`, `get`, `first`, `values`, `aggregate`, `iterator`,
+  `explain`, `contains`, `raw`, also on chained querysets.
+* Embedding in another query (`Exists`, `Subquery`, `field__in=qs`, `OuterRef` forms): the queryset's
+  SQL query class refuses to compile into an outer query (found in the S2-17 security review, F1).
 
-* Django's own base manager (`internal_reads`, used by the user-deletion PROTECT check and
-  `refresh_from_db`) can read, otherwise `user.delete()` would raise the wrong error. Anything holding
-  the model class could use it.
-* A queryset obtained outside a tenant context keeps working if carried into one.
-* Both are closed by the AST tests, not at runtime: no production file outside `audit/` (other than
-  the label string in `config/settings.py`) may name the model, its managers, the reader or the write
-  gate (`tests/test_platform_audit.py`), and the construction ban covers the model too. A view or
-  serializer cannot expose the log without naming it. The tests are tripwires for static forms.
-  Callers use only `record_platform_event`.
-* The model is listed in `TENANT_EXEMPT_MODELS` (it has no tenant), so `tenants.E004` is satisfied.
+The one read path is `PlatformAuditEvent.objects.read_as_platform_operator(operator=user)`, which also
+refuses while a tenant context is active and unless `operator` is a saved, active user. It does NOT
+decide who is a platform operator (decision below); treat it as a seam, not authorisation.
+
+Not covered at runtime, only by the AST bans below: raw SQL, Django's own base manager
+(`internal_reads`, used by the user-deletion PROTECT check and `refresh_from_db`, which can read and be
+used in subqueries), historic models in migrations, `loaddata`/`deserialize` (these can also insert,
+as for the tenant log), and a queryset obtained outside a tenant context and carried into one. The
+AST tests: no production file outside `audit/` may name the model, its managers, the reader or the
+write gate; the only exception is the single literal `"audit.PlatformAuditEvent"` in
+`config/settings.py` (`TENANT_EXEMPT_MODELS`), blanked before scanning with the file otherwise fully
+scanned, and pinned to occur once. Callers use only `record_platform_event`. They are tripwires for
+static forms; dynamic access (a generic endpoint taking a model label from a request) must be rejected
+in review. Nothing may catch and render `ProtectedError` from a user deletion: it carries whole
+platform rows.
+
+### Payload rules and the caller requirement
+
+`event_type` and correlation ids are matched with `fullmatch` (a trailing newline is refused), in both
+`record_event` and `record_platform_event`. Both functions cap the payload at 16 KB of JSON and 8
+levels of nesting (`InvalidAuditEvent`, never a raw `RecursionError`).
+
+`record_platform_event` additionally runs a secrets TRIPWIRE: keys are normalised (NFKC, case-folded,
+separators dropped; non-ASCII keys are refused), matched against a list of secret-like names, and
+string values are checked for secret shapes (bearer/basic credentials, JWTs, private-key headers, URLs
+with credentials, long hex or base64 blobs, JSON strings holding secret keys). The refusal never echoes
+the value. It is a denylist: it will miss secrets under innocent names, and the log is irreversible
+(the app role cannot delete, backups keep everything).
+
+REQUIREMENT for the first task that calls `record_platform_event` (a hard gate for its security
+review): a per-`event_type` payload allowlist (registry `event_type -> permitted keys`; unregistered
+types or unlisted keys are refused), values built server-side, never a request body or `snapshot(user)`,
+ids rather than personal data (payloads can never be erased), and `actor`, `target` and `event_type`
+never request-supplied.
 
 ### Grants for the app role (for S2-12 / the human)
 
@@ -149,12 +172,17 @@ Run as the migration owner, after `migrate`, with `<app_role>` the application's
 SELECT is needed because the insert uses `RETURNING id` and the platform read path. The existing
 `audit_auditevent` grants are unchanged.
 
-### Open decisions (options, not chosen)
+### Open decisions (options; the recommendation is the security reviewer's, the human decides)
 
-1. Who may read the platform log, and where the read surface lives: (a) no API, a management command
-   run by the human with the owner role; (b) a staff-only endpoint under a separate permission class
-   (the repo bans `is_staff`/`is_superuser` reads and `IsAdminUser`, so a new explicit operator role
-   or allowlist would have to be defined); (c) read directly in the database with a read-only role.
-2. Whether reading the platform log is itself audited (a platform event per read).
-3. Whether the platform log gets the same later hash chain as the tenant log.
-4. Retention and erasure: like F9, users who appear as actors can never be deleted.
+1. Who may read the platform log and where. RECOMMENDED for the MVP (not implemented): a management
+   command inside `audit/` (the only package allowed to name the model), run by the human, with no HTTP
+   surface; a read-only database role for ad hoc inspection; the staff endpoint deferred until a real
+   operator role exists (its own Security-critical task: explicit role, MFA, not `is_staff`, which the
+   repo bans reading); and each read of the audited path recorded as a `platform_audit.read` platform
+   event (filters, row count, operator) in the same transaction. A read-only DB role cannot write that
+   event, so it is for inspection only. `read_as_platform_operator` should then take the command's own
+   gate instead of a user object.
+2. Whether the platform log gets the later hash chain (the only control that detects raw-INSERT forgery
+   or a privileged role).
+3. Retention and erasure: users who appear as actors can never be deleted (PROTECT), payload personal
+   data can never be erased.

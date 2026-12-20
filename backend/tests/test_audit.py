@@ -106,7 +106,9 @@ def test_requires_tenant_context() -> None:
         record_event(event_type="a.b", actor=None)
 
 
-@pytest.mark.parametrize("bad", ["", "created", "Item.Created", "a..b", "a.b c", "x" * 101])
+@pytest.mark.parametrize(
+    "bad", ["", "created", "Item.Created", "a..b", "a.b c", "x" * 101, "a.b\n", "a.b\r\n", "\na.b"]
+)
 def test_rejects_bad_event_type(tenant_a: Tenant, bad: str) -> None:
     with tenant_context(tenant_a), pytest.raises(InvalidAuditEvent):
         record_event(event_type=bad, actor=None)
@@ -428,9 +430,12 @@ def test_write_gate_is_closed_after_record_event(tenant_a: Tenant) -> None:
 
 # Only these files may name AuditEvent outside audit/ and tests/; empty until a reader
 # (the S6-05 export) is added and reviewed.
-# config/settings.py lists "audit.PlatformAuditEvent" in TENANT_EXEMPT_MODELS (a label string
-# only; tests/test_platform_audit.py pins that this is its sole mention).
-AUDIT_EVENT_ALLOWLIST: set[str] = {"config/settings.py"}
+# Nothing is allowlisted. config/settings.py lists "audit.PlatformAuditEvent" in
+# TENANT_EXEMPT_MODELS: exactly that one string literal is blanked before the scan (every
+# other ban still applies to the file), and tests/test_platform_audit.py pins that it is the
+# only occurrence.
+AUDIT_EVENT_ALLOWLIST: set[str] = set()
+SETTINGS_LABEL_LITERAL = '"audit.PlatformAuditEvent"'
 EVENT_MODELS = ("AuditEvent", "PlatformAuditEvent")
 CREATE_ATTRS = {"create", "get_or_create", "update_or_create", "bulk_create", "save_base"}
 
@@ -547,7 +552,11 @@ def test_only_audit_package_builds_events() -> None:
             continue
         if rel.as_posix() in AUDIT_EVENT_ALLOWLIST:
             continue
-        offenders += _event_construction_offenders(path.read_text(encoding="utf-8"), rel.as_posix())
+        source = path.read_text(encoding="utf-8")
+        if rel.as_posix() == "config/settings.py":
+            assert source.count(SETTINGS_LABEL_LITERAL) == 1
+            source = source.replace(SETTINGS_LABEL_LITERAL, '""')
+        offenders += _event_construction_offenders(source, rel.as_posix())
     assert offenders == []
 
 
@@ -626,7 +635,7 @@ def test_actor_must_be_a_saved_user_instance(tenant_a: Tenant, user: User) -> No
 
 
 @pytest.mark.parametrize(
-    "bad", ["", "x" * 65, "has space", "semi;colon", "new\nline", "\u00fcn\u00ef"]
+    "bad", ["", "x" * 65, "has space", "semi;colon", "new\nline", "ok\n", "\u00fcn\u00ef"]
 )
 def test_correlation_id_is_bounded(tenant_a: Tenant, bad: str) -> None:
     with tenant_context(tenant_a):
@@ -823,3 +832,20 @@ def test_guard_detects_column_level_update_grant(event: AuditEvent) -> None:
             ]
         finally:
             cur.execute("RESET ROLE")
+
+
+# ---- S2-17 F2: size and depth caps also apply to the tenant log -----------------------------
+
+
+def test_record_event_caps_payload_size_and_depth(tenant_a: Tenant) -> None:
+    deep: dict[str, Any] = {}
+    node = deep
+    for _ in range(50):
+        node["a"] = {}
+        node = node["a"]
+    with tenant_context(tenant_a):
+        with pytest.raises(InvalidAuditEvent, match="nested"):
+            record_event(event_type="a.b", actor=None, payload=deep)
+        with pytest.raises(InvalidAuditEvent, match="larger"):
+            record_event(event_type="a.b", actor=None, payload={"x": "y" * 20_000})
+        record_event(event_type="a.b", actor=None, payload={"x": "y" * 1000, "n": {"m": [1, 2]}})
