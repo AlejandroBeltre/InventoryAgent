@@ -24,6 +24,7 @@ INSTALLED_APPS = [
     "django.contrib.messages",
     "rest_framework",
     "tenants",
+    "accounts",
     "catalog",
     "history",
 ]
@@ -64,4 +65,19 @@ REST_FRAMEWORK = {
 }
 
 # Project-app models that are deliberately not tenant-owned (checked by tenants.E004).
-TENANT_EXEMPT_MODELS = ["tenants.Tenant"]
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": f"django.contrib.auth.password_validation.{n}"}
+    for n in (
+        "UserAttributeSimilarityValidator",
+        "MinimumLengthValidator",
+        "CommonPasswordValidator",
+        "NumericPasswordValidator",
+    )
+]
+
+AUTH_USER_MODEL = "accounts.User"
+
+# User and Membership are looked up before any tenant context exists (the middleware
+# reads Membership to find the tenant), so they cannot use the scoped manager.
+# See the accounts.models docstring for how their isolation is enforced instead.
+TENANT_EXEMPT_MODELS = ["tenants.Tenant", "accounts.User", "accounts.Membership"]

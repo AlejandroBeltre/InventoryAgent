@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from django.contrib.auth.models import User
+from accounts.models import Membership, User
 from django.core.management import call_command
 from django.db import IntegrityError, models, transaction
 from django.db.models import F, Value
@@ -188,6 +188,65 @@ def test_no_unscoped_call_sites_outside_allowlist() -> None:
     assert offenders == []
 
 
+# ---- S1-07 F2: Membership/User are unscoped, so only accounts/ may touch them ----
+
+ACCOUNT_MODELS = {"Membership", "User"}
+
+
+def _account_access_offenders(source: str, rel: str) -> list[str]:
+    """Direct use of the unscoped account models: `.objects`, `.memberships`, construction."""
+    found: list[str] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Attribute):
+            base = node.value
+            if node.attr == "objects" and (
+                (isinstance(base, ast.Name) and base.id in ACCOUNT_MODELS)
+                or (
+                    isinstance(base, ast.Call)
+                    and isinstance(base.func, ast.Name)
+                    and base.func.id == "get_user_model"
+                )
+            ):
+                found.append(f"{rel}:{node.lineno} direct .objects on an account model")
+            if node.attr in {"memberships", "_default_manager", "_base_manager"} and (
+                node.attr == "memberships"
+                or (isinstance(base, ast.Name) and base.id in ACCOUNT_MODELS)
+            ):
+                found.append(f"{rel}:{node.lineno} .{node.attr}")
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "Membership"
+        ):
+            found.append(f"{rel}:{node.lineno} Membership(...) constructed")
+    return found
+
+
+def test_account_models_only_used_inside_accounts_app() -> None:
+    """Outside accounts/, use user.get_active_membership() or in_current_tenant()."""
+    offenders: list[str] = []
+    for path in _production_sources():
+        rel = path.relative_to(BACKEND).as_posix()
+        if rel.startswith("accounts/"):
+            continue
+        offenders += _account_access_offenders(path.read_text(encoding="utf-8"), rel)
+    assert offenders == []
+
+
+@pytest.mark.parametrize(
+    "snippet",
+    [
+        "Membership.objects.all()",
+        "User.objects.get(pk=1)",
+        "get_user_model().objects.all()",
+        "Membership(user=u, role='admin')",
+        "u.memberships.all()",
+    ],
+)
+def test_account_ban_detects_offenders(snippet: str) -> None:
+    assert _account_access_offenders(snippet, "x.py") != []
+
+
 # ---- F2: system checks ------------------------------------------------------
 
 
@@ -263,26 +322,24 @@ def test_middleware_order_in_settings(settings: Any) -> None:
 
 
 @pytest.fixture
-def stack(settings: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Tenant]:
-    """Two tenants with one widget each, and a stand-in for the S1-07 user contract."""
+def stack(settings: Any) -> dict[str, Tenant]:
+    """Two tenants with one widget each; users a and b are members of tenants a and b."""
     settings.ROOT_URLCONF = "tests.testapp.urls"
     tenants = {n: Tenant.objects.create(name=n, slug=n) for n in ("a", "b")}
     for n, t in tenants.items():
         with tenant_context(t):
             Widget.objects.create(name=f"w-{n}")
-    monkeypatch.setattr(
-        User,
-        "get_active_tenant",
-        lambda self: tenants[self.username],
-        raising=False,
-    )
+    for n, t in tenants.items():
+        Membership.objects.create(
+            user=User.objects.create_user(f"{n}@example.com", "pw"), tenant=t, role="viewer"
+        )
     return tenants
 
 
 def test_integration_each_user_sees_only_own_tenant(stack: dict[str, Tenant]) -> None:
     for name in ("a", "b"):
         client = Client()
-        client.force_login(User.objects.create_user(username=name))
+        client.force_login(User.objects.get(email=f"{name}@example.com"))
         assert client.get("/widgets/").json() == {"names": [f"w-{name}"]}
     assert get_current_tenant_or_none() is None
 
@@ -294,7 +351,7 @@ def test_integration_anonymous_fails_loudly(stack: dict[str, Tenant]) -> None:
 
 def test_integration_context_cleared_after_view_exception(stack: dict[str, Tenant]) -> None:
     client = Client()
-    client.force_login(User.objects.create_user(username="a"))
+    client.force_login(User.objects.get(email="a@example.com"))
     with pytest.raises(RuntimeError):
         client.get("/boom/")
     assert get_current_tenant_or_none() is None
