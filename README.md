@@ -39,6 +39,12 @@ curl http://localhost:8000/health
 
 Stop with `docker compose down` (add `-v` to delete the database volume).
 
+### Two database roles (audit log, NFR-4)
+
+Compose runs migrations as the owner role `inventory` (the `migrate` service), applies the grants (the `db-grants` service), and runs the `api` and `worker` as the restricted role `inventory_app`, which can only SELECT and INSERT on the audit table. Details and the Railway steps: `docs/runbooks/audit-database-roles.md`.
+
+The app role is created only when the database volume is first initialised. If you have a volume from before this change, run `docker compose down -v` once (this deletes the local dev database) and then `docker compose up --build`. Check the roles with `make db-check`.
+
 ## Run without Docker
 
 Requires Python 3.12+ and Node 22+.

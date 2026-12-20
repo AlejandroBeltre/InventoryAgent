@@ -1,4 +1,4 @@
-.PHONY: test lint up down format
+.PHONY: test lint up down format db-check
 
 PY ?= python
 
@@ -24,3 +24,8 @@ up:
 
 down:
 	docker compose down
+
+# NFR-4 deploy check as the restricted app role (must pass), then as the owner (must fail).
+db-check:
+	docker compose run --rm api python manage.py check --deploy --fail-level ERROR
+	! docker compose run --rm -e DATABASE_URL=postgres://inventory:inventory@db:5432/inventory api python manage.py check --deploy --fail-level ERROR
