@@ -64,15 +64,32 @@ An owner can always grant itself back, so `REVOKE` from the sole role is a speed
 Human-only: choosing A, B or C, creating the role and credentials, running the grants, and
 confirming whether the Railway user is a superuser. Runbook and CI second role: `infra` task.
 
-## Test landmine: transactional tests and flush
+## Test landmine: transactional tests and flush (solved by S2-14)
 
 The triggers also fire on the teardown flush. `django_db(transaction=True)`, `manage.py flush`
-and `sqlflush` issue TRUNCATE (Postgres) or DELETE (SQLite) on every table, so any such test
-fails at teardown once an audit row exists. Production code must never disable the triggers. A
-task that needs transactional tests (Celery, `on_commit`, concurrency) must first add a
-test-only database fixture that recreates the test database instead of flushing it (open
-`backend-dev` task; see the note in `tests/conftest.py`). Existing tests use rolled-back
-`django_db` tests and patch the atomic check.
+and `sqlflush` issue TRUNCATE (Postgres) or DELETE (SQLite) on every table, so they fail once an
+audit row exists. Production code never disables the triggers, and neither does the test helper.
+
+Use the `transactional_audit_db` fixture (`tests/conftest.py`, implemented in `tests/db_reset.py`)
+for any test that needs real commits (`on_commit`, Celery, concurrency):
+
+- It runs the test with real autocommit and, in a `finally` block (pass or fail), rebuilds the
+  TEST database: drops every table, view, sequence and function in `public`, runs `migrate`
+  (which re-creates the triggers through migration 0002) and checks that both triggers exist
+  and are enabled (`tgenabled = 'O'`), failing loudly otherwise. If the rebuild fails it aborts
+  the whole pytest session, because the rest of the suite would run on a broken schema.
+- Inside a test, `reset_test_database()` replaces `flush`.
+- It cannot be combined with `django_db`, `db` or `transactional_db` (usage error), and refuses
+  to run unless the settings module is `config.settings_test` and the database is a test
+  database (Postgres name `test_*`, SQLite in memory).
+- Cost: one `migrate` per test (seconds). Keep such tests few; rolled-back `django_db` tests
+  stay the default. Each pytest-xdist worker has its own test database, so a reset never touches
+  another worker.
+- Privilege grants made by a human on the real database are not part of migrations, so a reset
+  does not restore them. Tests that need a restricted role create it themselves (and must roll
+  it back or drop it: roles are cluster-wide).
+- Production code must not import the helper: `tests/test_db_reset.py` scans every file outside
+  `tests/` (name, import, alias, string and argument-name checks) and fails on any mention.
 
 ## Tamper-evident hash chain (later, not implemented)
 
