@@ -13,6 +13,7 @@ import pytest
 from accounts.models import User
 from audit.checks import audit_checks, check_audit_append_only, find_append_only_problems
 from audit.context import _allow_write, correlation_scope
+from audit.envflag import parse_strict_bool
 from audit.exceptions import (
     AppendOnlyViolation,
     AuditNotInTransaction,
@@ -30,6 +31,7 @@ from audit.services import (
 )
 from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
+from django.core.exceptions import ImproperlyConfigured
 from django.db import DatabaseError, connection, transaction
 from django.db.models import ProtectedError
 from tenants.context import tenant_context
@@ -460,11 +462,36 @@ def _mentions_audit_event(tree: ast.AST) -> bool:
     return False
 
 
+PRIVATE_NAMES = {"_insert", "_do_insert", "_allow_write", "_write_allowed"}
+
+
+def _private_api_offenders(tree: ast.AST, rel: str) -> list[str]:
+    """Django insert internals and the audit gate: banned everywhere outside audit/ and tests."""
+    found: list[str] = []
+    for node in ast.walk(tree):
+        name = None
+        if isinstance(node, ast.Name):
+            name = node.id
+        elif isinstance(node, ast.Attribute):
+            name = node.attr
+        elif isinstance(node, ast.alias):
+            name = node.name.split(".")[-1]
+        if (
+            isinstance(node, ast.Attribute)
+            and node.attr == "save_base"
+            and "Model" in _chain_names(node.value)
+        ):
+            found.append(f"{rel}:{node.lineno} unbound Model.save_base")
+        if name in PRIVATE_NAMES:
+            found.append(f"{rel}:{getattr(node, 'lineno', 0)} private insert API {name}")
+    return found
+
+
 def _event_construction_offenders(source: str, rel: str) -> list[str]:
     tree = ast.parse(source)
+    found: list[str] = _private_api_offenders(tree, rel)
     if not _mentions_audit_event(tree):
-        return []
-    found: list[str] = []
+        return found
     for node in ast.walk(tree):
         if isinstance(node, ast.alias) and node.asname and node.name.endswith("AuditEvent"):
             found.append(f"{rel}: AuditEvent imported under an alias")
@@ -479,6 +506,8 @@ def _event_construction_offenders(source: str, rel: str) -> list[str]:
         if isinstance(func, ast.Attribute):
             if func.attr == "AuditEvent":
                 found.append(f"{rel}:{node.lineno} AuditEvent(...) via module attribute")
+            if func.attr == "deserialize":
+                found.append(f"{rel}:{node.lineno} deserialize( in a file using AuditEvent")
             if func.attr == "save_base":
                 found.append(f"{rel}:{node.lineno} .save_base( in a file using AuditEvent")
             if func.attr == "__class__":
@@ -530,6 +559,15 @@ def test_only_audit_package_builds_events() -> None:
         "ev = AuditEvent.objects.first()\nev.__class__(event_type='a.b')",
         "ev = AuditEvent.objects.first()\nev.save_base(force_insert=True)",
         "m = apps.get_model('audit.AuditEvent')",
+        "models.Model.save_base(ev, force_insert=True)",
+        "qs._insert([obj], fields=[], using='default')",
+        "qs.model._base_manager._insert([obj])",
+        "obj._do_insert(manager, using, fields, returning)",
+        "from audit.context import _allow_write",
+        "import audit.context\naudit.context._allow_write()",
+        "with _allow_write():\n    pass",
+        "from audit.context import _write_allowed",
+        "x = AuditEvent\nfor o in serializers.deserialize('json', data):\n    o.save()",
     ],
 )
 def test_event_construction_ban_detects_evasions(snippet: str) -> None:
@@ -541,6 +579,7 @@ def test_event_construction_ban_detects_evasions(snippet: str) -> None:
 
 def test_event_construction_ban_ignores_unrelated_code() -> None:
     assert _event_construction_offenders("type(x)(1)\nWidget.objects.create()", "x.py") == []
+    assert _event_construction_offenders("serializers.deserialize('json', d)", "x.py") == []
     assert _event_construction_offenders("AuditEvent.objects.filter(a=1).count()", "x.py") == []
 
 
@@ -684,3 +723,81 @@ def test_guard_passes_as_restricted_role_and_fails_as_superuser(event: AuditEven
             )
         finally:
             cur.execute("SET session_replication_role = origin")
+
+
+# ---- F11: strict parsing of AUDIT_REQUIRE_RESTRICTED_ROLE ---------------------------------
+
+
+@pytest.mark.parametrize("raw", ["1", "true", "True", "YES", " on ", "TRUE"])
+def test_strict_bool_true_spellings(raw: str) -> None:
+    assert parse_strict_bool("X", raw) is True
+
+
+@pytest.mark.parametrize("raw", ["0", "false", "False", "NO", "off", " Off "])
+def test_strict_bool_false_spellings(raw: str) -> None:
+    assert parse_strict_bool("X", raw) is False
+
+
+@pytest.mark.parametrize("raw", ["", "ture", "treu", "2", "y", "enabled", "none", "nope", "tru"])
+def test_strict_bool_rejects_typos(raw: str) -> None:
+    with pytest.raises(ImproperlyConfigured):
+        parse_strict_bool("X", raw)
+
+
+def _settings_value(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    code = "import config.settings as s; print(s.AUDIT_REQUIRE_RESTRICTED_ROLE)"
+    base = {k: v for k, v in os.environ.items() if k != "AUDIT_REQUIRE_RESTRICTED_ROLE"}
+    return subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        env={**base, "DJANGO_SECRET_KEY": "x", **env},
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"), [("true", "True"), ("YES", "True"), ("0", "False"), ("off", "False")]
+)
+def test_settings_accept_defined_spellings_in_production(value: str, expected: str) -> None:
+    out = _settings_value({"DJANGO_DEBUG": "0", "AUDIT_REQUIRE_RESTRICTED_ROLE": value})
+    assert out.returncode == 0, out.stderr
+    assert out.stdout.strip() == expected
+
+
+@pytest.mark.parametrize("value", ["ture", "", "2", "enabled"])
+def test_settings_typo_in_production_stops_startup(value: str) -> None:
+    out = _settings_value({"DJANGO_DEBUG": "0", "AUDIT_REQUIRE_RESTRICTED_ROLE": value})
+    assert out.returncode != 0
+    assert "ImproperlyConfigured" in out.stderr
+
+
+# ---- F12: column-level UPDATE -------------------------------------------------------------
+
+
+@pytest.mark.skipif(not IS_POSTGRES, reason="Column privileges exist only on Postgres; runs in CI.")
+def test_guard_detects_column_level_update_grant(event: AuditEvent) -> None:
+    table = AuditEvent._meta.db_table
+    role = "audit_column_grant_test_role"
+    with connection.cursor() as cur:
+        cur.execute("SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user")
+        row = cur.fetchone()
+        assert row is not None and row[0], "test DB user must be allowed to CREATE ROLE"
+        cur.execute(f"CREATE ROLE {role} NOLOGIN")
+        cur.execute(f"GRANT SELECT, INSERT ON {table} TO {role}")
+        cur.execute(f"SET ROLE {role}")
+        try:
+            assert find_append_only_problems(connection) == []
+        finally:
+            cur.execute("RESET ROLE")
+        cur.execute(f"GRANT UPDATE (payload) ON {table} TO {role}")
+        cur.execute(f"SET ROLE {role}")
+        try:
+            problems = find_append_only_problems(connection)
+            assert any("column-level UPDATE" in p for p in problems)
+            assert not any("has UPDATE on" in p for p in problems)  # table-level check misses it
+            assert [m.id for m in audit_checks(require_restricted=True, connection=connection)] == [
+                "audit.E001"
+            ]
+        finally:
+            cur.execute("RESET ROLE")

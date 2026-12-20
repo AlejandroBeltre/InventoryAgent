@@ -4,7 +4,7 @@
 - Reviewer: security agent. Date: 2026-12-20.
 - Method: static read of the full diff, plus a run of `tests/test_audit.py` (32 passed, 3 skipped) and adversarial probes in a scratch worktree (SQLite, `DJANGO_DEBUG=1`). **There is no Postgres locally. Every Postgres statement below (triggers, TRUNCATE, roles, privileges) was read, not executed.** The 3 skipped tests are the Postgres-only ones, including the NFR-4 privilege test. The scratch worktree is removed. No repo file was changed.
 
-## Verdict: BLOCKED
+## Verdict (first review at 12c4124): BLOCKED. Superseded by the re-review at the end of this file.
 
 The Python guard and the triggers are good. The blocker is NFR-4 and the S1-10 Done-when line. The repo documents the privilege claim but does not satisfy or verify it for the role the application actually connects with (F1). Three smaller in-scope fixes (F2, F3, F4) are required in the same PR. The rest is assigned to named tasks or to the human.
 
@@ -118,3 +118,76 @@ The README discusses a per-tenant hash chain as later work. It is the only contr
 - Pick NFR-4 option A, B or C. Create the second Railway Postgres role, set separate `DATABASE_URL` values, run the grants, and confirm whether the Railway user is a superuser.
 - Decide where user-level and platform events are recorded (F10), and the erasure and offboarding policy (F9).
 - Decide on the hash chain and anchoring (F8).
+
+
+---
+
+# Re-review at c204503
+
+Method: static read of the diff from 12c4124 to c204503, full test suite on SQLite in a scratch worktree (239 passed, 4 skipped; the skips are the Postgres-only tests), and new adversarial probes. **There is no Postgres locally.** The Postgres guard test (`test_guard_passes_as_restricted_role_and_fails_as_superuser`) and the trigger and TRUNCATE tests were read, not run by me. I rely on the builder's report that they passed in CI on Postgres 16 (242 passed). The scratch worktree is removed. No repo file was changed.
+
+## Verdict: APPROVED, with two small conditions (F11, F12) to land in this PR before merge
+
+F1 to F5 are resolved to the standard I set, with the residuals listed below. F11 and F12 are one-line hardening fixes to the new guard; I will check them by reading the diff, no full re-review needed. NFR-4 is fully met only once the human completes the two-role setup (see "Human-only").
+
+## Status of the first-review findings
+
+| Id | Result |
+|---|---|
+| F1 | Resolved in-repo, with conditions F11, F12 and the infra note below. NFR-4 is now honestly "guard plus a human-created two-role setup". |
+| F2 | Resolved. Residual private-API bypasses are LOW (F13). |
+| F3 | Resolved. |
+| F4 | Accepted (see below). |
+| F5 | Resolved. |
+| F6 to F10 | Unchanged, still assigned as in the first review. |
+
+## F1: guard on the real role
+
+- **Deploy-time only: is it enough?** Yes, on one condition. `check --deploy` never runs in gunicorn or in `migrate`, so the guard protects nothing unless the start command or a release step runs it with the APP role's `DATABASE_URL` and fails the deploy. That wiring is `infra`'s file (`railway.*`, Dockerfile) and the human's Railway setup: it is not in this PR, and the PR only has a README note. Do not add a startup check in `AppConfig.ready` (a DB query at import time is fragile and runs for `migrate` too). Condition on `infra`: a task to add `python manage.py check --deploy --fail-level ERROR` before the web and worker start commands, and as a release step with the app URL. Until that task is Done, the guard is a tool, not a control. Please make that task explicit in the backlog; I did not find it.
+- **Opt-out.** Acceptable as a named, human-only interim for option B or C, because it still emits a loud Warning `audit.W001` and the README says NFR-4 is then not met. It is the human's decision to use it.
+- **README honesty.** Yes. The "What is and is not met (read this first)" section states NFR-4 is not met by the repo alone, lists the bypasses a privileged role has (including `session_replication_role` and function replacement), and says CI itself runs as a superuser.
+- **Does the guard test prove its claim?** For the logic, yes: as the connecting superuser it must report UPDATE, DELETE and TRUNCATE and return `audit.E001`; as a SELECT/INSERT-only role via `SET ROLE` it must return nothing; with a disabled trigger or `replica` mode it must report them. It ran on Postgres in CI per the builder. It is a `SET ROLE` simulation, not a separate login, which is acceptable for the check's logic. It does not prove the real Railway role, which only a run of `check --deploy` against the real app URL can.
+- **Allowlist entry for `audit/checks.py` in `UNSCOPED_ALLOWLIST`.** Justified, not a weakening. The file runs only read-only catalog queries (`has_table_privilege`, `pg_trigger`, `SHOW`) through `connection.cursor()`, which is what the ban exists to flag, and reads no tenant rows. The entry is file-level, so a later cursor call added to that file would pass unreviewed; keep the justification comment and review any change to that file.
+
+### F11 (MEDIUM, required before merge): the setting fails open on any value except "1"
+`backend/config/settings.py` (`AUDIT_REQUIRE_RESTRICTED_ROLE = os.environ.get(..., "0" if DEBUG else "1") == "1"`). Run: with DEBUG off, the values `true`, `yes` and `0` all give `False`; only `1` gives `True`. A typo or a natural value such as `true` in production silently turns Error `audit.E001` into a Warning. Fix: accept only `1` and `0` (case-insensitive `true` and `false` if wanted) and raise `ImproperlyConfigured` on anything else, with a test. The opt-out must be an exact, deliberate value.
+
+### F12 (LOW to MEDIUM, required before merge): column-level UPDATE is not detected
+`backend/audit/checks.py`, `_postgres_problems`. `has_table_privilege(..., 'UPDATE')` is true only for a table-level grant. A role granted `UPDATE (payload)` passes the guard yet can change audit data (the row trigger would still fire, but then the privilege layer is not the control). Fix: also check `has_any_column_privilege(current_user, 'audit_auditevent', 'UPDATE')` and report it, with a test as the restricted role plus a column grant. Optionally also report membership in a role that can `SET ROLE` to the owner (rare; document it instead if not done).
+
+## F2: forging again
+
+Probes on SQLite, `DJANGO_DEBUG=1`:
+
+- The write gate is closed after a failed `record_event` (`gate open after failure: False`); it is released in `finally`. A new thread does not inherit it (`thread gate [False]`). Gate is open only around `event.save()` inside `record_event`; there is no nested `record_event`, and signals run only in that window.
+- `copy.copy(event)` with `pk=None` then `save()` is refused (`AppendOnlyViolation`, because the copied `_state.adding` is False).
+- `AuditEvent.objects.create/filter().create`, `save_base()` (bound), `bulk_create`, and aliases are refused at runtime by the gate and by the tests.
+- `loaddata` or `serializers.deserialize(...).save()` was blocked in my probe (`TenantContextMissing`), but that is because no tenant was set; the deserializer calls the unbound `Model.save_base(obj, raw=True)`, which bypasses the override. See F13.
+- Raw SQL `INSERT` is still allowed by design (INSERT privilege is needed). Only the hash chain detects that (F8).
+
+### F13 (LOW, accept; document and tighten the AST ban)
+Run: `models.Model.save_base(event, force_insert=True)` (unbound) and `AuditEvent.objects.all()._insert([obj], fields=..., using="default")` each inserted a forged row into another tenant's trail, bypassing the gate. These need explicit use of Django private APIs and are caught by human review, so they are a tripwire gap, not a runtime hole closable in Python. Also `from audit.context import _allow_write` opens the gate for any caller. Fix (cheap, may be folded into the F11 and F12 commit): add `_insert`, `_do_insert`, `_allow_write`, `_write_allowed` and unbound `Model.save_base` to the AST ban, and note the residual in the README. Not blocking.
+
+The widened AST ban (migrations and nested `tests/` now scanned, only `audit/` and `backend/tests/` skipped, empty allowlist) is a clear improvement. It only inspects files that mention `AuditEvent`, so code that builds the class name dynamically evades it; that is acceptable for a second layer behind the gate.
+
+## F3: actor and correlation id
+Resolved. The actor must be an instance of the user model, saved, with a pk; fake objects, `AnonymousUser`, unsaved users and other models are rejected (tested). `correlation_id` matches `^[A-Za-z0-9._:-]{1,64}$`, both when passed and when taken from `correlation_scope` (tested). Actor-is-a-member of the current tenant is still not checked: assigned to S1-12 (F10 stands).
+
+## F4: flush landmine
+Acceptable. It is documented in `audit/README.md` and `tests/conftest.py`, and no test-only reset helper is shipped. That is the right call: a helper that disables the triggers is the risk. The suite does not need one yet (239 pass here). Condition: the open `backend-dev` task must be in `docs/backlog.csv` and be a dependency of the first task that needs `django_db(transaction=True)` (Celery, `on_commit`, concurrency tests). The helper must be test-only and must recreate the test database, never disable triggers in runtime code.
+
+## F5: SQLite INSERT OR REPLACE
+Resolved. The BEFORE INSERT trigger `audit_auditevent_no_replace` refuses an insert onto an existing id; a test covers it and the guard checks the trigger exists on SQLite. Editing the unmerged migration 0002 is fine because 0002 has never been merged or deployed. Anyone whose local SQLite database already applied the old 0002 must recreate it, or the trigger and the guard will report it missing (loudly).
+
+## Remaining
+
+In-repo, this PR: F11, F12 (conditions). Optional: F13 tightening.
+
+Assigned (unchanged): S1-12 membership events and actor-membership check (F10); MFA/SSO task payload allowlist (F6); first request task correlation scope (F7); `infra` start-command, release step, runbook and second CI role (F1); `backend-dev` flush helper (F4).
+
+## Human-only
+- Choose option A, B or C. I recommend A before any real tenant data; B needs `AUDIT_REQUIRE_RESTRICTED_ROLE=0` and leaves NFR-4 unmet.
+- Create the second Railway Postgres role and credentials, set separate `DATABASE_URL`s for `migrate` and for web and worker, run the grants (SELECT and INSERT only on `audit_auditevent`, USAGE on its sequence, REVOKE from PUBLIC), and confirm whether the Railway user is a superuser.
+- Apply the `infra`-written start-command and release step on Railway, then run `check --deploy` against the real app URL and confirm there is no `audit.E001`. That run is the only proof of NFR-4 for the real role.
+- Setting `AUDIT_REQUIRE_RESTRICTED_ROLE=0` in production is the human's explicit opt-out.
+- Decide where user-level and platform events are recorded (F10), the erasure and offboarding policy (F9), and the hash chain (F8).
