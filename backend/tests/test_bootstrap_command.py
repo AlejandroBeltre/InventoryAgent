@@ -9,6 +9,7 @@ from __future__ import annotations
 import ast
 from io import StringIO
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -187,32 +188,96 @@ def test_tenant_scoped_manager_still_protects(ta: Tenant) -> None:
 # ---- the allowlisted file stays thin ---------------------------------------------------
 
 
+ALLOWED_FROM_IMPORTS = {
+    "__future__": {"annotations"},
+    "typing": {"Any"},
+    "accounts.exceptions": {"BootstrapReadbackFailed", "BootstrapRefused"},
+    "accounts.services": {"bootstrap_first_admin"},
+    "django.core.management.base": {"BaseCommand", "CommandError", "CommandParser"},
+}
+FORBIDDEN_CALLS = {"getattr", "hasattr", "setattr", "get_model", "import_module", "__import__"}
+FORBIDDEN_NAMES = {"objects", "all_tenants", "tenant_context", "get_user_model", "transaction"}
+
+
+def command_file_problems(source: str) -> list[str]:
+    """Everything that makes the command more than: parse args, call one function, print."""
+    tree = ast.parse(source)
+    problems: list[str] = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            problems.append(f"plain import at line {n.lineno}")
+        elif isinstance(n, ast.ImportFrom):
+            allowed = ALLOWED_FROM_IMPORTS.get(n.module or "")
+            if n.level or allowed is None:
+                problems.append(f"import from {n.module!r} at line {n.lineno}")
+            else:
+                extra = {a.name for a in n.names} - allowed
+                if extra:
+                    problems.append(f"imports {sorted(extra)} from {n.module}")
+        elif isinstance(n, ast.Call):
+            f = n.func
+            name = (
+                f.id if isinstance(f, ast.Name) else f.attr if isinstance(f, ast.Attribute) else ""
+            )
+            if name in FORBIDDEN_CALLS:
+                problems.append(f"call to {name}() at line {n.lineno}")
+            if name in {"join", "format"}:
+                problems.append(f"string building via .{name}() at line {n.lineno}")
+        elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add | ast.Mod):
+            sides = (n.left, n.right)
+            if any(isinstance(x, ast.Constant | ast.JoinedStr) for x in sides):
+                problems.append(f"string concatenation or formatting at line {n.lineno}")
+        elif isinstance(n, ast.Name) and n.id in FORBIDDEN_NAMES | FORBIDDEN_CALLS:
+            problems.append(f"name {n.id}")
+        elif isinstance(n, ast.Attribute) and n.attr in FORBIDDEN_NAMES | FORBIDDEN_CALLS:
+            problems.append(f"attribute .{n.attr}")
+    called = {
+        n.func.id
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+    }
+    if "bootstrap_first_admin" not in called:
+        problems.append("does not call bootstrap_first_admin")
+    return problems
+
+
 def test_command_file_only_calls_the_service_function() -> None:
-    tree = ast.parse(COMMAND.read_text(encoding="utf-8"))
-    from_accounts = [
-        (n.module, sorted(a.name for a in n.names))
-        for n in ast.walk(tree)
-        if isinstance(n, ast.ImportFrom) and (n.module or "").startswith("accounts")
-    ]
-    assert sorted(from_accounts) == [
-        ("accounts.exceptions", ["BootstrapRefused"]),
-        ("accounts.services", ["bootstrap_first_admin"]),
-    ]
-    imported = {
-        (n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)
-    }
-    assert imported <= {"__future__", "typing", "accounts", "django"}
-    assert not any(isinstance(n, ast.Import) for n in ast.walk(tree))
-    calls = {
-        n.func.id if isinstance(n.func, ast.Name) else n.func.attr
-        for n in ast.walk(tree)
-        if isinstance(n, ast.Call) and isinstance(n.func, ast.Name | ast.Attribute)
-    }
-    forbidden = {"objects", "all_tenants", "tenant_context", "get_user_model", "transaction"}
-    names = {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
-    attrs = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)}
-    assert not (forbidden & (names | attrs))
-    assert "bootstrap_first_admin" in calls
+    assert command_file_problems(COMMAND.read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        "from django.apps import apps\napps.get_model('accounts', 'Mem' + 'bership')",
+        "from django.apps import apps",
+        "import django.apps",
+        "getattr(Command, 'x')",
+        "hasattr(Command, 'x')",
+        "from importlib import import_module\nimport_module('x')",
+        "__import__('accounts.models')",
+        "x = 'a' + 'b'",
+        "x = 'a %s' % 'b'",
+        "x = ''.join(['a', 'b'])",
+        "x = '{}'.format(1)",
+        "from accounts.models import Membership",
+        "from accounts.services import create_membership",
+        "from accounts.services import bootstrap_membership",
+        "from accounts.models import User as U\nU.objects.all()",
+        "from django.contrib.auth import get_user_model",
+        "from django.db import transaction",
+        "from django.core.management import call_command",
+        "from django.core.management.base import BaseCommand as B, NoArgsCommand",
+        "from . import x",
+    ],
+)
+def test_command_file_mutations_are_caught(extra: str) -> None:
+    source = COMMAND.read_text(encoding="utf-8") + "\n" + extra + "\n"
+    assert command_file_problems(source) != [], extra
+
+
+def test_command_file_must_call_the_service() -> None:
+    source = COMMAND.read_text(encoding="utf-8").replace("bootstrap_first_admin(", "print(")
+    assert "does not call bootstrap_first_admin" in command_file_problems(source)
 
 
 def test_service_wrapper_needs_no_ambient_context(ta: Tenant) -> None:
@@ -221,3 +286,31 @@ def test_service_wrapper_needs_no_ambient_context(ta: Tenant) -> None:
     User.objects.create_user("u@x.com", "pw")
     report: Any = services.bootstrap_first_admin(tenant_ref="alpha", email="u@x.com")
     assert report.tenant_id == ta.pk and not report.dry_run
+
+
+def test_readback_failure_is_loud_and_states_what_exists(
+    ta: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from accounts import services
+    from django.db import DatabaseError
+
+    def boom(**kwargs: Any) -> None:
+        raise DatabaseError("read failed")
+
+    monkeypatch.setattr(services, "AuditEvent", SimpleNamespace(objects=SimpleNamespace(get=boom)))
+    u = User.objects.create_user("u@x.com", "pw")
+    with pytest.raises(CommandError) as err:
+        run("--tenant", "alpha", "--email", "u@x.com")
+    with tenant_context(ta):
+        [m] = list(Membership.objects.all())
+        assert AuditEvent.objects.count() == 1  # the event was written with the admin
+    msg = str(err.value)
+    assert "WAS created" in msg and f"membership id {m.pk}" in msg and f"user id {u.pk}" in msg
+    assert "could not be read back" in msg and "DatabaseError" in msg
+
+
+def test_help_text_documents_gaps_and_numeric_tenants() -> None:
+    from accounts.management.commands.bootstrap_membership import Command
+
+    text = Command.help
+    assert "--dry-run first" in text and "skip numbers" in text and "0001" in text

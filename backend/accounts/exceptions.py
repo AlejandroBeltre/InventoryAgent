@@ -79,6 +79,10 @@ class BootstrapRefused(MembershipError):
         self.code = code
 
 
+class BootstrapReadbackFailed(MembershipError):
+    """The bootstrap committed (admin and audit event exist) but the read-back failed."""
+
+
 class MembershipConflictError(MembershipError):
     """Deadlock or serialization failure while changing memberships.
 
