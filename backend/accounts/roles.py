@@ -25,6 +25,9 @@ class Action(StrEnum):
     APPROVE_PO = "approve_po"  # approve a non-risky PO
     APPROVE_RISKY_PO = "approve_risky_po"  # needs the elevated permission as well
     MANAGE_USERS = "manage_users"  # memberships, roles, MFA policy
+    # Owner decision 2026-12-20: granting or revoking the elevated approver flag is its
+    # own admin-only action, so holding MANAGE_USERS alone cannot hand out risky approval.
+    MANAGE_APPROVAL_FLAGS = "manage_approval_flags"
     MANAGE_SETTINGS = "manage_settings"  # tenant and policy configuration
 
 
@@ -38,6 +41,7 @@ ROLE_ACTIONS: dict[Role, frozenset[Action]] = {
             Action.EDIT_DATA,
             Action.CREATE_PO,
             Action.MANAGE_USERS,
+            Action.MANAGE_APPROVAL_FLAGS,
             Action.MANAGE_SETTINGS,
         }
     ),

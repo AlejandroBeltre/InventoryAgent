@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from accounts.models import Membership, User
+from accounts.models import User
 from accounts.roles import Role
 from catalog.models import Item, Location, Supplier
 from catalog.services import ensure_default_location
@@ -12,6 +12,8 @@ from history.models import Sale
 from rest_framework.test import APIClient
 from tenants.context import tenant_context
 from tenants.models import Tenant
+
+from tests.membership_helpers import member
 
 PASSWORD = "pw-for-tests-only"  # noqa: S105 - test fixture, never a real credential
 
@@ -50,7 +52,7 @@ def _build_side(slug: str) -> Side:
     side = Side(tenant=tenant)
     for role in Role:
         user = User.objects.create_user(f"{role.value}-{slug}@example.com", PASSWORD)
-        Membership.objects.create(user=user, tenant=tenant, role=role.value)
+        member(user, tenant, role.value)
         side.users[role.value] = user
     location = ensure_default_location(tenant)
     with tenant_context(tenant):
@@ -68,7 +70,7 @@ def _build_side(slug: str) -> Side:
 def build_world() -> World:
     a = _build_side("a")
     inactive = User.objects.create_user("inactive-member@example.com", PASSWORD)
-    Membership.objects.create(user=inactive, tenant=a.tenant, role="admin", is_active=False)
+    member(inactive, a.tenant, "admin", is_active=False)
     c = _build_side("c")
     c.tenant.is_active = False
     c.tenant.save(update_fields=["is_active"])
