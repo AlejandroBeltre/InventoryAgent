@@ -7,16 +7,19 @@ if the response claimed to deny it. Leak detection scans the body (raw and decod
 JSON, so escaped non-ASCII is found) and the response headers; list endpoints are
 checked for row counts; a victim id is compared with a nonexistent id so a 403 vs 404
 existence oracle fails; write routes need a successful own-tenant write first so a
-bad payload cannot make the checks vacuous.
+bad payload cannot make the checks vacuous. List endpoints also get a differential check
+(S2-13): the response must not change at all when another tenant gains a row.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 from urllib.parse import urlencode
 
 from accounts.roles import Role
+from django.http import HttpResponse
 from django.urls import reverse
 from rest_framework.response import Response
 from rest_framework.test import APIClient
@@ -277,6 +280,124 @@ def assert_list_excludes_other_tenant(
         )
 
 
+# ---- the differential leak check (S2-13, closes S1-06 review gap G1) ----------------
+#
+# Marker scans cannot see a NUMERIC leak (an `X-Total` header, an all-tenant count in
+# a body field the harness does not know about, a Link header with a page count).
+# The differential check needs no marker: it repeats the same list request before and
+# after one extra row is added to the VICTIM tenant and requires the attacker's whole
+# response to be identical. The attacker's own rows do not change between the two
+# requests, so their ids, timestamps and ordering are identical and need NO
+# normalisation. Everything that differs must be explained by the two normalisations
+# below; nothing else is masked.
+#
+# NORMALISATIONS (each judged: could it ever carry victim-dependent data?)
+#   N1  The `Date` header is dropped. It is the server clock at response time, set by
+#       the WSGI layer; no view or tenant row can influence it, so removing it cannot
+#       hide a leak. (A `Date` set by a view would equally be a clock, not a count.)
+#   N2  The VALUE of the framework cookies `csrftoken` and `sessionid` is replaced by
+#       "<token>", and the `expires` attribute of any cookie is dropped (a clock value
+#       like N1), but ONLY when the value has the shape of a framework-generated random
+#       token (csrftoken: 32 or 64 chars of [A-Za-z0-9]; sessionid: 32 chars of
+#       [a-z0-9]). A numeric or short value (a count), or any other cookie name, is
+#       compared exactly, so a view cannot hide a count in these cookies unless it
+#       encodes it as a 32+ character random-looking token.
+#
+# Deliberately NOT normalised: Content-Length (a HEAD response has no body, so it is
+# the only place a size leak would show), ETag and Last-Modified (derived from data),
+# Link, Vary, Allow, X-* headers, the body (byte for byte), status, header names.
+#
+# Nondeterminism that N1 and N2 do not explain is not masked. A control pair of
+# identical requests, made BEFORE the victim row exists, must already be identical;
+# otherwise the check fails with "nondeterministic" so the response is fixed or a
+# human decides on a new normalisation. A check that cannot run is never skipped.
+
+_CSRF_TOKEN = re.compile(r"^[A-Za-z0-9]{32}$|^[A-Za-z0-9]{64}$")
+_SESSION_KEY = re.compile(r"^[a-z0-9]{32}$")
+_TOKEN_COOKIES = {"csrftoken": _CSRF_TOKEN, "sessionid": _SESSION_KEY}
+
+Fingerprint = tuple[Any, ...]
+
+
+def response_fingerprint(response: HttpResponse) -> Fingerprint:
+    """Everything a caller can observe of a response, minus normalisations N1 and N2."""
+    headers = sorted((k.lower(), str(v)) for k, v in response.items() if k.lower() != "date")
+    cookies: list[tuple[str, str, tuple[tuple[str, str], ...]]] = []
+    for name, morsel in sorted(response.cookies.items()):
+        value = morsel.value
+        pattern = _TOKEN_COOKIES.get(name)
+        if pattern is not None and pattern.match(value):
+            value = "<token>"
+        attrs = tuple(sorted((k, str(v)) for k, v in morsel.items() if v and k != "expires"))
+        cookies.append((name, value, attrs))
+    return (response.status_code, headers, cookies, bytes(response.content))
+
+
+def _describe_difference(before: Fingerprint, after: Fingerprint) -> str:
+    parts: list[str] = []
+    if before[0] != after[0]:
+        parts.append(f"status {before[0]} -> {after[0]}")
+    for label, i in (("headers", 1), ("cookies", 2)):
+        if before[i] != after[i]:
+            gone = [h for h in before[i] if h not in after[i]]
+            new = [h for h in after[i] if h not in before[i]]
+            parts.append(f"{label} {gone} -> {new}")
+    if before[3] != after[3]:
+        parts.append(f"body {before[3][:200]!r} -> {after[3][:200]!r}")
+    return "; ".join(parts)
+
+
+def differential_requests(
+    endpoint: Endpoint, victim: Tenant, victim_obj: Any, list_url: str
+) -> list[tuple[str, str, dict[str, str]]]:
+    """(method, url, headers) variants repeated before and after the victim row is added."""
+    variants: list[tuple[str, str, dict[str, str]]] = [
+        (method, list_url, {}) for method in ("GET", "HEAD", "OPTIONS")
+    ]
+    variants += [
+        ("GET", list_url, {"HTTP_X_TENANT": str(victim.pk)}),
+        ("GET", list_url, {"HTTP_X_TENANT": victim.slug}),
+    ]
+    variants += [
+        ("GET", f"{list_url}?{urlencode(params)}", {})
+        for params in list_attacks(endpoint, victim, victim_obj)
+    ]
+    return variants
+
+
+def assert_list_independent_of_victim(
+    endpoint: Endpoint,
+    client: APIClient,
+    victim: Tenant,
+    victim_obj: Any,
+    list_url: str,
+    who: str,
+) -> None:
+    """Adding a row to the victim tenant must not change ANY byte of the caller's responses.
+
+    Catches numeric and structural leaks (header or body counts, pagination totals)
+    that carry no marker. See the block comment above for what is normalised and why.
+    """
+    variants = differential_requests(endpoint, victim, victim_obj, list_url)
+    control_1 = [send(client, m, u, None, h) for m, u, h in variants]
+    control_2 = [send(client, m, u, None, h) for m, u, h in variants]
+    for (method, url, headers), first, second in zip(variants, control_1, control_2, strict=True):
+        a, b = response_fingerprint(first), response_fingerprint(second)
+        assert a == b, (
+            f"{who}: {method} {url} {headers or ''} is nondeterministic even with no change "
+            f"({_describe_difference(a, b)}); the differential check cannot judge it. Make the "
+            "response deterministic; do not mask fields without a security review"
+        )
+    seed(endpoint, victim)  # the only change between the two rounds: one more victim row
+    after = [send(client, m, u, None, h) for m, u, h in variants]
+    for (method, url, headers), first, second in zip(variants, control_1, after, strict=True):
+        a, b = response_fingerprint(first), response_fingerprint(second)
+        assert a == b, (
+            f"{who}: {method} {url} {headers or ''} differential leak: the response changed "
+            f"when another tenant gained a row ({_describe_difference(a, b)})"
+        )
+
+
 def assert_list_counts_own(
     endpoint: Endpoint, client: APIClient, actor: Tenant, list_url: str, who: str
 ) -> None:
@@ -413,6 +534,7 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
         else:
             list_url = url_for(endpoint, other)
             assert_list_excludes_other_tenant(endpoint, client, victim.tenant, list_url, who)
+            assert_list_independent_of_victim(endpoint, client, victim.tenant, other, list_url, who)
             if endpoint.readable:
                 assert_list_counts_own(endpoint, client, actor.tenant, list_url, who)
             if endpoint.writable:
@@ -438,6 +560,17 @@ def run_outsider_scenarios(endpoint: Endpoint, world: World) -> None:
     urls = sorted({url_for(endpoint, o) for o in objs})
     victims = [world.a.tenant, world.b.tenant]
     payload = endpoint.payload(objs[1])
+    if endpoint.kind == "list":
+        for label, caller in (
+            ("anonymous", APIClient()),
+            ("no-membership", World.client_for(world.no_membership)),
+            ("superuser", World.client_for(world.superuser)),
+            ("inactive-membership", World.client_for(world.inactive_member)),
+            ("deactivated-tenant", World.client_for(world.c.users[Role.ADMIN.value])),
+        ):
+            assert_list_independent_of_victim(
+                endpoint, caller, world.b.tenant, objs[1], urls[0], label
+            )
     assert_refused_outsider(
         endpoint, APIClient(), urls, payload, victims, UNAUTHENTICATED_DENIED, "anonymous"
     )
