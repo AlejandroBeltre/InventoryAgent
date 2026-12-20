@@ -872,11 +872,9 @@ def test_grants_list_parser() -> None:
         grants_append_only_tables("nothing here")
 
 
-@pytest.mark.skipif(
-    not GRANTS_SQL.exists(),
-    reason=".github/scripts/db-grants.sql is absent on this branch (arrives with S2-12, PR #13)",
-)
 def test_grants_script_lists_exactly_the_protected_tables() -> None:
+    """Hard failure, not a skip, if the script moves (S2-12 is on main)."""
+    assert GRANTS_SQL.exists(), f"{GRANTS_SQL} is missing: update GRANTS_SQL if it moved"
     sql = GRANTS_SQL.read_text(encoding="utf-8")
     assert grants_append_only_tables(sql) == {t.table for t in PROTECTED_TABLES}
 
