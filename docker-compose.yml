@@ -8,6 +8,9 @@ services:
       POSTGRES_DB: inventory
     volumes:
       - pgdata:/var/lib/postgresql/data
+      # First init only (empty volume): creates the restricted app role. Run
+      # `docker compose down -v` to re-run it on an existing volume.
+      - ./.github/scripts/db-create-app-role.sql:/docker-entrypoint-initdb.d/10-app-role.sql:ro
     ports:
       - "5432:5432"
     healthcheck:
@@ -26,18 +29,48 @@ services:
       timeout: 3s
       retries: 10
 
+  # Two-role setup (NFR-4). `inventory` is the OWNER (runs migrations, owns the tables).
+  # `inventory_app` is the restricted APP role used by api and worker: SELECT and INSERT
+  # only on append-only audit tables. See docs/runbooks/audit-database-roles.md.
+  migrate:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: python manage.py migrate --noinput
+    environment:
+      DJANGO_SECRET_KEY: dev-only-change-me
+      DJANGO_DEBUG: "1"
+      DATABASE_URL: postgres://inventory:inventory@db:5432/inventory
+    volumes:
+      - ./backend:/app/backend
+      - ./engine:/app/engine
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db-grants:
+    image: postgres:16-alpine
+    command: >
+      psql postgres://inventory:inventory@db:5432/inventory
+      -v ON_ERROR_STOP=1 -v app_role=inventory_app -f /grants/db-grants.sql
+    volumes:
+      - ./.github/scripts/db-grants.sql:/grants/db-grants.sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   api:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    command: >
-      sh -c "python manage.py migrate --noinput &&
-             python manage.py runserver 0.0.0.0:8000"
+    command: python manage.py runserver 0.0.0.0:8000
     environment: &backend-env
       DJANGO_SECRET_KEY: dev-only-change-me
       DJANGO_DEBUG: "1"
       DJANGO_ALLOWED_HOSTS: localhost,127.0.0.1,api
-      DATABASE_URL: postgres://inventory:inventory@db:5432/inventory
+      # App role, not the owner. Never point api or worker at the owner role.
+      DATABASE_URL: postgres://inventory_app:inventory_app@db:5432/inventory
+      AUDIT_REQUIRE_RESTRICTED_ROLE: "1"
       REDIS_URL: redis://redis:6379/0
     volumes:
       - ./backend:/app/backend
@@ -45,6 +78,8 @@ services:
     ports:
       - "8000:8000"
     depends_on:
+      db-grants:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
@@ -60,6 +95,8 @@ services:
       - ./backend:/app/backend
       - ./engine:/app/engine
     depends_on:
+      db-grants:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:

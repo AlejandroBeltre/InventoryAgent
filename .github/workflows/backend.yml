@@ -54,6 +54,33 @@ jobs:
       - name: pytest (backend)
         working-directory: backend
         run: pytest
+      # NFR-4 two-role check (S2-12). Throwaway CI credentials, not secrets.
+      - name: Two-role DB, create app role
+        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f .github/scripts/db-create-app-role.sql
+      - name: Two-role DB, migrate as owner and apply grants
+        working-directory: backend
+        run: |
+          python manage.py migrate --noinput
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v app_role=inventory_app \
+            -f ../.github/scripts/db-grants.sql
+      - name: Deploy check as app role (must pass, no audit.E001)
+        working-directory: backend
+        env:
+          DJANGO_SECRET_KEY: ci-only-not-a-secret
+          AUDIT_REQUIRE_RESTRICTED_ROLE: "1"
+          DATABASE_URL: postgres://inventory_app:inventory_app@localhost:5432/inventory
+        run: python manage.py check --deploy --fail-level ERROR
+      - name: Deploy check as owner (negative control, must fail with audit.E001)
+        working-directory: backend
+        env:
+          DJANGO_SECRET_KEY: ci-only-not-a-secret
+          AUDIT_REQUIRE_RESTRICTED_ROLE: "1"
+        run: |
+          if python manage.py check --deploy --fail-level ERROR 2> owner-check.log; then
+            echo "owner role unexpectedly passed the audit check"; exit 1
+          fi
+          cat owner-check.log
+          grep -q audit.E001 owner-check.log
 
   engine:
     name: engine (mypy, pytest)
