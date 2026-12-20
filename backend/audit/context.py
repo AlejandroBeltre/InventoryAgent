@@ -43,3 +43,22 @@ def _allow_write() -> Iterator[None]:
         yield
     finally:
         _write_allowed.reset(token)
+
+
+# Separate gate for PlatformAuditEvent: opening the tenant audit gate must not open this one.
+_platform_write_allowed: ContextVar[bool] = ContextVar(
+    "audit_platform_write_allowed", default=False
+)
+
+
+def is_platform_write_allowed() -> bool:
+    return _platform_write_allowed.get()
+
+
+@contextmanager
+def _allow_platform_write() -> Iterator[None]:
+    token = _platform_write_allowed.set(True)
+    try:
+        yield
+    finally:
+        _platform_write_allowed.reset(token)

@@ -32,29 +32,35 @@ from tenants.models import (
     _check_objs,
 )
 
-from .context import is_write_allowed
-from .exceptions import AppendOnlyViolation, AuditWriteForbidden
+from .context import is_platform_write_allowed, is_write_allowed
+from .exceptions import (
+    AppendOnlyViolation,
+    AuditWriteForbidden,
+    PlatformAuditReadForbidden,
+)
 
 
-def _refuse(what: str) -> AppendOnlyViolation:
-    return AppendOnlyViolation(f"AuditEvent is append-only: {what} is not allowed.")
+def _refuse(what: str, model_name: str = "AuditEvent") -> AppendOnlyViolation:
+    return AppendOnlyViolation(f"{model_name} is append-only: {what} is not allowed.")
 
 
 class _AppendOnlyMixin:
+    model: Any
+
     def update(self, **kwargs: Any) -> int:
-        raise _refuse("QuerySet.update()")
+        raise _refuse("QuerySet.update()", self.model.__name__)
 
     def delete(self) -> tuple[int, dict[str, int]]:
-        raise _refuse("QuerySet.delete()")
+        raise _refuse("QuerySet.delete()", self.model.__name__)
 
     def bulk_update(self, objs: Iterable[Any], fields: Iterable[str], *a: Any, **k: Any) -> int:
-        raise _refuse("QuerySet.bulk_update()")
+        raise _refuse("QuerySet.bulk_update()", self.model.__name__)
 
     def bulk_create(self, objs: Iterable[Any], *args: Any, **kwargs: Any) -> list[Any]:
-        raise _refuse("bulk_create() (use audit.services.record_event)")
+        raise _refuse("bulk_create() (use the audit service)", self.model.__name__)
 
     def update_or_create(self, *args: Any, **kwargs: Any) -> Any:
-        raise _refuse("update_or_create()")
+        raise _refuse("update_or_create()", self.model.__name__)
 
 
 class AuditQuerySet(_AppendOnlyMixin, TenantQuerySet["AuditEvent"]):
@@ -133,3 +139,192 @@ class AuditEvent(TenantOwnedModel):
 
     def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
         raise _refuse("delete()")
+
+
+# ---- PlatformAuditEvent: the append-only log for events with no tenant (S2-17) ------------
+
+
+class PlatformAuditQuerySet(_AppendOnlyMixin, models.QuerySet["PlatformAuditEvent"]):
+    """Refuses every READ unless it came from `PlatformAuditManager.read_as_platform_operator`.
+
+    Inserts (`_insert`, used by save()) are not reads and stay open; they are gated by
+    PlatformAuditEvent.save()/save_base(). The unlock flag survives `_clone()`, so filters
+    and slices chained on an unlocked queryset stay unlocked, and nothing else is.
+    """
+
+    _operator_read = False
+
+    def _raw_delete(self, using: Any) -> int:
+        raise _refuse("_raw_delete()", "PlatformAuditEvent")
+
+    def _clone(self) -> PlatformAuditQuerySet:
+        clone: PlatformAuditQuerySet = super()._clone()  # type: ignore[misc]  # not in stubs
+        clone._operator_read = self._operator_read
+        return clone
+
+    def _require_read(self) -> None:
+        if not self._operator_read:
+            raise PlatformAuditReadForbidden(
+                "PlatformAuditEvent has no tenant scope, so it cannot be read through the "
+                "normal manager. Platform-level reads use "
+                "PlatformAuditEvent.objects.read_as_platform_operator(operator=...)."
+            )
+
+    # Every way of materialising rows funnels through one of these.
+    def _fetch_all(self) -> None:
+        if self._result_cache is None:
+            self._require_read()
+        super()._fetch_all()
+
+    def iterator(self, *args: Any, **kwargs: Any) -> Any:
+        self._require_read()
+        return super().iterator(*args, **kwargs)
+
+    def aiterator(self, *args: Any, **kwargs: Any) -> Any:
+        self._require_read()
+        return super().aiterator(*args, **kwargs)
+
+    def count(self) -> int:
+        if self._result_cache is None:
+            self._require_read()
+        return super().count()
+
+    def exists(self) -> bool:
+        if self._result_cache is None:
+            self._require_read()
+        return super().exists()
+
+    def contains(self, obj: Any) -> bool:
+        self._require_read()
+        return super().contains(obj)
+
+    def aggregate(self, *args: Any, **kwargs: Any) -> Any:
+        self._require_read()
+        return super().aggregate(*args, **kwargs)
+
+    def explain(self, *args: Any, **kwargs: Any) -> str:
+        self._require_read()
+        return super().explain(*args, **kwargs)
+
+
+class PlatformAuditManager(models.Manager["PlatformAuditEvent"]):
+    """Default manager: every read is refused unless explicitly unlocked.
+
+    There is no tenant to scope by, so the manager cannot filter its way to safety the way
+    TenantManager does. Instead it refuses, and exactly one named method opens reads.
+    """
+
+    def get_queryset(self) -> PlatformAuditQuerySet:
+        return PlatformAuditQuerySet(self.model, using=self._db)
+
+    def raw(self, *args: Any, **kwargs: Any) -> Any:
+        raise PlatformAuditReadForbidden("raw() cannot be scoped; PlatformAuditEvent refuses it.")
+
+    def read_as_platform_operator(self, *, operator: Any) -> PlatformAuditQuerySet:
+        """The ONE read path. Greppable; the AST test allows it only inside audit/.
+
+        Refused while a tenant context is active (a tenant request must never reach the
+        platform log) and unless `operator` is a saved, active user. It does NOT decide who
+        is a platform operator: that policy is open (see audit/README.md), so callers outside
+        audit/ do not exist yet and the AST test keeps it that way.
+        """
+        from django.contrib.auth import get_user_model
+        from tenants.context import get_current_tenant_or_none
+
+        if get_current_tenant_or_none() is not None:
+            raise PlatformAuditReadForbidden(
+                "The platform audit log cannot be read inside a tenant context."
+            )
+        if not (
+            isinstance(operator, get_user_model())
+            and not operator._state.adding
+            and operator.pk is not None
+            and operator.is_active
+        ):
+            raise PlatformAuditReadForbidden("operator must be a saved, active user.")
+        queryset = self.get_queryset()
+        queryset._operator_read = True
+        return queryset
+
+
+class PlatformInternalManager(models.Manager["PlatformAuditEvent"]):
+    """Django's BASE manager for PlatformAuditEvent. Not a public path.
+
+    Django itself reads through `_base_manager` (deleting a user checks on_delete=PROTECT
+    with `filter(actor__in=...)`, refresh_from_db). If it refused, every `user.delete()`
+    would fail with the wrong error instead of ProtectedError. The cost is that anything
+    holding the model class can read through it, so naming `_base_manager`, the model or
+    this manager outside audit/ is banned by AST tests (tests/test_platform_audit.py). It is
+    still append-only: updates, deletes and bulk writes are refused.
+    """
+
+    def get_queryset(self) -> PlatformAuditQuerySet:
+        queryset = PlatformAuditQuerySet(self.model, using=self._db)
+        queryset._operator_read = True
+        return queryset
+
+    def raw(self, *args: Any, **kwargs: Any) -> Any:
+        raise PlatformAuditReadForbidden("raw() cannot be scoped; PlatformAuditEvent refuses it.")
+
+
+class PlatformAuditEvent(models.Model):
+    """Audit events that belong to no tenant. NOT tenant-owned, NOT tenant-scoped.
+
+    Same three append-only layers as AuditEvent (Python, triggers in migration 0004,
+    privileges), and writes only through `audit.services.record_platform_event`.
+    """
+
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="+",
+        help_text="Null for system actions.",
+    )
+    event_type = models.CharField(max_length=100, db_index=True)
+    target_model = models.CharField(max_length=100, blank=True, help_text="app_label.ModelName")
+    target_id = models.CharField(max_length=64, blank=True)
+    payload = models.JSONField(default=dict, encoder=DjangoJSONEncoder)
+    correlation_id = models.CharField(max_length=64, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, editable=False, db_index=True)
+
+    objects: PlatformAuditManager = PlatformAuditManager()  # default manager: reads refused
+    internal_reads: PlatformInternalManager = PlatformInternalManager()  # Django's base manager
+
+    class Meta:
+        ordering = ["id"]
+        base_manager_name = "internal_reads"
+        indexes = [
+            models.Index(fields=["target_model", "target_id"], name="audit_platform_target_idx"),
+        ]
+
+    def __str__(self) -> str:
+        return f"{self.event_type} {self.target_model}#{self.target_id}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding:
+            raise _refuse("save() on an existing event", "PlatformAuditEvent")
+        if kwargs.get("update_fields"):
+            raise _refuse("save(update_fields=...)", "PlatformAuditEvent")
+        self._require_service()
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+    def save_base(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding:
+            raise _refuse("save_base() on an existing event", "PlatformAuditEvent")
+        if not kwargs.get("force_insert"):
+            raise _refuse("save_base() without force_insert", "PlatformAuditEvent")
+        self._require_service()
+        super().save_base(*args, **kwargs)
+
+    def _require_service(self) -> None:
+        if not is_platform_write_allowed():
+            raise AuditWriteForbidden(
+                "PlatformAuditEvent can only be created through "
+                "audit.services.record_platform_event()."
+            )
+
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        raise _refuse("delete()", "PlatformAuditEvent")

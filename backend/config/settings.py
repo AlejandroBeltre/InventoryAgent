@@ -82,7 +82,7 @@ AUTH_USER_MODEL = "accounts.User"
 # Models that are deliberately not tenant-owned. User is one account per person
 # (a user belongs to at most one tenant through Membership); Membership itself is
 # tenant-owned (S1-12), so it is no longer listed here.
-TENANT_EXEMPT_MODELS = ["tenants.Tenant", "accounts.User"]
+TENANT_EXEMPT_MODELS = ["tenants.Tenant", "accounts.User", "audit.PlatformAuditEvent"]
 
 # Named UniqueConstraints that are deliberately global across tenants (tenants.E003
 # skips them). Each entry needs a written justification.
