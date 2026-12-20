@@ -22,7 +22,7 @@ from tenants.exceptions import TenantScopingError
 from tenants.models import Tenant, TenantManager, TenantOwnedModel, TenantQuerySet
 
 from ._write_guard import require_service_write
-from .exceptions import MembershipImmutableError
+from .exceptions import MembershipImmutableError, MembershipWriteForbidden, UserHasMembershipError
 from .roles import Role
 
 
@@ -35,8 +35,26 @@ class DenialReason(StrEnum):
     TENANT_INACTIVE = "tenant_inactive"
 
 
+class UserQuerySet(models.QuerySet["User"]):
+    def delete(self) -> tuple[int, dict[str, int]]:
+        """Refuse when any selected user has a membership (remove it via the service first)."""
+        for user in self:
+            _refuse_if_member(user)
+        return super().delete()
+
+
+def _refuse_if_member(user: User) -> None:
+    if Membership.own_access.resolve_for(user) is not None:
+        raise UserHasMembershipError(
+            "A user with a membership cannot be deleted; remove the membership first"
+        )
+
+
 class UserManager(BaseUserManager["User"]):
     use_in_migrations = True
+
+    def get_queryset(self) -> UserQuerySet:
+        return UserQuerySet(self.model, using=self._db)
 
     def _create(self, email: str, password: str | None, **extra: Any) -> User:
         email = (email or "").strip()
@@ -99,6 +117,10 @@ class User(AbstractBaseUser, PermissionsMixin):
         # Emails are stored lower-case so the unique constraint is case-insensitive.
         self.email = self.email.strip().lower()
         super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        _refuse_if_member(self)
+        return super().delete(*args, **kwargs)
 
     def _resolve_access(self) -> tuple[Membership | None, DenialReason | None]:
         """The single place that decides tenant access. Fails closed.
@@ -212,7 +234,11 @@ class Membership(TenantOwnedModel):
     later is the only change needed to allow several tenants per user.
     """
 
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
+    # PROTECT: a user cannot be deleted while a membership exists, so the deletion
+    # collector never removes memberships behind the service guards. related_name="+"
+    # also hides the reverse query name: `User.objects.filter(memberships__...)` is a
+    # FieldError, because such joins would cross tenants (User is unscoped).
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
     role = models.CharField(max_length=20, choices=[(r.value, r.name.title()) for r in Role])
     is_active = models.BooleanField(default=True)
     # Elevated approver permission (FR-F4): only used by the future approval task.
@@ -239,9 +265,21 @@ class Membership(TenantOwnedModel):
     def __str__(self) -> str:
         return f"{self.user_id}@{self.tenant_id}:{self.role}"
 
+    def save_base(self, *args: Any, **kwargs: Any) -> None:
+        # save() and every ORM write of an instance end here (also save_base() called
+        # directly and fixtures). New rows must be real INSERTs, never an UPDATE of an
+        # existing pk.
+        require_service_write("save_base()")
+        if self._state.adding and not kwargs.get("force_insert", False):
+            if not (len(args) >= 2 and args[1]):  # (raw, force_insert, ...)
+                raise MembershipWriteForbidden("A new Membership must be saved with force_insert")
+        super().save_base(*args, **kwargs)
+
     def save(self, *args: Any, **kwargs: Any) -> None:
         require_service_write("save()")
-        if not self._state.adding:
+        if self._state.adding:
+            kwargs["force_insert"] = True
+        else:
             stored = (
                 Membership.objects.filter(pk=self.pk).values_list("tenant_id", "user_id").first()
             )

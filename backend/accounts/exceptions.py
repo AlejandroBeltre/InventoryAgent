@@ -49,3 +49,15 @@ class UserAlreadyMemberError(MembershipError):
 
 class NoChangeError(MembershipError):
     """The requested change equals the current state; nothing was written."""
+
+
+class UserHasMembershipError(MembershipError):
+    """A user with a membership cannot be deleted; remove the membership first."""
+
+
+class BootstrapNotAllowedError(MembershipError):
+    """bootstrap_membership only creates the first admin of a tenant without an active admin."""
+
+
+class MembershipConflictError(MembershipError):
+    """Deadlock or serialization failure while changing memberships; retry the call."""
