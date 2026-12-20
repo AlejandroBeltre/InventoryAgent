@@ -1,0 +1,155 @@
+"""TEST-ONLY database reset for tests that need real commits (S2-14).
+
+Why: the append-only triggers on audit_auditevent refuse TRUNCATE (Postgres) and DELETE
+(SQLite). pytest-django's `django_db(transaction=True)`, `manage.py flush` and `sqlflush`
+empty tables that way, so they fail at teardown once an audit row exists.
+
+How: instead of emptying tables, this module drops every table, view, sequence and function
+in the public schema of the TEST database and runs `migrate` again. The triggers are never
+disabled: they are dropped with the table and re-created by migration 0002, so the
+database ends in the same state as a fresh test database. A post-condition check fails
+loudly if the audit triggers are not installed and enabled afterwards.
+
+Guards: it refuses to run unless Django is using config.settings_test and the connection
+points at a test database (Postgres name starting `test_`, or SQLite in memory). A failed
+reset aborts the whole pytest session (pytest.exit) because the remaining tests would run
+on a broken schema.
+
+PRODUCTION CODE MUST NEVER IMPORT THIS MODULE. It lives under tests/ and an AST test
+(tests/test_db_reset.py) fails if any non-test file names it.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+
+import pytest
+from audit.checks import PRIVILEGES, find_append_only_problems
+from django.apps import apps
+from django.conf import settings
+from django.core.management import call_command
+from django.db import DEFAULT_DB_ALIAS, connections
+from pytest_django.plugin import DjangoDbBlocker
+
+POSTGRES_DROP_ALL = """
+DO $$
+DECLARE r record;
+BEGIN
+    FOR r IN SELECT format('%I.%I', schemaname, tablename) AS n FROM pg_tables
+             WHERE schemaname = 'public' LOOP
+        EXECUTE 'DROP TABLE IF EXISTS ' || r.n || ' CASCADE';
+    END LOOP;
+    FOR r IN SELECT format('%I.%I', schemaname, viewname) AS n FROM pg_views
+             WHERE schemaname = 'public' LOOP
+        EXECUTE 'DROP VIEW IF EXISTS ' || r.n || ' CASCADE';
+    END LOOP;
+    FOR r IN SELECT format('%I.%I', schemaname, sequencename) AS n FROM pg_sequences
+             WHERE schemaname = 'public' LOOP
+        EXECUTE 'DROP SEQUENCE IF EXISTS ' || r.n || ' CASCADE';
+    END LOOP;
+    FOR r IN SELECT p.oid::regprocedure AS n FROM pg_proc p
+             JOIN pg_namespace ns ON ns.oid = p.pronamespace
+             WHERE ns.nspname = 'public'
+               AND NOT EXISTS (SELECT 1 FROM pg_depend d
+                               WHERE d.objid = p.oid AND d.deptype = 'e') LOOP
+        EXECUTE 'DROP FUNCTION IF EXISTS ' || r.n || ' CASCADE';
+    END LOOP;
+END
+$$
+"""
+
+
+class ResetRefused(RuntimeError):
+    """The reset was refused because the target does not look like a test database."""
+
+
+def _assert_test_database(alias: str) -> None:
+    if not str(getattr(settings, "SETTINGS_MODULE", "")).endswith("settings_test"):
+        raise ResetRefused(f"refusing to reset: settings module is {settings.SETTINGS_MODULE!r}")
+    conn = connections[alias]
+    name = str(conn.settings_dict["NAME"])
+    if conn.vendor == "postgresql":
+        if not name.startswith("test_"):
+            raise ResetRefused(f"refusing to reset database {name!r}: not a test_ database")
+    elif conn.vendor == "sqlite":
+        if name != ":memory:" and "mode=memory" not in name:
+            raise ResetRefused(f"refusing to reset SQLite database {name!r}: not in memory")
+    else:
+        raise ResetRefused(f"unsupported database vendor {conn.vendor!r}")
+
+
+def _drop_everything(alias: str) -> None:
+    conn = connections[alias]
+    if conn.in_atomic_block:
+        raise ResetRefused("cannot reset inside a transaction; the test must have committed")
+    if conn.vendor == "postgresql":
+        with conn.cursor() as cur:
+            # Keep the public schema itself (owner and ACL as provisioned); drop what the
+            # migrations put in it. Dropping a table drops its triggers; no TRUNCATE or
+            # DELETE is issued, so the append-only triggers never fire.
+            cur.execute(POSTGRES_DROP_ALL)
+    else:
+        with conn.cursor() as cur:
+            cur.execute("PRAGMA foreign_keys = OFF")
+            cur.execute("SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")
+            objects = cur.fetchall()
+            # Triggers and indexes go with their tables; views and tables explicitly.
+            for kind, name in objects:
+                if kind in {"view", "table"}:
+                    cur.execute(f'DROP {kind.upper()} IF EXISTS "{name}"')
+            cur.execute("PRAGMA foreign_keys = ON")
+
+
+def assert_append_only_triggers_installed(alias: str = DEFAULT_DB_ALIAS) -> None:
+    """Post-condition: the audit triggers exist, are enabled and replica mode is off.
+
+    Privilege problems are ignored here: the connecting test role is a superuser by design
+    (see audit/README.md). They are proven separately with a restricted role in tests.
+    """
+    problems = [
+        p
+        for p in find_append_only_problems(connections[alias])
+        if not any(f"has {priv}" in p for priv in PRIVILEGES) and "column-level" not in p
+    ]
+    if problems:
+        raise AssertionError(f"audit append-only protection missing after reset: {problems}")
+
+
+def reset_test_database(alias: str = DEFAULT_DB_ALIAS) -> None:
+    """Replace `flush` for the test database: drop the schema, migrate, verify triggers.
+
+    The caller must hold an unblocked database (see `transactional_audit_db`) and have no
+    open transaction. Idempotent. Aborts the pytest session if the result cannot be trusted.
+    """
+    try:
+        _assert_test_database(alias)
+        conn = connections[alias]
+        if conn.in_atomic_block:
+            raise ResetRefused("cannot reset inside a transaction; the test must have committed")
+        conn.close()  # drop pooled state and any cached plans for the old schema
+        _drop_everything(alias)
+        conn.close()
+        call_command("migrate", database=alias, interactive=False, verbosity=0, run_syncdb=True)
+        if apps.is_installed("django.contrib.contenttypes"):
+            from django.contrib.contenttypes.models import ContentType
+
+            ContentType.objects.clear_cache()
+        assert_append_only_triggers_installed(alias)
+    except ResetRefused:
+        raise
+    except BaseException as exc:
+        pytest.exit(f"S2-14 test database reset failed, aborting the session: {exc!r}", 3)
+
+
+@contextmanager
+def transactional_database(
+    blocker: DjangoDbBlocker, alias: str = DEFAULT_DB_ALIAS
+) -> Iterator[None]:
+    """Real-commit database for one test; the schema is rebuilt afterwards, pass or fail."""
+    _assert_test_database(alias)
+    with blocker.unblock():
+        try:
+            yield
+        finally:
+            reset_test_database(alias)
