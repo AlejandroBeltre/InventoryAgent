@@ -221,6 +221,8 @@ def _value_problem(value: str, depth: int = 0) -> str | None:
             raise InvalidAuditEvent("a string value is JSON nested too deeply to check.") from exc
         except ValueError:
             return None
+        if _depth_exceeds(inner, MAX_PAYLOAD_DEPTH):
+            raise InvalidAuditEvent("a string value is JSON nested too deeply to check.")
         found = _secret_problems(inner, "json-string", depth + 1)
         if found:
             return "string holds JSON with " + found[0].split(": ", 1)[1]
@@ -284,7 +286,10 @@ def record_platform_event(
     _require_atomic("record_platform_event()")
     _validate_actor(actor)
     data = _json_payload(payload)
-    problems = _secret_problems(data)
+    try:
+        problems = _secret_problems(data)
+    except RecursionError as exc:  # safety net; depth is capped before this runs
+        raise InvalidAuditEvent("payload is nested too deeply to check.") from exc
     if problems:
         raise InvalidAuditEvent("payload must not contain secrets: " + "; ".join(problems))
     target_model = ""
