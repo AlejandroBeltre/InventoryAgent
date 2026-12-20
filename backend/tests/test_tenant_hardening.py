@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from django.contrib.auth.models import User
+from accounts.models import Membership, User
 from django.core.management import call_command
 from django.db import IntegrityError, models, transaction
 from django.db.models import F, Value
@@ -263,26 +263,24 @@ def test_middleware_order_in_settings(settings: Any) -> None:
 
 
 @pytest.fixture
-def stack(settings: Any, monkeypatch: pytest.MonkeyPatch) -> dict[str, Tenant]:
-    """Two tenants with one widget each, and a stand-in for the S1-07 user contract."""
+def stack(settings: Any) -> dict[str, Tenant]:
+    """Two tenants with one widget each; users a and b are members of tenants a and b."""
     settings.ROOT_URLCONF = "tests.testapp.urls"
     tenants = {n: Tenant.objects.create(name=n, slug=n) for n in ("a", "b")}
     for n, t in tenants.items():
         with tenant_context(t):
             Widget.objects.create(name=f"w-{n}")
-    monkeypatch.setattr(
-        User,
-        "get_active_tenant",
-        lambda self: tenants[self.username],
-        raising=False,
-    )
+    for n, t in tenants.items():
+        Membership.objects.create(
+            user=User.objects.create_user(f"{n}@example.com", "pw"), tenant=t, role="viewer"
+        )
     return tenants
 
 
 def test_integration_each_user_sees_only_own_tenant(stack: dict[str, Tenant]) -> None:
     for name in ("a", "b"):
         client = Client()
-        client.force_login(User.objects.create_user(username=name))
+        client.force_login(User.objects.get(email=f"{name}@example.com"))
         assert client.get("/widgets/").json() == {"names": [f"w-{name}"]}
     assert get_current_tenant_or_none() is None
 
@@ -294,7 +292,7 @@ def test_integration_anonymous_fails_loudly(stack: dict[str, Tenant]) -> None:
 
 def test_integration_context_cleared_after_view_exception(stack: dict[str, Tenant]) -> None:
     client = Client()
-    client.force_login(User.objects.create_user(username="a"))
+    client.force_login(User.objects.get(email="a@example.com"))
     with pytest.raises(RuntimeError):
         client.get("/boom/")
     assert get_current_tenant_or_none() is None
