@@ -40,14 +40,51 @@ from django.db import connection, models
 from tenants.context import get_current_tenant
 from tenants.exceptions import TenantMismatch
 
-from .context import _allow_write, get_correlation_id
+from .context import _allow_platform_write, _allow_write, get_correlation_id
 from .exceptions import AuditNotInTransaction, InvalidAuditEvent
-from .models import AuditEvent
+from .models import AuditEvent, PlatformAuditEvent
 
 EVENT_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$")
 CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
 ALWAYS_EXCLUDED_FIELDS = frozenset({"password"})
 _encoder = DjangoJSONEncoder()
+
+
+def _validate_event_type(event_type: str) -> None:
+    if not EVENT_TYPE_RE.match(event_type) or len(event_type) > 100:
+        raise InvalidAuditEvent(f"event_type {event_type!r} must look like 'domain.verb'.")
+
+
+def _require_atomic(name: str) -> None:
+    if not connection.in_atomic_block:
+        raise AuditNotInTransaction(
+            f"{name} must run inside transaction.atomic(), together with the mutation."
+        )
+
+
+def _validate_actor(actor: AbstractBaseUser | None) -> None:
+    if actor is not None and not (
+        isinstance(actor, get_user_model()) and not actor._state.adding and actor.pk is not None
+    ):
+        raise InvalidAuditEvent(
+            "actor must be a saved instance of the user model, or None for a system action."
+        )
+
+
+def _json_payload(payload: Mapping[str, Any] | None) -> dict[str, Any]:
+    data = dict(payload) if payload is not None else {}
+    try:
+        _encoder.encode(data)
+    except (TypeError, ValueError) as exc:
+        raise InvalidAuditEvent(f"payload is not JSON-serialisable: {exc}") from exc
+    return data
+
+
+def _resolve_correlation_id(correlation_id: str | None) -> str | None:
+    cid = correlation_id if correlation_id is not None else get_correlation_id()
+    if cid is not None and not CORRELATION_ID_RE.match(cid):
+        raise InvalidAuditEvent("correlation_id must be 1-64 characters of [A-Za-z0-9._:-].")
+    return cid
 
 
 def record_event(
@@ -59,23 +96,10 @@ def record_event(
     correlation_id: str | None = None,
 ) -> AuditEvent:
     """Append one audit event for the current tenant. Raises on any problem."""
-    if not EVENT_TYPE_RE.match(event_type) or len(event_type) > 100:
-        raise InvalidAuditEvent(f"event_type {event_type!r} must look like 'domain.verb'.")
-    if not connection.in_atomic_block:
-        raise AuditNotInTransaction(
-            "record_event() must run inside transaction.atomic(), together with the mutation."
-        )
-    if actor is not None and not (
-        isinstance(actor, get_user_model()) and not actor._state.adding and actor.pk is not None
-    ):
-        raise InvalidAuditEvent(
-            "actor must be a saved instance of the user model, or None for a system action."
-        )
-    data = dict(payload) if payload is not None else {}
-    try:
-        _encoder.encode(data)
-    except (TypeError, ValueError) as exc:
-        raise InvalidAuditEvent(f"payload is not JSON-serialisable: {exc}") from exc
+    _validate_event_type(event_type)
+    _require_atomic("record_event()")
+    _validate_actor(actor)
+    data = _json_payload(payload)
 
     tenant = get_current_tenant()
     target_model = ""
@@ -92,9 +116,7 @@ def record_event(
         target_model = target._meta.label
         target_id = str(target.pk)
 
-    cid = correlation_id if correlation_id is not None else get_correlation_id()
-    if cid is not None and not CORRELATION_ID_RE.match(cid):
-        raise InvalidAuditEvent("correlation_id must be 1-64 characters of [A-Za-z0-9._:-].")
+    cid = _resolve_correlation_id(correlation_id)
     event = AuditEvent(
         actor_id=actor.pk if actor is not None else None,
         event_type=event_type,
@@ -104,6 +126,100 @@ def record_event(
         correlation_id=cid or "",
     )
     with _allow_write():
+        event.save()
+    return event
+
+
+# ---- platform events (no tenant) --------------------------------------------------------
+
+# Payload keys that look like secrets are refused (case-insensitive substring, any depth).
+# A tripwire, not a proof: it cannot recognise a secret stored under an innocent key.
+SECRET_KEY_FRAGMENTS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "authorization",
+    "credential",
+    "private_key",
+    "otp",
+    "totp",
+    "mfa_code",
+    "recovery_code",
+    "session_key",
+)
+
+
+def _secret_keys(value: Any, path: str = "payload") -> list[str]:
+    found: list[str] = []
+    if isinstance(value, Mapping):
+        for key, inner in value.items():
+            where = f"{path}.{key}"
+            if any(fragment in str(key).lower() for fragment in SECRET_KEY_FRAGMENTS):
+                found.append(where)
+            found.extend(_secret_keys(inner, where))
+    elif isinstance(value, list | tuple):
+        for index, inner in enumerate(value):
+            found.extend(_secret_keys(inner, f"{path}[{index}]"))
+    return found
+
+
+def record_platform_event(
+    *,
+    event_type: str,
+    actor: AbstractBaseUser | None,
+    target: models.Model | None = None,
+    payload: Mapping[str, Any] | None = None,
+    correlation_id: str | None = None,
+) -> PlatformAuditEvent:
+    """Append one platform audit event (no tenant). Raises on any problem.
+
+    CONTRACT (same as record_event, minus the tenant):
+
+    * Call inside the SAME `transaction.atomic()` as the mutation it describes
+      (AuditNotInTransaction otherwise). Never wrap in try/except, never write it "later".
+    * Use it for events that belong to no tenant: tenant creation, password changes,
+      superuser/staff flag changes, login of a user with no membership, bootstrap and
+      other events outside a tenant context. Events inside a tenant use `record_event`.
+      An event about one user's account that happens in a request already inside a tenant
+      context is still a platform event: the account is not tenant-owned.
+    * `event_type` is dotted lowercase, `<domain>.<verb>` (`tenant.created`).
+    * `actor` is a saved user instance, or None for system actions.
+    * `target` is any saved model instance (tenant-owned or not; no tenant check, there is
+      no tenant to compare with). Its label and pk are stored.
+    * `payload` is JSON-safe and holds no secrets: keys that look like secrets (password,
+      token, secret, otp, ...) are refused with InvalidAuditEvent.
+    * `correlation_id` is 1-64 characters of [A-Za-z0-9._:-]; defaults to the correlation
+      scope.
+    """
+    _validate_event_type(event_type)
+    _require_atomic("record_platform_event()")
+    _validate_actor(actor)
+    data = _json_payload(payload)
+    secrets_found = _secret_keys(data)
+    if secrets_found:
+        raise InvalidAuditEvent(
+            "payload must not contain secrets; refused keys: " + ", ".join(secrets_found)
+        )
+    target_model = ""
+    target_id = ""
+    if target is not None:
+        if target.pk is None or target._state.adding:
+            raise InvalidAuditEvent("target must be saved before its event is recorded.")
+        target_model = target._meta.label
+        target_id = str(target.pk)
+    cid = _resolve_correlation_id(correlation_id)
+    event = PlatformAuditEvent(
+        actor_id=actor.pk if actor is not None else None,
+        event_type=event_type,
+        target_model=target_model,
+        target_id=target_id,
+        payload=data,
+        correlation_id=cid or "",
+    )
+    with _allow_platform_write():
         event.save()
     return event
 

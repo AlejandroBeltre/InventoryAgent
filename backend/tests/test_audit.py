@@ -428,7 +428,10 @@ def test_write_gate_is_closed_after_record_event(tenant_a: Tenant) -> None:
 
 # Only these files may name AuditEvent outside audit/ and tests/; empty until a reader
 # (the S6-05 export) is added and reviewed.
-AUDIT_EVENT_ALLOWLIST: set[str] = set()
+# config/settings.py lists "audit.PlatformAuditEvent" in TENANT_EXEMPT_MODELS (a label string
+# only; tests/test_platform_audit.py pins that this is its sole mention).
+AUDIT_EVENT_ALLOWLIST: set[str] = {"config/settings.py"}
+EVENT_MODELS = ("AuditEvent", "PlatformAuditEvent")
 CREATE_ATTRS = {"create", "get_or_create", "update_or_create", "bulk_create", "save_base"}
 
 
@@ -450,11 +453,11 @@ def _chain_names(node: ast.AST) -> set[str]:
 
 def _mentions_audit_event(tree: ast.AST) -> bool:
     for node in ast.walk(tree):
-        if isinstance(node, ast.Name) and node.id == "AuditEvent":
+        if isinstance(node, ast.Name) and node.id in EVENT_MODELS:
             return True
-        if isinstance(node, ast.Attribute) and node.attr == "AuditEvent":
+        if isinstance(node, ast.Attribute) and node.attr in EVENT_MODELS:
             return True
-        if isinstance(node, ast.alias) and node.name.split(".")[-1] == "AuditEvent":
+        if isinstance(node, ast.alias) and node.name.split(".")[-1] in EVENT_MODELS:
             return True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if "AuditEvent" in node.value or node.value.lower().startswith("audit."):
@@ -462,7 +465,14 @@ def _mentions_audit_event(tree: ast.AST) -> bool:
     return False
 
 
-PRIVATE_NAMES = {"_insert", "_do_insert", "_allow_write", "_write_allowed"}
+PRIVATE_NAMES = {
+    "_insert",
+    "_do_insert",
+    "_allow_write",
+    "_write_allowed",
+    "_allow_platform_write",
+    "_platform_write_allowed",
+}
 
 
 def _private_api_offenders(tree: ast.AST, rel: str) -> list[str]:
@@ -494,17 +504,17 @@ def _event_construction_offenders(source: str, rel: str) -> list[str]:
         return found
     for node in ast.walk(tree):
         if isinstance(node, ast.alias) and node.asname and node.name.endswith("AuditEvent"):
-            found.append(f"{rel}: AuditEvent imported under an alias")
+            found.append(f"{rel}: AuditEvent imported under an alias")  # also PlatformAuditEvent
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             if node.value.endswith("AuditEvent") or node.value.lower() == "audit.auditevent":
                 found.append(f"{rel}:{node.lineno} AuditEvent named as a string (get_model?)")
         if not isinstance(node, ast.Call):
             continue
         func = node.func
-        if isinstance(func, ast.Name) and func.id == "AuditEvent":
+        if isinstance(func, ast.Name) and func.id in EVENT_MODELS:
             found.append(f"{rel}:{node.lineno} AuditEvent(...) constructed")
         if isinstance(func, ast.Attribute):
-            if func.attr == "AuditEvent":
+            if func.attr in EVENT_MODELS:
                 found.append(f"{rel}:{node.lineno} AuditEvent(...) via module attribute")
             if func.attr == "deserialize":
                 found.append(f"{rel}:{node.lineno} deserialize( in a file using AuditEvent")
@@ -512,7 +522,7 @@ def _event_construction_offenders(source: str, rel: str) -> list[str]:
                 found.append(f"{rel}:{node.lineno} .save_base( in a file using AuditEvent")
             if func.attr == "__class__":
                 found.append(f"{rel}:{node.lineno} .__class__(...) in a file using AuditEvent")
-            if func.attr in CREATE_ATTRS and "AuditEvent" in _chain_names(func.value):
+            if func.attr in CREATE_ATTRS and set(EVENT_MODELS) & _chain_names(func.value):
                 found.append(f"{rel}:{node.lineno} AuditEvent...{func.attr}(")
         if (
             isinstance(func, ast.Call)
@@ -568,6 +578,18 @@ def test_only_audit_package_builds_events() -> None:
         "with _allow_write():\n    pass",
         "from audit.context import _write_allowed",
         "x = AuditEvent\nfor o in serializers.deserialize('json', data):\n    o.save()",
+        "PlatformAuditEvent(event_type='a.b')",
+        "PlatformAuditEvent.objects.create(event_type='a.b')",
+        "PlatformAuditEvent.objects.filter().create(event_type='a.b')",
+        "PlatformAuditEvent._default_manager.create(event_type='a.b')",
+        "PlatformAuditEvent.objects.bulk_create([])",
+        "from audit.models import PlatformAuditEvent as P",
+        "import audit.models\naudit.models.PlatformAuditEvent(event_type='a.b')",
+        "apps.get_model('audit', 'PlatformAuditEvent')(event_type='a.b')",
+        "ev = PlatformAuditEvent.objects.first()\ntype(ev)(event_type='a.b')",
+        "ev = PlatformAuditEvent.objects.first()\nev.save_base(force_insert=True)",
+        "from audit.context import _allow_platform_write",
+        "from audit.context import _platform_write_allowed",
     ],
 )
 def test_event_construction_ban_detects_evasions(snippet: str) -> None:

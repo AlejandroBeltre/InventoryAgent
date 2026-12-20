@@ -80,3 +80,81 @@ Per-tenant `prev_hash`/`hash = SHA-256(prev_hash || canonical row)` computed in 
 under a per-tenant advisory lock, plus a verify command and external anchoring of the latest
 hash. It is the only control that detects a privileged actor or a raw-INSERT forgery. Cost:
 serialised writes per tenant and a verify job. Decision for the human.
+
+## Platform audit log: events with no tenant (S2-17)
+
+Owner decision 2026-12-20: events that belong to no tenant live in a second append-only table in
+the same database, `audit_platformauditevent` (model `PlatformAuditEvent`). Examples: tenant
+creation, password changes, superuser/staff flag changes, login of a user with no membership,
+bootstrap events, anything outside a tenant context. Events inside a tenant keep using
+`record_event`. Not wired into any caller yet (no endpoints exist); this section is the contract.
+
+### Writing: `record_platform_event`
+
+    record_platform_event(*, event_type, actor, target=None, payload=None, correlation_id=None)
+
+Same conventions as `record_event`: keyword-only; inside the same `transaction.atomic()` as the
+mutation (`AuditNotInTransaction`); `event_type` dotted lowercase; `actor` a saved user or None;
+JSON-safe payload; correlation id 1-64 of `[A-Za-z0-9._:-]` (defaults to `correlation_scope`);
+every problem raises `InvalidAuditEvent`, nothing is swallowed. Differences: no tenant is
+needed or recorded (it may still be called inside a tenant context, for example a password change
+in a tenant request); `target` is any saved model instance (no tenant comparison); payload keys that
+look like secrets (password, token, secret, api_key, otp, authorization, ...) are refused, at any
+depth. That key list is a tripwire, not proof.
+
+### Protection layers (same three as AuditEvent)
+
+1. Python: `save()` on an existing row, `delete()`, queryset `update/delete/bulk_update/bulk_create/
+   update_or_create/_raw_delete` refuse. Inserts need a private context gate opened only by
+   `record_platform_event` (separate from the tenant gate: opening one does not open the other).
+2. Triggers (migration `0004_platform_append_only_triggers`): BEFORE UPDATE/DELETE and (Postgres)
+   TRUNCATE raise; SQLite also gets the `INSERT OR REPLACE` guard. Same bypasses as in the layer 2
+   list above for a privileged role.
+3. Privileges: the app role holds only SELECT and INSERT. `check --deploy` (`audit.E001`/`W001`) now
+   covers both tables: table-level and column-level UPDATE/DELETE/TRUNCATE, triggers present and
+   enabled.
+
+### Reading: there is no tenant to scope by, so reads are refused by default
+
+`PlatformAuditEvent.objects` (the default manager) refuses every read with
+`PlatformAuditReadForbidden`: iteration, `count`, `exists`, `get`, `first`, `values`, `aggregate`,
+`iterator`, `raw`, and so on, also on chained querysets. The one path is
+`PlatformAuditEvent.objects.read_as_platform_operator(operator=user)`, which also refuses while a
+tenant context is active and unless `operator` is a saved, active user. It does NOT decide who is a
+platform operator (open decision, below).
+
+Residual risks, stated plainly:
+
+* Django's own base manager (`internal_reads`, used by the user-deletion PROTECT check and
+  `refresh_from_db`) can read, otherwise `user.delete()` would raise the wrong error. Anything holding
+  the model class could use it.
+* A queryset obtained outside a tenant context keeps working if carried into one.
+* Both are closed by the AST tests, not at runtime: no production file outside `audit/` (other than
+  the label string in `config/settings.py`) may name the model, its managers, the reader or the write
+  gate (`tests/test_platform_audit.py`), and the construction ban covers the model too. A view or
+  serializer cannot expose the log without naming it. The tests are tripwires for static forms.
+  Callers use only `record_platform_event`.
+* The model is listed in `TENANT_EXEMPT_MODELS` (it has no tenant), so `tenants.E004` is satisfied.
+
+### Grants for the app role (for S2-12 / the human)
+
+Run as the migration owner, after `migrate`, with `<app_role>` the application's role:
+
+    GRANT SELECT, INSERT ON audit_platformauditevent TO <app_role>;
+    GRANT USAGE ON SEQUENCE audit_platformauditevent_id_seq TO <app_role>;
+    REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON audit_platformauditevent FROM <app_role>;
+    REVOKE ALL ON audit_platformauditevent FROM PUBLIC;
+    -- no column-level UPDATE either; verify: python manage.py check --deploy (as the app role)
+
+SELECT is needed because the insert uses `RETURNING id` and the platform read path. The existing
+`audit_auditevent` grants are unchanged.
+
+### Open decisions (options, not chosen)
+
+1. Who may read the platform log, and where the read surface lives: (a) no API, a management command
+   run by the human with the owner role; (b) a staff-only endpoint under a separate permission class
+   (the repo bans `is_staff`/`is_superuser` reads and `IsAdminUser`, so a new explicit operator role
+   or allowlist would have to be defined); (c) read directly in the database with a read-only role.
+2. Whether reading the platform log is itself audited (a platform event per read).
+3. Whether the platform log gets the same later hash chain as the tenant log.
+4. Retention and erasure: like F9, users who appear as actors can never be deleted.
