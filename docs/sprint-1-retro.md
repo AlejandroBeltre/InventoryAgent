@@ -1,62 +1,84 @@
-# Sprint 1 retrospective (interim)
+# Sprint 1 retrospective
 
-Written 2026-12-09. The workbook schedules Sprint 1 for 2026-12-14 to 2026-12-27, so the sprint has not started on the calendar; work began early. This is a mid-sprint review, not a close-out. Sprint 1 has no gate. The first gate is Gate 1 (end of Sprint 2): manual entry and CSV import working.
+Written 2026-12-20, after the last Sprint 1 PR (#10) merged. The workbook schedules Sprint 1 for 2026-12-14 to 2026-12-27; the build ran from 2026-12-09, so the build work finished about a week before the sprint end date. Sprint 1 has no gate. The next gate is Gate 1 (end of Sprint 2): manual entry and CSV import working.
 
 ## Sprint goal
 
 "Foundation: repo, CI, tenancy core, roles, data model, append-only audit log."
 
-| Goal element | Status |
-|---|---|
-| Repo | Done (S1-02) |
-| CI | Done (S1-04), green on PostgreSQL 16 |
-| Tenancy core | Built and security-approved (S1-05); proof across every endpoint waits on S1-06 |
-| Roles | Not started (S1-07) |
-| Data model | Not started (S1-08, S1-09) |
-| Append-only audit log | Not started (S1-10) |
+| Goal element | Task | Result |
+|---|---|---|
+| Repo | S1-02 | Done |
+| CI | S1-04 | Done. Backend runs on PostgreSQL 16 |
+| Tenancy core | S1-05, S1-06, S1-12 | Done. Tenant-scoped manager, cross-tenant harness, tenant-scoped Membership |
+| Roles | S1-07, S1-12 | Done. Four roles plus the elevated approver, with a role matrix |
+| Data model | S1-08, S1-09 | Done. Master data and history models |
+| Append-only audit log | S1-10 | Done in code. NFR-4 also needs the human-created two-role database setup (see below) |
 
-Three of six goal elements are delivered.
+All six goal elements are delivered in code. One of them (NFR-4) is not fully met until you complete production steps.
 
 ## Numbers
 
 | | Planned | Done |
 |---|---|---|
-| Tasks | 11 | 6 (S1-01, S1-02, S1-03, S1-04, S1-05, S1-11) |
-| Points | 36 | 15 (42%) |
+| Tasks | 11 | 12 (S1-12 was added on 2026-12-20 from the S1-07 security review) |
+| Points | 36 | 41 of 41 (the 5 extra points are S1-12) |
+| Tests | none | 493 pass on PostgreSQL 16 in CI (6 Postgres-only tests are skipped on SQLite locally) |
+| PRs merged | | 9 (#1 and #3 to #10; #2 was folded into #1) |
 
-Remaining 21 points: S1-06 (5), S1-07 (3), S1-08 (3), S1-09 (5), S1-10 (5). Security-critical remaining: S1-06, S1-07, S1-10 (13 points).
+## Security review record
+
+Five tasks were Security-critical (S1-05, S1-06, S1-07, S1-10, S1-12). Every one was blocked at least once, and every block was a real finding.
+
+| Task | Reviews | High findings caught |
+|---|---|---|
+| S1-05 tenant scoping | 3 rounds | Cross-tenant foreign-key assignment; no enforcement of the scoped manager; bulk `update()` bypass |
+| S1-06 harness | 2 rounds | A route reusing an allowlisted name escaped coverage; gate hard-coded the URL module |
+| S1-07 users and roles | 2 rounds | None high. Case-sensitive email uniqueness (login denial of service); unscoped Membership |
+| S1-10 audit log | 2 rounds | NFR-4 documented but not enforced for the real database role |
+| S1-12 membership | 3 rounds | Deleting a user deleted memberships with no guard and no audit event |
+
+What this says: the review gate is paying for itself. It also says Security-critical tasks cost two to three build-review rounds, so plan them at that weight.
 
 ## What went well
 
-- The review gates worked. The `security` agent blocked S1-05 twice. It found a cross-tenant foreign-key leak, an unenforced manager rule, and later a bulk `update()` path that bypassed the fix. All were fixed before merge.
-- Loud-failure rules were applied from the start: settings refuse to load without a secret key, `/health` returns 503 and names the failing dependency, scoping raises instead of returning unscoped data.
-- CI caught a PostgreSQL-only failure that SQLite hid locally.
-- Open decisions were forced into the open: hosting (Railway), risky-PO rule, storage, Chronos-2 licence, and four tenancy choices.
+- Independent review found real holes that the builders' own tests missed, including some only visible by running probes.
+- Loud failure held up: settings refuse to start without a secret, `/health` returns 503 and names the failing dependency, scoping raises instead of returning unscoped data, the audit service never swallows errors.
+- CI on PostgreSQL caught problems SQLite hid, twice (migration ordering in S1-05, trigger behaviour in S1-10).
+- Parallel agents in separate worktrees worked. The one integration failure (S1-06 fixtures against S1-12's guarded Membership) was caught because the merged result was tested before pushing.
+- Decisions were forced into the open early: hosting, risky-PO rule, storage, retention, data sources, Chronos-2 licence, tenancy rules, the approval-flag permission.
 
 ## What went badly
 
-- A security-critical task cost roughly four build-review rounds. S1-05 was estimated at 5 points.
-- Local tooling gaps meant checks ran on SQLite only and Docker Compose was never run: `make` is missing and Docker Hub pulls failed.
-- Process slips: the new agent definitions were not loaded at the start, an empty nested git clone sat in the repo, and `git add -A` committed a stray `db.sqlite3`. CLAUDE.md and the SOW disagreed on hosting until the owner resolved it.
-- One dependency licence needs a standing decision: `psycopg` is LGPL-3.0, accepted by the owner. 12 MPL-2.0 and 1 CC-BY-4.0 frontend packages are untraced.
+- Local tooling gaps: no `make`, no usable Docker, so Postgres behaviour was only verified in CI and Docker Compose has never been run end to end.
+- Process slips: agent definitions not loaded at the start, a stray nested repo, an empty `db.sqlite3` committed, and review reports left untracked in the working tree that then blocked a pull.
+- Several tripwires (the import and code-scan tests) are evadable by design. The real controls are structural, and some of those are still open (see gates).
 
 ## Estimate check
 
-Not enough data to re-estimate by velocity: the work was one continuous session, not a two-week sprint. The useful signal is that Security-critical tasks take several review rounds. Treat S1-06, S1-07 and S1-10 as at least as heavy as S1-05 when planning Sprint 2.
+Points do not say much from one continuous session. The useful signal is the review cost above: 5 Security-critical tasks took far more rounds than the 3 Standard ones. For Sprint 2, treat S2-01 (auth) and S2-03 (first endpoints) as heavy, and note they are gated by the items below.
 
-## Risks for Sprint 2 and Gate 1
+## Gates that must clear before Sprint 2 work they block
 
-- Sprint 2 (auth, MFA, data entry, CSV import) depends on S1-07, S1-08 and S1-09. Slippage in Sprint 1 moves Gate 1.
-- Review bandwidth: three Security-critical tasks each need a `security` review and a line-by-line human review.
-- Rules the import task inherits from S1-05: use `bulk_create` and `save()`, never `bulk_update` on foreign-key columns; a refused `bulk_update` poisons an enclosing transaction.
-- Items still unverified: Docker Compose end to end, and any Celery tenant context (needs a base task taking an explicit `tenant_id`).
+| Gate | Blocks | Owner |
+|---|---|---|
+| Option B: tenant-required default permission for token or JWT logins, then S2-01 sets the tenant (decided 2026-12-20, not built) | S2-01 | backend-dev, own security review |
+| Harness: differential check for numeric header leaks; per-endpoint token/JWT scenarios | First list endpoint (S2-03) | backend-dev |
+| Test-only database reset (flush now hits the audit trigger) | Any transactional test | backend-dev |
+| Two-connection Postgres concurrency test of the last-admin guard | First membership endpoint | backend-dev |
+| Database trigger making Membership writable only through the service path (G1) | First membership endpoint, production data | backend-dev |
+| Wire `check --deploy --fail-level ERROR` into deploy and start; second CI database role; grants runbook | First deployment | infra |
 
-## Decisions owed by the human
+These are not yet rows in `docs/backlog.csv`. Adding them as tasks needs your OK.
 
-1. Run `docker compose up --build` and check `localhost:8000/health`, or accept S1-03 as unverified.
-2. Set branch protection on `main` (`docs/runbooks/ci-branch-protection.md`); the three CI checks now exist.
-3. Optional: database-level tenant enforcement. Decided for now: code-level checks only (option A); revisit before the first real client.
+## Human-only items
 
-## Decided 2026-12-09
+1. NFR-4 production setup: choose grant option A, B or C (security recommends A before real tenant data; B alone does not meet NFR-4), create the second Railway Postgres role and a separate `DATABASE_URL` for migrations, run the grants, and confirm whether the Railway user is a superuser.
+2. Run `docker compose up --build` once and check `localhost:8000/health` (S1-03 was never verified at runtime).
+3. Set branch protection on `main` (`docs/runbooks/ci-branch-protection.md`); the three CI checks now exist.
+4. Decide where user-level and platform audit events live (the audit log needs a tenant, and some events have none), the offboarding and erasure policy (audit rows can never be deleted), and whether to add a hash chain.
+5. Add S1-12 to `Inventory_MVP_Sprint_Plan.xlsx` by hand so the workbook and the CSV agree.
 
-S1-01 answers: no pilot yet (about 5,000 SKUs per tenant, 2 to 3 tenants as planning defaults); holidays from the Python `holidays` package; exchange rates from ECB daily rates; backups kept 30 days and the audit log 7 years; one location per tenant; generic PO format. Also: Railway hosting; Railway volume for imports and PDFs; risky POs need one elevated approver plus justification; users with no tenant get a 403; one tenant per user; deactivated tenants are blocked; Chronos-2 weights are Apache-2.0 (go).
+## Decided during Sprint 1
+
+Railway hosting and Railway volume storage; risky POs need one elevated approver plus justification; setting the elevated flag is a distinct admin-only action; users with no tenant get a 403; one tenant per user; deactivated tenants are blocked; Membership is tenant scoped by structure; bootstrap may recover a tenant whose only admins are inactive; holidays from the Python `holidays` package; exchange rates from ECB daily rates; backups 30 days and audit log 7 years; one location per tenant; generic PO format; Chronos-2 weights are Apache-2.0 (go); `psycopg` LGPL-3.0 accepted. Still to verify when added: the `holidays` package licence.
