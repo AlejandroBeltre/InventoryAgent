@@ -79,9 +79,12 @@ for any test that needs real commits (`on_commit`, Celery, concurrency):
   and are enabled (`tgenabled = 'O'`), failing loudly otherwise. If the rebuild fails it aborts
   the whole pytest session, because the rest of the suite would run on a broken schema.
 - Inside a test, `reset_test_database()` replaces `flush`.
-- It cannot be combined with `django_db`, `db` or `transactional_db` (usage error), and refuses
-  to run unless the settings module is `config.settings_test` and the database is a test
-  database (Postgres name `test_*`, SQLite in memory).
+- It cannot be combined with `django_db`, `db` or `transactional_db` (usage error). It refuses
+  to run unless the settings module is exactly `config.settings_test` and the connection's
+  database is the very test database Django created for this session (its name is recorded
+  right after `django_db_setup`; a database that merely starts with `test_`, or any call before
+  setup, is refused). A refusal at teardown aborts the session instead of masking the test's
+  own failure. Monkeypatching the guard from test code cannot be prevented.
 - Cost: one `migrate` per test (seconds). Keep such tests few; rolled-back `django_db` tests
   stay the default. Each pytest-xdist worker has its own test database, so a reset never touches
   another worker.

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from typing import Any
 
 import pytest
 from accounts.models import User
@@ -21,6 +22,7 @@ from pytest_django.plugin import DjangoDbBlocker
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
+from tests import db_reset
 from tests.db_reset import (
     ResetRefused,
     assert_append_only_triggers_installed,
@@ -255,3 +257,38 @@ def test_db_reset_ban_detects_evasions(snippet: str) -> None:
 
 def test_db_reset_ban_ignores_unrelated_code() -> None:
     assert _db_reset_offenders("from audit.services import record_event", "x.py") == []
+
+
+# ---- guards: only the database Django created, only the exact settings module ----------
+
+
+def test_reset_refuses_a_test_named_database_not_created_by_django_db_setup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A database that merely looks like a test database (`test_x`) is refused."""
+    settings_dict = connection.settings_dict
+    real = settings_dict["NAME"]
+    fake = "test_x" if IS_POSTGRES else "file:memorydb_other?mode=memory&cache=shared"
+    monkeypatch.setitem(settings_dict, "NAME", fake)
+    try:
+        with pytest.raises(ResetRefused, match="not the test database created"):
+            reset_test_database()
+    finally:
+        settings_dict["NAME"] = real
+
+
+def test_reset_refuses_when_no_test_database_was_registered(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(db_reset, "_CREATED_TEST_DATABASES", {})
+    with pytest.raises(ResetRefused, match="has not created a test database"):
+        reset_test_database()
+
+
+@pytest.mark.parametrize(
+    "module", ["evil.settings_test", "config.settings_test_evil", "config.settings"]
+)
+def test_reset_requires_the_exact_settings_module(settings: Any, module: str) -> None:
+    settings.SETTINGS_MODULE = module
+    with pytest.raises(ResetRefused, match="settings module"):
+        reset_test_database()
