@@ -17,9 +17,9 @@ from typing import Any
 
 import pytest
 from accounts.models import User
-from audit.checks import POSTGRES_TRIGGERS, SQLITE_TRIGGERS
-from audit.models import AuditEvent
-from audit.services import record_event
+from audit.checks import PROTECTED_TABLES
+from audit.models import AuditEvent, PlatformAuditEvent
+from audit.services import record_event, record_platform_event
 from django.db import DatabaseError, connection, transaction
 from pytest_django.plugin import DjangoDbBlocker
 from tenants.context import tenant_context
@@ -36,6 +36,8 @@ from tests.db_reset import (
 BACKEND = Path(__file__).resolve().parent.parent
 IS_POSTGRES = connection.vendor == "postgresql"
 TABLE = AuditEvent._meta.db_table
+PLATFORM_TABLE = PlatformAuditEvent._meta.db_table
+ALL_TABLES = [spec.table for spec in PROTECTED_TABLES]
 ROLE = "audit_reset_test_role"
 
 
@@ -46,44 +48,57 @@ def _write_committed_event() -> int:
         return record_event(event_type="item.created", actor=user, payload={}).pk
 
 
-def _audit_rows() -> int:
+def _write_committed_platform_event() -> int:
+    user = User.objects.create_user("platform-reset@example.com", "pw")
+    with transaction.atomic():
+        return record_platform_event(event_type="user.created", actor=user, payload={}).pk
+
+
+def _rows(table: str) -> int:
     with connection.cursor() as cur:
-        cur.execute(f"SELECT count(*) FROM {TABLE}")  # noqa: S608
+        cur.execute(f"SELECT count(*) FROM {table}")  # noqa: S608
         row = cur.fetchone()
     assert row is not None
     return int(row[0])
 
 
+def _audit_rows() -> int:
+    return _rows(TABLE)
+
+
 def _assert_refused() -> None:
-    """The triggers still refuse UPDATE, DELETE and (Postgres) TRUNCATE for this role."""
+    """The triggers still refuse UPDATE, DELETE and (Postgres) TRUNCATE, on BOTH audit tables."""
     with connection.cursor() as cur:
-        for statement in (
-            f"UPDATE {TABLE} SET payload = '{{}}'",  # noqa: S608
-            f"DELETE FROM {TABLE}",  # noqa: S608
-        ):
-            with pytest.raises(DatabaseError, match="append-only"), transaction.atomic():
-                cur.execute(statement)
-        if IS_POSTGRES:
-            cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
-            with pytest.raises(DatabaseError, match="append-only"), transaction.atomic():
-                cur.execute(f"TRUNCATE {TABLE}")
+        for table in ALL_TABLES:
+            for statement in (
+                f"UPDATE {table} SET payload = '{{}}'",  # noqa: S608
+                f"DELETE FROM {table}",  # noqa: S608
+            ):
+                with pytest.raises(DatabaseError, match="append-only"), transaction.atomic():
+                    cur.execute(statement)
+            if IS_POSTGRES:
+                cur.execute("SET CONSTRAINTS ALL IMMEDIATE")
+                with pytest.raises(DatabaseError, match="append-only"), transaction.atomic():
+                    cur.execute(f"TRUNCATE {table}")
 
 
 def _assert_triggers_enabled() -> None:
     assert_append_only_triggers_installed()
     with connection.cursor() as cur:
-        if IS_POSTGRES:
-            cur.execute(
-                "SELECT tgname, tgenabled FROM pg_trigger "
-                "WHERE tgrelid = %s::regclass AND NOT tgisinternal",
-                [TABLE],
-            )
-            assert dict(cur.fetchall()) == dict.fromkeys(POSTGRES_TRIGGERS, "O")
-        else:
-            cur.execute(
-                "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = %s", [TABLE]
-            )
-            assert {r[0] for r in cur.fetchall()} == SQLITE_TRIGGERS
+        for spec in PROTECTED_TABLES:
+            if IS_POSTGRES:
+                cur.execute(
+                    "SELECT tgname, tgenabled FROM pg_trigger "
+                    "WHERE tgrelid = %s::regclass AND NOT tgisinternal",
+                    [spec.table],
+                )
+                assert dict(cur.fetchall()) == dict.fromkeys(spec.postgres_triggers, "O")
+            else:
+                cur.execute(
+                    "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name = %s",
+                    [spec.table],
+                )
+                assert {r[0] for r in cur.fetchall()} == set(spec.sqlite_triggers)
 
 
 def _assert_restricted_role_still_cannot_write() -> None:
@@ -91,17 +106,22 @@ def _assert_restricted_role_still_cannot_write() -> None:
     with connection.cursor() as cur, pytest.raises(_Rollback):
         with transaction.atomic():
             cur.execute(f"CREATE ROLE {ROLE} NOLOGIN")
-            cur.execute(f"GRANT SELECT, INSERT ON {TABLE} TO {ROLE}")
             cur.execute(f"GRANT USAGE ON SCHEMA public TO {ROLE}")
-            cur.execute(f"ALTER TABLE {TABLE} DISABLE TRIGGER USER")  # undone by the rollback
+            for table in ALL_TABLES:
+                cur.execute(f"GRANT SELECT, INSERT ON {table} TO {ROLE}")
+                cur.execute(f"ALTER TABLE {table} DISABLE TRIGGER USER")  # undone by the rollback
             cur.execute(f"SET ROLE {ROLE}")
-            for statement in (
-                f"UPDATE {TABLE} SET payload = '{{}}'",  # noqa: S608
-                f"DELETE FROM {TABLE}",  # noqa: S608
-                f"TRUNCATE {TABLE}",
-            ):
-                with pytest.raises(DatabaseError, match="permission denied"), transaction.atomic():
-                    cur.execute(statement)
+            for table in ALL_TABLES:
+                for statement in (
+                    f"UPDATE {table} SET payload = '{{}}'",  # noqa: S608
+                    f"DELETE FROM {table}",  # noqa: S608
+                    f"TRUNCATE {table}",
+                ):
+                    with (
+                        pytest.raises(DatabaseError, match="permission denied"),
+                        transaction.atomic(),
+                    ):
+                        cur.execute(statement)
             cur.execute("RESET ROLE")
             raise _Rollback
 
@@ -115,15 +135,20 @@ def test_transactional_test_with_audit_row_resets_and_keeps_protection(
 ) -> None:
     """Real commit, then reset mid-test (the `flush` replacement), then re-prove protection."""
     _write_committed_event()
+    _write_committed_platform_event()
     assert _audit_rows() == 1
+    assert _rows(PLATFORM_TABLE) == 1
     assert not connection.in_atomic_block  # real autocommit, not a wrapped test
 
     reset_test_database()
 
     assert _audit_rows() == 0  # database really rebuilt
+    assert _rows(PLATFORM_TABLE) == 0  # the platform table exists again and is empty
     assert Tenant.objects.count() == 0
     _assert_triggers_enabled()
     _write_committed_event()  # writing still works after the reset
+    _write_committed_platform_event()  # row triggers need a row to fire on
+    assert _rows(PLATFORM_TABLE) == 1
     _assert_refused()
     if IS_POSTGRES:
         _assert_restricted_role_still_cannot_write()
@@ -145,9 +170,11 @@ def test_next_transactional_test_starts_clean_and_protected(
 ) -> None:
     """Runs after the test above: no row leaked, triggers installed and enabled."""
     assert _audit_rows() == 0
+    assert _rows(PLATFORM_TABLE) == 0
     assert Tenant.objects.count() == 0
     _assert_triggers_enabled()
     _write_committed_event()
+    _write_committed_platform_event()
     _assert_refused()
 
 
@@ -160,6 +187,7 @@ def test_cleanup_runs_when_the_test_body_raises(
         raise RuntimeError("boom")
     with django_db_blocker.unblock():
         assert _audit_rows() == 0
+        assert _rows(PLATFORM_TABLE) == 0
         _assert_triggers_enabled()
 
 
