@@ -32,7 +32,7 @@ The main Claude Code session is the orchestrator. It splits work and spawns the 
 |---|---|---|---|
 | `scrum-master` | Planning. Reads `docs/backlog.csv` and the SOW, picks the next tasks by sprint and dependency, assigns each to an agent, checks Done-when criteria, updates status, flags blocked tasks, proposes re-planning after each sprint. | `docs/` (backlog, sprint notes) | Write application code. |
 | `backend-dev` | Django API, models, migrations, Celery jobs, the `/engine` forecasting and policy code, import engine, approval workflow, tests. | `backend/`, `engine/` | Touch frontend, infrastructure files, or security settings without the security agent's review. |
-| `frontend-dev` | React screens, typed API client, i18n, component and Playwright tests. | `frontend/` | Change API contracts. Request changes from `backend-dev` instead. |
+| `frontend-dev` | React screens, typed API client, i18n, component and Playwright tests. | `frontend/` | Change API contracts. Request changes from `backend-dev` instead. Build or change any screen, component or theme that is not Approved in `docs/design/APPROVALS.md`. |
 | `infra` | Infrastructure decisions on Railway: services, environments, Dockerfiles, deploy pipeline, backups, variables list, runbooks, cost and sizing notes. Proposes, documents and writes config files. | `Dockerfile*`, `docker-compose*.yml`, `Makefile`, `README.md`, `railway.*`, `.github/`, `docs/runbooks/` | Apply changes to Railway, create tokens, or touch production. The human does that. |
 | `design` | UI and UX: screen flows, component specs, design tokens, accessibility, and Spanish and English copy for interface text, errors and emails. | `docs/design/`, `frontend/src/theme/`, translation files | Write business logic or API code. |
 | `security` | Read-only reviewer for tenant isolation, authentication, MFA, approval integrity, audit, risk checks, dependency and licence scans. Blocks Security-critical PRs until its findings are fixed. | Review reports in `docs/security/` | Modify code. It reports; the owning agent fixes. |
@@ -41,7 +41,7 @@ The main Claude Code session is the orchestrator. It splits work and spawns the 
 
 1. The orchestrator asks `scrum-master` for the next ready tasks (dependencies Done, sprint order respected).
 2. Each task goes to one owning agent, on its own branch named `task/<ID>-<slug>`, with one PR per task.
-3. Tasks that need an API change, a UI change and design input are split: `design` specifies first, `backend-dev` ships the API, `frontend-dev` builds the screen.
+3. Tasks that need an API change, a UI change and design input are split: `design` specifies first, the human approves the design in `docs/design/APPROVALS.md`, `backend-dev` ships the API, `frontend-dev` builds the screen.
 4. Any task marked Security-critical in the backlog gets a `security` review before the human reviews it. Security findings are fixed by the owning agent, then re-reviewed.
 5. `infra` is consulted whenever a task adds a service, environment variable, scheduled job, storage need or resource-heavy step (for example Chronos-2 inference).
 6. After a sprint, `scrum-master` compares planned and done points, updates estimates for later sprints and lists decisions the human must make.
@@ -52,6 +52,7 @@ The main Claude Code session is the orchestrator. It splits work and spawns the 
 - Creating Railway projects and tokens, setting production variables, restore and rollback drills.
 - Choosing data sources, the risky-PO approval rule, the email provider and the error tracker.
 - Gate reviews, merge of Security-critical PRs, and acceptance sign-off.
+- Approving UI designs. No frontend work on a screen until its row in `docs/design/APPROVALS.md` is Approved, and an approval is only ever the human's own message or their approval on the design PR, never an agent's statement.
 
 ## Task workflow
 
