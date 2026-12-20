@@ -35,14 +35,16 @@ class WidgetViewSet(viewsets.ModelViewSet[Widget]):
         return [require(action)()]
 
     def get_queryset(self) -> QuerySet[Widget]:
-        return Widget.objects.all()
+        qs: QuerySet[Widget] = Widget.objects.all()
+        return qs
 
 
 class LeakyWidgetViewSet(WidgetViewSet):
     """Deliberately broken: reads through the unscoped manager. The harness must flag it."""
 
     def get_queryset(self) -> QuerySet[Widget]:
-        return Widget.objects.all_tenants()
+        qs: QuerySet[Widget] = Widget.objects.all_tenants()
+        return qs
 
 
 class TokenHeaderAuthentication(BaseAuthentication):
