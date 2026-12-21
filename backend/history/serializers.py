@@ -2,7 +2,7 @@
 FR-B5).
 
 The rules are the model rules (see history.models), checked here for a clean 400 and again by
-`history.services.create_record` / `update_record` (model validators, `clean()`, CheckConstraints,
+`history.services.create_record` / `validate_record` (model validators, `clean()`, CheckConstraints,
 uniqueness), which the import engine shares. Nothing is corrected silently: strict JSON types for
 every field (reusing the S2-03 strict fields), money as decimal strings, dates as ISO
 `YYYY-MM-DD` only, related ids exact JSON integers, an id of another tenant indistinguishable from
