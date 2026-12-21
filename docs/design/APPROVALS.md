@@ -19,8 +19,8 @@ Rule (project owner, 2026-12-20): **no frontend work on any screen until its des
 
 | Area | Screens | Backlog tasks | Design PR | Status | Approved on | Notes |
 |---|---|---|---|---|---|---|
-| App shell, navigation, language switch, global states | Shell, errors, offline, session expired, no active organisation | S2-07 | none yet | Draft (not started) | | |
-| Authentication | Login, logout, password change, password reset, lockout and rate-limit messages, MFA placeholder | S2-01 screens (built in S2-07) | none yet | Draft (not started) | | |
-| Data screens | Items, suppliers, supplier parts, sales, purchases, stock counts, adjustments, stockouts | S2-08 | none yet | Draft (not started) | | |
-| Import wizard | Entity choice, template, upload, preview, row-level error report, result | S2-09 | none yet | Draft (not started) | | |
-| Design tokens and copy (ES/EN) | Palette, type, spacing, all user-facing strings | S2-07 and later | none yet | Draft (not started) | | |
+| App shell, navigation, language switch, global states | Shell, errors, offline, session expired, no active organisation | S2-07 | #24 | Draft, ready for owner review | | |
+| Authentication | Login, logout, password change, password reset, lockout and rate-limit messages, MFA placeholder | S2-01 screens (built in S2-07) | #24 | Draft, ready for owner review | | |
+| Data screens | Items, suppliers, supplier parts, sales, purchases, stock counts, adjustments, stockouts | S2-08 | #24 | Draft, ready for owner review | | |
+| Import wizard | Entity choice, template, upload, preview, row-level error report, result | S2-09 | #24 | Draft, ready for owner review | | |
+| Design tokens and copy (ES/EN) | Palette, type, spacing, all user-facing strings | S2-07 and later | #24 | Draft, ready for owner review | | |
