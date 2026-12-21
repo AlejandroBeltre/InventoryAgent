@@ -7,11 +7,14 @@ victim row, and a reused value would be mistaken for a leak).
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
+from datetime import date, timedelta
 from typing import Any
 
 from accounts import mfa_views
 from accounts import views as auth_views
 from catalog.models import Item, Location, Supplier, SupplierPart
+from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -274,6 +277,235 @@ REGISTRY.register(
         page_size_param="page_size",
         max_page_size=100,
     )
+)
+
+
+# ---- S2-04: history (sales, purchases, stock counts, adjustments, stockout periods) ------------
+#
+# Every list is paginated (25 per page, 100 at most) and every body names an item and a location
+# (and, for purchases, a supplier and a supplier part), so each registers page_size_param and the
+# foreign_fk_payload / missing_fk_payload pair. Dates are relative to today (the API refuses dates
+# beyond today + 365 days) and every seed creates its own item, so the uniqueness rules (one count
+# per item, location and date; one stockout period per item, location and start) never collide.
+
+_NO_HISTORY_DELETE = (
+    "History rows are not deleted in the MVP: whether they may be is an open owner decision "
+    "(design Q14); a mistake is corrected by an update or by a StockAdjustment, so DELETE is "
+    "not routed (405)."
+)
+
+
+def _day(days_ago: int = 5) -> str:
+    return (date.today() - timedelta(days=days_ago)).isoformat()
+
+
+def _seed_sale(tenant: Tenant) -> Sale:
+    sale: Sale = Sale.objects.create(
+        date=_day(), item=_seed_item(tenant), location=_seed_location(tenant), quantity=4
+    )
+    return sale
+
+
+def _seed_purchase(tenant: Tenant) -> Purchase:
+    part = _seed_part(tenant)
+    purchase: Purchase = Purchase.objects.create(
+        supplier=part.supplier,
+        item=part.item,
+        supplier_part=part,
+        location=_seed_location(tenant),
+        ordered_date=_day(10),
+        received_date=_day(3),
+        quantity=6,
+        unit_cost="2.5000",
+    )
+    return purchase
+
+
+def _seed_stock_record(tenant: Tenant) -> StockRecord:
+    record: StockRecord = StockRecord.objects.create(
+        as_of_date=_day(), item=_seed_item(tenant), location=_seed_location(tenant), on_hand=9
+    )
+    return record
+
+
+def _seed_adjustment(tenant: Tenant) -> StockAdjustment:
+    adjustment: StockAdjustment = StockAdjustment.objects.create(
+        date=_day(),
+        item=_seed_item(tenant),
+        location=_seed_location(tenant),
+        delta=-2,
+        reason="damage",
+        note="seeded",
+    )
+    return adjustment
+
+
+def _seed_stockout(tenant: Tenant) -> StockoutPeriod:
+    period: StockoutPeriod = StockoutPeriod.objects.create(
+        item=_seed_item(tenant),
+        location=_seed_location(tenant),
+        start_date=_day(8),
+        end_date=_day(6),
+    )
+    return period
+
+
+def _history_body(kind: str, item_id: Any, location_id: Any, **ids: Any) -> dict[str, Any]:
+    """A valid create/update body of the given kind naming these related ids."""
+    if kind == "sale":
+        return {
+            "date": _day(),
+            "item": item_id,
+            "location": location_id,
+            "quantity": 5,
+            "unit_price": "3.2500",
+        }
+    if kind == "purchase":
+        return {
+            "supplier": ids["supplier"],
+            "item": item_id,
+            "supplier_part": ids["supplier_part"],
+            "location": location_id,
+            "ordered_date": _day(10),
+            "received_date": _day(2),
+            "quantity": 7,
+            "unit_cost": "1.7500",
+        }
+    if kind == "stockrecord":
+        return {
+            "as_of_date": _day(),
+            "item": item_id,
+            "location": location_id,
+            "on_hand": 11,
+            "source": "count",
+            "is_stockout": False,
+        }
+    if kind == "stockadjustment":
+        return {
+            "date": _day(),
+            "item": item_id,
+            "location": location_id,
+            "delta": 3,
+            "reason": "found",
+            "note": "recount",
+        }
+    return {
+        "item": item_id,
+        "location": location_id,
+        "start_date": _day(8),
+        "end_date": _day(4),
+    }
+
+
+def _row_ids(obj: Any) -> dict[str, Any]:
+    return {
+        "supplier": getattr(obj, "supplier_id", None),
+        "supplier_part": getattr(obj, "supplier_part_id", None),
+    }
+
+
+def _history_victim_payload(kind: str) -> Callable[[Any], dict[str, Any]]:
+    """Names the VICTIM's item, location (and supplier, part): a correct endpoint refuses it."""
+
+    def build(victim: Any) -> dict[str, Any]:
+        return _history_body(kind, victim.item_id, victim.location_id, **_row_ids(victim))
+
+    return build
+
+
+def _history_missing_payload(kind: str) -> Callable[[Any], dict[str, Any]]:
+    def build(_: Any) -> dict[str, Any]:
+        return _history_body(kind, 10**9, 10**9 + 1, supplier=10**9 + 2, supplier_part=10**9 + 3)
+
+    return build
+
+
+def _history_own_create(kind: str) -> Callable[[Any], dict[str, Any]]:
+    """A valid create body in the caller's own tenant: a fresh item and location of that tenant."""
+
+    def build(own: Any) -> dict[str, Any]:
+        with tenant_context(own.tenant):
+            if kind == "purchase":
+                part = _seed_part(own.tenant)
+                return _history_body(
+                    kind,
+                    part.item_id,
+                    _seed_location(own.tenant).pk,
+                    supplier=part.supplier_id,
+                    supplier_part=part.pk,
+                )
+            return _history_body(kind, _seed_item(own.tenant).pk, _seed_location(own.tenant).pk)
+
+    return build
+
+
+def _history_own_update(kind: str) -> Callable[[Any], dict[str, Any]]:
+    """A valid PATCH/PUT body for an own row: its own related rows, new numbers."""
+
+    def build(own: Any) -> dict[str, Any]:
+        body = _history_body(kind, own.item_id, own.location_id, **_row_ids(own))
+        for number in ("quantity", "on_hand", "delta"):
+            if number in body:
+                body[number] = body[number] + 1
+        return body
+
+    return build
+
+
+def _register_history(
+    kind: str,
+    model: type[Any],
+    seed: Callable[[Tenant], Any],
+    marker: Callable[[Any], str],
+    also_snapshot: tuple[type[Any], ...],
+) -> None:
+    common: dict[str, Any] = {
+        "model": model,
+        "seed": seed,
+        "marker": marker,
+        "payload": _history_victim_payload(kind),
+        "foreign_fk_payload": _history_victim_payload(kind),
+        "missing_fk_payload": _history_missing_payload(kind),
+        "also_snapshot": also_snapshot,
+    }
+    REGISTRY.register(
+        Endpoint(
+            url_name=f"history:{kind}-list",
+            kind="list",
+            own_payload=_history_own_create(kind),
+            page_size_param="page_size",
+            max_page_size=100,
+            **common,
+        )
+    )
+    REGISTRY.register(
+        Endpoint(
+            url_name=f"history:{kind}-detail",
+            kind="detail",
+            own_payload=_history_own_update(kind),
+            deletable=False,
+            not_deletable_reason=_NO_HISTORY_DELETE,
+            **common,
+        )
+    )
+
+
+_register_history("sale", Sale, _seed_sale, lambda o: o.item.name, (Item, Location))
+_register_history(
+    "purchase",
+    Purchase,
+    _seed_purchase,
+    lambda o: o.item.name,
+    (Item, Location, Supplier, SupplierPart),
+)
+_register_history(
+    "stockrecord", StockRecord, _seed_stock_record, lambda o: o.item.name, (Item, Location)
+)
+_register_history(
+    "stockadjustment", StockAdjustment, _seed_adjustment, lambda o: o.item.name, (Item, Location)
+)
+_register_history(
+    "stockoutperiod", StockoutPeriod, _seed_stockout, lambda o: o.item.name, (Item, Location)
 )
 
 

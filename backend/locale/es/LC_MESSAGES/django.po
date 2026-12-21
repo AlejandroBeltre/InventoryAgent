@@ -180,5 +180,52 @@ msgstr "Se necesita tu contraseña para iniciar esta configuración."
 msgid "Two-factor authentication is required. Sign in again."
 msgstr "Se requiere la verificación en dos pasos. Inicia sesión de nuevo."
 
+msgid "A location is required: send a location id, or set use_default_location to true."
+msgstr "Se requiere una ubicación: envía el id de una ubicación o establece use_default_location en true."
+
+msgid "A stock count for this item, location and date already exists."
+msgstr "Ya existe un recuento de existencias para este artículo, ubicación y fecha."
+
+msgid "A stockout period for this item, location and start date already exists."
+msgstr "Ya existe un periodo de desabastecimiento para este artículo, ubicación y fecha de inicio."
+
+msgid "Choose one of the allowed values."
+msgstr "Elige uno de los valores permitidos."
+
+msgid "Send either a location or use_default_location, not both."
+msgstr "Envía una ubicación o use_default_location, no ambas."
+
+msgid "The change must not be zero."
+msgstr "El cambio no puede ser cero."
+
+msgid "The date must be between {min_date} and {max_date}."
+msgstr "La fecha debe estar entre {min_date} y {max_date}."
+
+msgid "The end date cannot be before the start date."
+msgstr "La fecha de fin no puede ser anterior a la fecha de inicio."
+
+msgid "The filter %(param)s must be a date in the format YYYY-MM-DD."
+msgstr "El filtro %(param)s debe ser una fecha con el formato AAAA-MM-DD."
+
+msgid "The filter %(param)s must be one of: %(choices)s."
+msgstr "El filtro %(param)s debe ser uno de: %(choices)s."
+
+msgid "The organisation has no default location."
+msgstr "La organización no tiene una ubicación predeterminada."
+
+msgid "The received date cannot be before the ordered date."
+msgstr "La fecha de recepción no puede ser anterior a la fecha del pedido."
+
+msgid "The supplier part must belong to the selected supplier and item."
+msgstr "La referencia de proveedor debe corresponder al proveedor y al artículo seleccionados."
+
+msgid "This field can only be used when creating a record."
+msgstr "Este campo solo se puede usar al crear un registro."
+
+msgid "Use a date in the format YYYY-MM-DD."
+msgstr "Usa una fecha con el formato AAAA-MM-DD."
+
+msgid "date_from cannot be later than date_to."
+msgstr "date_from no puede ser posterior a date_to."
 msgid "This session was ended. Sign in again."
 msgstr "Esta sesión se cerró. Inicia sesión de nuevo."
