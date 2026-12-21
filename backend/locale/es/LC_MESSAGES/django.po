@@ -62,3 +62,59 @@ msgstr "Hemos recibido una solicitud para restablecer tu contraseña. Abre este 
 msgid "This password reset link is not valid or has expired."
 msgstr "Este enlace para restablecer la contraseña no es válido o ha caducado."
 
+msgid "The filter %(param)s must be true or false."
+msgstr "El filtro %(param)s debe ser true o false."
+
+msgid "The ordering is not valid for this list."
+msgstr "El orden no es válido para esta lista."
+
+msgid "The filter %(param)s must be a whole number."
+msgstr "El filtro %(param)s debe ser un número entero."
+
+msgid "The search text is too long."
+msgstr "El texto de búsqueda es demasiado largo."
+
+msgid "The page does not exist."
+msgstr "La página no existe."
+
+msgid "The page size must be a whole number between 1 and %(max)d."
+msgstr "El tamaño de página debe ser un número entero entre 1 y %(max)d."
+
+msgid "Leading or trailing spaces are not allowed."
+msgstr "No se permiten espacios al principio ni al final."
+
+msgid "A whole number is required."
+msgstr "Se requiere un número entero."
+
+msgid "Must be true or false."
+msgstr "Debe ser true o false."
+
+msgid "Send decimal numbers as strings, for example \"12.50\"."
+msgstr "Envía los números decimales como texto, por ejemplo \"12.50\"."
+
+msgid "The selected object does not exist."
+msgstr "El objeto seleccionado no existe."
+
+msgid "An item with this SKU already exists."
+msgstr "Ya existe un artículo con este SKU."
+
+msgid "A supplier with this name already exists."
+msgstr "Ya existe un proveedor con este nombre."
+
+msgid "This supplier already has a part for this item."
+msgstr "Este proveedor ya tiene una pieza para este artículo."
+
+msgid "This field cannot be changed after creation."
+msgstr "Este campo no se puede cambiar después de crearlo."
+
+msgid "Unknown field."
+msgstr "Campo desconocido."
+
+msgid "The object was not found."
+msgstr "No se encontró el objeto."
+
+msgid "Unknown query parameter: %(param)s."
+msgstr "Parámetro de consulta desconocido: %(param)s."
+
+msgid "This object is used by other records and cannot be deleted."
+msgstr "Este objeto lo usan otros registros y no se puede eliminar."
