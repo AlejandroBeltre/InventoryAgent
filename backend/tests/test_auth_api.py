@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -613,7 +614,9 @@ def test_password_change_revokes_everything_and_returns_fresh_tokens(world: Worl
 def test_cutoff_time_alone_rejects_older_tokens(world: World) -> None:
     """Even a token whose record was NOT revoked is refused: the cut-off is a separate control."""
     response = login(ADMIN_A)
-    User.objects.filter(pk=world.a.users["admin"].pk).update(token_valid_after=tokens._now())
+    User.objects.filter(pk=world.a.users["admin"].pk).update(
+        token_valid_after=tokens._now() + timedelta(seconds=2)
+    )
     assert me(response.json()["access_token"]).status_code == 401
     assert refresh(refresh_cookie(response)).json()["code"] == "token_invalid"
 
@@ -899,3 +902,95 @@ def test_unauthenticated_message_is_translated(world: World) -> None:
     anonymous = APIClient().get(reverse("accounts:me"), HTTP_ACCEPT_LANGUAGE="es")
     assert anonymous.json()["code"] == "not_authenticated"
     assert anonymous.json()["detail"] != "Authentication credentials were not provided."
+
+
+# ---- S2-01 security review: F1 (malformed bearer tokens are 401, never 500) ----------------------
+
+
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _bearer_status(value: str) -> int:
+    client = APIClient()  # raise_request_exception is on: a 500 would raise here
+    response = client.get(reverse("accounts:me"), HTTP_AUTHORIZATION=f"Bearer {value}")
+    assert response.json()["code"] in {"token_invalid", "token_expired"}
+    return int(response.status_code)
+
+
+def test_f1_reproducers_return_401() -> None:
+    header = _b64(b'{"alg":"HS256","typ":"JWT","kid":"k1"}')
+    assert _bearer_status(f"{_b64(b'[' * 2200)}.{_b64(b'{}')}.AAAA") == 401  # recursion
+    assert _bearer_status(f"{header}.é.AAAA") == 401  # non-ASCII body segment, known kid
+    assert _bearer_status(f"{header}.{_b64(b'{}')}.é") == 401
+    assert _bearer_status("." * 3000) == 401
+    assert _bearer_status("a" * 5000) == 401
+
+
+def test_f1_fuzzed_bearer_tokens_never_cause_a_500(world: World) -> None:
+    import random
+
+    rng = random.Random(7)  # noqa: S311 - fixed seed
+    good = login(ADMIN_A).json()["access_token"]
+    alphabet = 'abcXYZ019-_=.+/ é[]{}",'
+    for _ in range(400):
+        kind = rng.randrange(4)
+        if kind == 0:
+            value = "".join(rng.choice(alphabet) for _ in range(rng.randrange(1, 600)))
+        elif kind == 1:
+            value = good[: rng.randrange(1, len(good))]
+        elif kind == 2:
+            chars = list(good)
+            chars[rng.randrange(len(chars))] = rng.choice(alphabet)
+            value = "".join(chars)
+        else:
+            value = ".".join(_b64(rng.randbytes(rng.randrange(0, 30))) for _ in range(3))
+        if value == good:
+            continue
+        client = APIClient()
+        response = client.get(reverse("accounts:me"), HTTP_AUTHORIZATION=f"Bearer {value}")
+        assert response.status_code == 401, value
+
+
+# ---- review F10: JSON only, Origin check on login and reset ----
+
+
+@pytest.mark.parametrize("name", ["login", "password-reset", "password-reset-confirm"])
+def test_f10_form_and_multipart_bodies_are_refused(world: World, name: str) -> None:
+    url = reverse(f"accounts:{name}")
+    for content in ("application/x-www-form-urlencoded", "multipart/form-data; boundary=x"):
+        response = APIClient().post(url, data="email=a%40b.com&password=x", content_type=content)
+        assert response.status_code == 415
+        assert response.json()["code"] == "unsupported_media_type"
+
+
+@pytest.mark.parametrize("name", ["login", "password-reset", "password-reset-confirm"])
+def test_f10_a_foreign_origin_is_refused_before_anything_is_counted(
+    world: World, name: str
+) -> None:
+    url = reverse(f"accounts:{name}")
+    body = {"email": ADMIN_A, "password": PASSWORD, "uid": "MQ", "token": "t", "new_password": "x"}
+    response = APIClient().post(url, body, format="json", HTTP_ORIGIN="https://evil.example")
+    assert response.status_code == 403 and response.json()["code"] == "origin_not_allowed"
+    assert not AuthThrottle.objects.exists()
+    allowed = APIClient().post(url, body, format="json", HTTP_ORIGIN="http://localhost:5173")
+    assert allowed.status_code != 403
+
+
+def test_f10_a_request_without_origin_is_allowed_for_non_browser_clients(world: World) -> None:
+    assert login(ADMIN_A).status_code == 200  # documented choice, listed in the PR
+
+
+# ---- review: smaller items ----
+
+
+def test_me_is_not_cached(world: World) -> None:
+    assert me(login(ADMIN_A).json()["access_token"])["Cache-Control"] == "no-store"
+
+
+def test_completing_a_reset_lifts_the_login_lock(world: World) -> None:
+    _fail(ADMIN_A, 5)
+    assert login(ADMIN_A).status_code == 429
+    reset_request(ADMIN_A)
+    assert confirm(*link_parts(str(mail.outbox[0].body))).status_code == 200
+    assert login(ADMIN_A, NEW_PASSWORD).status_code == 200

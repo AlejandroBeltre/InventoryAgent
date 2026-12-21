@@ -74,6 +74,9 @@ REST_FRAMEWORK = {
     # refused with a 403, also under token authentication.
     "DEFAULT_PERMISSION_CLASSES": ["accounts.permissions.TenantRequired"],
     "EXCEPTION_HANDLER": "accounts.errors.api_exception_handler",
+    # JSON only: no form or multipart bodies, so a cross-site HTML form cannot POST to the API
+    # without a CORS preflight.
+    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
 }
 
 # ---- JWT (S2-01). Every value is a proposed default, not a decision: see the PR. ----------
@@ -87,20 +90,33 @@ JWT_AUDIENCE = os.environ.get("JWT_AUDIENCE", "inventory-engine-web")
 JWT_SIGNING_KEY_ID = os.environ.get("JWT_SIGNING_KEY_ID", "k1")
 JWT_SIGNING_KEY = os.environ.get("JWT_SIGNING_KEY", "")
 # Verify-only keys for rotation: JWT_PREVIOUS_SIGNING_KEYS="k0:oldkey,k_1:olderkey".
-JWT_PREVIOUS_SIGNING_KEYS = dict(
-    pair.split(":", 1)
-    for pair in os.environ.get("JWT_PREVIOUS_SIGNING_KEYS", "").split(",")
-    if pair.strip()
-)
+JWT_PREVIOUS_SIGNING_KEYS: dict[str, str] = {}
+for _pair in os.environ.get("JWT_PREVIOUS_SIGNING_KEYS", "").split(","):
+    if not _pair.strip():
+        continue
+    _kid, _sep, _key = _pair.partition(":")
+    if not _sep or not _kid or not _key:
+        raise RuntimeError("JWT_PREVIOUS_SIGNING_KEYS must look like 'kid:key,kid:key'")
+    JWT_PREVIOUS_SIGNING_KEYS[_kid] = _key
 JWT_MIN_KEY_LENGTH = 32
+
+
+def _weak_signing_key(key: str) -> bool:
+    """Too short, too few distinct characters, or one short block repeated (abcdefghij x4)."""
+    periodic = (key + key).find(key, 1) < len(key)
+    return len(key) < JWT_MIN_KEY_LENGTH or len(set(key)) < 10 or periodic
+
+
 if DEBUG and not JWT_SIGNING_KEY:
     JWT_SIGNING_KEY = "insecure-dev-only-jwt-signing-key-do-not-use"  # noqa: S105
 if not DEBUG:
-    if len(JWT_SIGNING_KEY) < JWT_MIN_KEY_LENGTH or len(set(JWT_SIGNING_KEY)) < 10:
+    if _weak_signing_key(JWT_SIGNING_KEY):
         raise RuntimeError(
-            "JWT_SIGNING_KEY must be set (at least 32 characters, random) when DJANGO_DEBUG is "
-            "not 1"
+            "JWT_SIGNING_KEY must be set (at least 32 characters, random, not repetitive) when "
+            "DJANGO_DEBUG is not 1"
         )
+    if any(_weak_signing_key(k) for k in JWT_PREVIOUS_SIGNING_KEYS.values()):
+        raise RuntimeError("every JWT_PREVIOUS_SIGNING_KEYS key must pass the same strength checks")
     if JWT_SIGNING_KEY == SECRET_KEY:
         raise RuntimeError("JWT_SIGNING_KEY must differ from DJANGO_SECRET_KEY")
     if JWT_SIGNING_KEY_ID in JWT_PREVIOUS_SIGNING_KEYS or JWT_SIGNING_KEY in (
@@ -119,8 +135,12 @@ FRONTEND_BASE_URL = os.environ.get(
 ).rstrip("/")
 if DEBUG and not AUTH_ALLOWED_ORIGINS:
     AUTH_ALLOWED_ORIGINS = ["http://localhost:5173"]
-if not DEBUG and not FRONTEND_BASE_URL:
-    raise RuntimeError("FRONTEND_BASE_URL must be set when DJANGO_DEBUG is not 1")
+if not DEBUG and not FRONTEND_BASE_URL.startswith("https://"):
+    raise RuntimeError(
+        "FRONTEND_BASE_URL must be set and start with https:// when DJANGO_DEBUG is not 1"
+    )
+if not DEBUG and not AUTH_ALLOWED_ORIGINS:
+    raise RuntimeError("AUTH_ALLOWED_ORIGINS must be set when DJANGO_DEBUG is not 1")
 
 # Rate limits and lockout (accounts.throttle; counters live in the database).
 AUTH_LOCKOUT_SECONDS = 15 * 60
@@ -133,9 +153,17 @@ AUTH_THROTTLES = {
     "reset_account": {"limit": 3, "window": 60 * 60},
     "confirm_ip": {"limit": 20, "window": 60 * 60},
 }
-# How many trusted proxies sit in front of the app (0: use REMOTE_ADDR). A human sets this
-# for Railway after confirming the hop count; see the PR.
-AUTH_TRUSTED_PROXY_COUNT = int(os.environ.get("AUTH_TRUSTED_PROXY_COUNT", "0"))
+# How many trusted proxies sit in front of the app (0: use REMOTE_ADDR). REQUIRED when
+# DJANGO_DEBUG is off (no default: a wrong value silently breaks every per-IP limit); the human
+# sets it for Railway after confirming the hop count. 0 is legal when set on purpose.
+_PROXY_COUNT = os.environ.get("AUTH_TRUSTED_PROXY_COUNT")
+if _PROXY_COUNT is None:
+    if not DEBUG:
+        raise RuntimeError("AUTH_TRUSTED_PROXY_COUNT must be set when DJANGO_DEBUG is not 1")
+    _PROXY_COUNT = "0"
+if not _PROXY_COUNT.isdigit():
+    raise RuntimeError("AUTH_TRUSTED_PROXY_COUNT must be a non-negative integer")
+AUTH_TRUSTED_PROXY_COUNT = int(_PROXY_COUNT)
 # Extension point after the password check (MFA, S2-02): dotted paths of hook(request, user).
 AUTH_POST_PASSWORD_HOOKS: list[str] = []
 

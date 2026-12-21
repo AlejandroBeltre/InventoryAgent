@@ -84,8 +84,8 @@ def _encode(user_id: int, jti: str, kind: str, now: datetime, expires: datetime)
     claims = {
         "sub": str(user_id),
         "jti": jti,
-        "iat": now.timestamp(),
-        "exp": expires.timestamp(),
+        "iat": int(now.timestamp()),
+        "exp": int(expires.timestamp()),
         "type": kind,
         "iss": settings.JWT_ISSUER,
         "aud": settings.JWT_AUDIENCE,
@@ -163,7 +163,7 @@ def _load_user(claims: jwt.Claims) -> User:
     user = User.objects.filter(pk=int(claims.sub), is_active=True).first()
     if user is None:
         raise TokenRejected("token_invalid")
-    if user.token_valid_after is not None and claims.iat < user.token_valid_after.timestamp():
+    if user.token_valid_after is not None and claims.iat < int(user.token_valid_after.timestamp()):
         raise TokenRejected("token_invalid")
     return user
 
@@ -177,16 +177,27 @@ def authenticate_access(token: str) -> tuple[User, jwt.Claims]:
     return _load_user(claims), claims
 
 
+def _lock_rows(**filters: object) -> None:
+    """Lock the matching rows (a separate statement, so the UPDATE that follows takes a fresh
+    snapshot and also sees rows a concurrent transaction inserted while we waited). Closes the
+    logout-versus-refresh race (S2-01 review F8). A no-op on SQLite."""
+    list(RefreshTokenRecord.objects.select_for_update().filter(**filters).values_list("pk"))
+
+
 def revoke_family(family_id: str, reason: str) -> int:
-    return RefreshTokenRecord.objects.filter(family_id=family_id, revoked_at__isnull=True).update(
-        revoked_at=_now(), revoked_reason=reason
-    )
+    with transaction.atomic():
+        _lock_rows(family_id=family_id)
+        return RefreshTokenRecord.objects.filter(
+            family_id=family_id, revoked_at__isnull=True
+        ).update(revoked_at=_now(), revoked_reason=reason)
 
 
 def revoke_all_for_user(user: User, reason: str) -> int:
-    return RefreshTokenRecord.objects.filter(user_id=user.pk, revoked_at__isnull=True).update(
-        revoked_at=_now(), revoked_reason=reason
-    )
+    with transaction.atomic():
+        _lock_rows(user_id=user.pk)
+        return RefreshTokenRecord.objects.filter(user_id=user.pk, revoked_at__isnull=True).update(
+            revoked_at=_now(), revoked_reason=reason
+        )
 
 
 def invalidate_all_tokens(user: User, reason: str) -> None:
@@ -225,6 +236,7 @@ def rotate_refresh(token: str) -> tuple[User, TokenPair]:
     if record.expires_at <= now or family_end <= now:
         raise TokenRejected("token_expired")
     with transaction.atomic():
+        _lock_rows(family_id=record.family_id)  # serialises with logout and other refreshes
         won = RefreshTokenRecord.objects.filter(
             pk=record.pk, rotated_at__isnull=True, revoked_at__isnull=True
         ).update(rotated_at=now)
