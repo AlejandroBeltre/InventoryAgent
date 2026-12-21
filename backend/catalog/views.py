@@ -17,6 +17,7 @@ Rules every view here follows:
 
 from __future__ import annotations
 
+import re
 from typing import Any, ClassVar, cast
 
 from accounts.permissions import require
@@ -53,6 +54,11 @@ from .serializers import (
     SupplierSerializer,
 )
 
+# Built once: `require()` creates a class, so doing it per request would make a new class each time.
+CAN_VIEW = require(Action.VIEW)
+CAN_EDIT_DATA = require(Action.EDIT_DATA)
+_READ_PERMISSIONS: tuple[BasePermission, ...] = (CAN_VIEW(),)
+_WRITE_PERMISSIONS: tuple[BasePermission, ...] = (CAN_EDIT_DATA(),)
 AUDIT_EXCLUDE = ("tenant",)  # the tenant is implied by the event itself
 
 
@@ -62,7 +68,7 @@ class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
     renderer_classes = [JSONRenderer]
     # The DRF default is TenantRequired; this is the explicit read permission. Writes are
     # switched to EDIT_DATA in get_permissions(): there is no per-method path that skips both.
-    permission_classes = [require(Action.VIEW)]
+    permission_classes = [CAN_VIEW]
     pagination_class = CatalogPagination
     filter_backends = [StrictSearchFilter, StrictOrderingFilter]
 
@@ -72,8 +78,9 @@ class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
     query_filters: ClassVar[dict[str, QueryFilter]] = {}
 
     def get_permissions(self) -> list[BasePermission]:
-        action = Action.VIEW if self.request.method in SAFE_METHODS else Action.EDIT_DATA
-        return [require(action)()]
+        # The permission classes hold no per-request state, so shared instances are safe.
+        safe = self.request.method in SAFE_METHODS
+        return list(_READ_PERMISSIONS if safe else _WRITE_PERMISSIONS)
 
     def filter_queryset(self, queryset: Any) -> Any:
         for param, query_filter in self.query_filters.items():
@@ -87,6 +94,12 @@ class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
 
         A missing row and another tenant's row are the same 404.
         """
+        pk = str(self.kwargs["pk"])
+        if not re.fullmatch(r"[1-9][0-9]*", pk):
+            # "+1", " 1", "007" and non-ASCII digits all make int() succeed: one URL per object.
+            raise api_error(
+                "not_found", _("The object was not found."), status_code=status.HTTP_404_NOT_FOUND
+            )
         queryset = self.get_queryset()
         if for_update:
             queryset = queryset.select_for_update(of=("self",))

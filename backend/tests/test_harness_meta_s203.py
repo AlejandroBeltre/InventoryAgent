@@ -275,6 +275,7 @@ def test_the_positive_control_uses_the_own_tenant_body(paged: None, world: World
         seed=good.seed,
         marker=good.marker,
         payload=lambda obj: {},  # never valid
+        no_foreign_keys_reason="meta-test of the own body only",
         own_payload=good.own_payload,
         also_snapshot=good.also_snapshot,
     )
@@ -288,6 +289,7 @@ def test_the_positive_control_uses_the_own_tenant_body(paged: None, world: World
         seed=good.seed,
         marker=good.marker,
         payload=lambda obj: {},
+        no_foreign_keys_reason="meta-test of the own body only",
     )
     with pytest.raises(AssertionError, match="own-tenant create expected 201, got 400"):
         s.assert_can_create_own(broken, client, own, world.a.tenant, s.url_for(broken, own), "meta")
@@ -325,3 +327,115 @@ def test_a_detail_route_that_can_be_deleted_cannot_claim_to_be_read_only_of_dele
     )
     with pytest.raises(AssertionError, match="DELETE must be refused with 405"):
         run_member_scenarios(detail, world, world.a, world.b)
+
+
+# ---- S2-03 security review H1: pagination must be declared -------------------------------------
+
+
+def test_h1_a_paginated_list_registered_without_page_size_param_fails(
+    paged: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    undeclared = paged_widget_endpoint(
+        "boundary-widget", "list", page_size_param=None, max_page_size=None
+    )
+    # Before this fix the omission silently skipped the boundary check, and the leak passed:
+    monkeypatch.setattr(s, "assert_pagination_declared", lambda *a, **k: None)
+    _differential(world, undeclared)
+    monkeypatch.undo()
+    # Now the registration itself fails.
+    with pytest.raises(AssertionError, match="registered without page_size_param"):
+        _differential(world, undeclared)
+    # and a declared one still catches the boundary leak
+    declared = paged_widget_endpoint("boundary-widget", "list")
+    with pytest.raises(AssertionError, match="differential leak"):
+        _differential(world, declared)
+
+
+def test_h1_an_unpaginated_list_needs_no_declaration(plain: None, world: World) -> None:
+    from tests.test_harness_meta import _differential as plain_differential
+
+    plain_differential(world)
+
+
+def test_h1_the_pagination_shape_detector() -> None:
+    from django.http import HttpResponse, JsonResponse
+
+    assert s.looks_paginated(JsonResponse({"count": 0, "results": []}))
+    assert s.looks_paginated(JsonResponse({"next": None}, status=200))
+    linked = JsonResponse([], safe=False)
+    linked["Link"] = '<http://x/?page=2>; rel="next"'
+    assert s.looks_paginated(linked)
+    assert not s.looks_paginated(JsonResponse([{"id": 1}], safe=False))
+    assert not s.looks_paginated(HttpResponse("not json"))
+    assert not s.looks_paginated(JsonResponse({"count": 1}, status=403))
+
+
+# ---- S2-03 security review H2: foreign keys are not opt-in --------------------------------------
+
+
+def test_h2_a_model_with_a_foreign_key_cannot_be_registered_without_the_payloads() -> None:
+    good = part_endpoint("part", "list")
+    common: dict[str, Any] = {
+        "url_name": "x",
+        "kind": "list",
+        "model": good.model,
+        "seed": good.seed,
+        "marker": good.marker,
+    }
+    with pytest.raises(ValueError, match="foreign keys to tenant-owned models"):
+        Endpoint(**common)
+    assert Endpoint(**common, no_foreign_keys_reason="the foreign key is server-assigned")
+    with pytest.raises(ValueError, match="go together"):
+        Endpoint(**common, foreign_fk_payload=lambda o: {})
+
+
+def test_h2_an_unscoped_related_queryset_fails_the_list_and_the_detail_routes(
+    paged: None, world: World
+) -> None:
+    for kind in ("list", "detail"):
+        endpoint = part_endpoint("leaky-part", kind)
+        with pytest.raises(AssertionError, match="raised TenantMismatch|not in"):
+            run_member_scenarios(endpoint, world, world.a, world.b)
+
+
+def test_h2_the_oracle_is_flagged_on_update_too(paged: None, world: World) -> None:
+    endpoint = part_endpoint("oracle-part", "detail")
+    with pytest.raises(AssertionError, match="differently from an id that exists nowhere"):
+        run_member_scenarios(endpoint, world, world.a, world.b)
+
+
+def test_h2_tenant_injection_is_tried_with_an_otherwise_valid_body(
+    paged: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A strict serializer that refuses the body for ANOTHER reason is flagged: the tenant key
+    was never evaluated. Here a view that always answers 400 with an unrelated message."""
+    from rest_framework.response import Response
+
+    original = testapi.PartViewSet.create
+
+    def always_unrelated_400(self: Any, request: Any, *a: Any, **kw: Any) -> Response:
+        if "tenant" in request.data:
+            return Response({"code": "invalid_request", "detail": "nope"}, status=400)
+        return original(self, request, *a, **kw)
+
+    monkeypatch.setattr(testapi.PartViewSet, "create", always_unrelated_400)
+    endpoint = part_endpoint("part", "list")
+    with pytest.raises(AssertionError, match="refused for another reason"):
+        run_member_scenarios(endpoint, world, world.a, world.b)
+
+
+def test_h2_a_lenient_serializer_that_ignores_the_tenant_key_passes(
+    paged: None, world: World
+) -> None:
+    from tests.harness import scenarios as sc
+
+    endpoint = part_endpoint("part", "list")
+    victim = sc.seed(endpoint, world.b.tenant)
+    sc.assert_cannot_create_in_other_tenant(
+        endpoint,
+        World.client_for(world.a.users["admin"]),
+        victim,
+        world.a.tenant,
+        sc.url_for(endpoint, victim),
+        "meta",
+    )

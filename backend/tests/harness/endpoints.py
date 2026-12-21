@@ -250,6 +250,8 @@ REGISTRY.register(
         marker=lambda o: o.item.sku,
         payload=_part_payload_naming_victims_rows,
         own_payload=_part_patch_own,
+        foreign_fk_payload=_part_payload_naming_victims_rows,
+        missing_fk_payload=_part_payload_missing_ids,
         also_snapshot=(Item, Supplier),
     )
 )
