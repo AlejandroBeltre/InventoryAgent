@@ -76,6 +76,8 @@ class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
     ordering_map: ClassVar[dict[str, str]] = {"id": "id"}
     default_ordering: ClassVar[list[str]] = ["id"]
     query_filters: ClassVar[dict[str, QueryFilter]] = {}
+    # Parameters a view parses itself in filter_queryset (so they are not 'unknown').
+    extra_params: ClassVar[tuple[str, ...]] = ()
 
     def get_permissions(self) -> list[BasePermission]:
         # The permission classes hold no per-request state, so shared instances are safe.
@@ -132,7 +134,14 @@ class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
 
 class ListMixin(CatalogViewSet):
     def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        allowed = {"page", "page_size", SEARCH_PARAM, ORDERING_PARAM, *self.query_filters}
+        allowed = {
+            "page",
+            "page_size",
+            SEARCH_PARAM,
+            ORDERING_PARAM,
+            *self.query_filters,
+            *self.extra_params,
+        }
         unknown = sorted(set(request.query_params) - allowed)
         if unknown:
             raise api_error(

@@ -982,7 +982,8 @@ def test_filters_by_item_location_and_dates(world: World, kind: str) -> None:
         extra["received_date"] = None
     if kind == "stockoutperiod":
         extra["end_date"] = None
-    old = create(kind, world.a, item=item.pk, **{field: day(40)}, **extra)
+    old_extra = {**extra, "end_date": day(39)} if kind == "stockoutperiod" else extra
+    old = create(kind, world.a, item=item.pk, **{field: day(40)}, **old_extra)
     new = create(kind, world.a, item=item.pk, location=other.pk, **{field: day(2)}, **extra)
     c = client(world.a)
 
@@ -1175,3 +1176,44 @@ def test_the_service_applies_the_default_only_when_asked(world: World) -> None:
             Sale, use_default_location=True, date=date.today(), item=world.a.item, quantity=1
         )
         assert sale.location.is_default
+
+
+# ---- stockout periods: date_from/date_to select OVERLAPPING periods ---------------------------
+
+
+def test_stockout_date_filters_use_overlap_semantics(world: World) -> None:
+    def mk(n: int, start: int, end: int | None) -> int:
+        item = mk_item(world.a.tenant, f"OV-{n}")
+        row = create(
+            "stockoutperiod",
+            world.a,
+            item=item.pk,
+            start_date=day(start),
+            end_date=None if end is None else day(end),
+        )
+        return int(row["id"])
+
+    open_old = mk(1, 100, None)  # began long ago and still runs
+    before_from = mk(2, 50, 20)  # starts before date_from, ends inside the range
+    after_to = mk(3, 14, 3)  # starts inside the range, ends after date_to
+    outside_old = mk(4, 90, 80)  # entirely before the range
+    outside_new = mk(5, 4, 2)  # entirely after the range
+    ends_on_from = mk(6, 60, 30)  # ends exactly on date_from (inclusive)
+    starts_on_to = mk(7, 10, 8)  # starts exactly on date_to (inclusive)
+    c = client(world.a)
+
+    def ids(**params: str) -> set[int]:
+        response = c.get(url("stockoutperiod"), {"page_size": "100", **params})
+        assert response.status_code == 200, body(response)
+        return {r["id"] for r in body(response)["results"]}
+
+    got = ids(date_from=day(30), date_to=day(10))
+    assert got == {open_old, before_from, after_to, ends_on_from, starts_on_to}
+    assert outside_old not in got and outside_new not in got
+    assert ids(date_from=day(30)) >= {open_old, before_from, ends_on_from, after_to, outside_new}
+    assert outside_old not in ids(date_from=day(30))
+    only_to = ids(date_to=day(60))
+    assert open_old in only_to and outside_old in only_to and outside_new not in only_to
+    assert ids(date_from=day(29), date_to=day(29)) == {open_old, before_from}
+    assert ends_on_from not in ids(date_from=day(29))
+    assert c.get(url("stockoutperiod"), {"date_from": day(1), "date_to": day(5)}).status_code == 400

@@ -17,12 +17,16 @@ from typing import Any
 
 from catalog.filters import QueryFilter, parse_bool_param, parse_id_param
 from catalog.views import CreateMixin, ListMixin, RetrieveMixin, UpdateMixin
+from django.db.models import Q
 
 from .filters import (
+    DATE_FROM,
+    DATE_TO,
     check_date_range_order,
     choice_param,
     date_range_filters,
     item_location_filters,
+    parse_date_param,
 )
 from .models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from .serializers import (
@@ -136,7 +140,9 @@ class StockAdjustmentViewSet(HistoryViewSet):
 
 
 class StockoutPeriodViewSet(HistoryViewSet):
-    """`date_from` and `date_to` filter the START date of the period."""
+    """`date_from` and `date_to` select periods that OVERLAP the range (inclusive): a period
+    overlaps when its start is on or before date_to and it is still open or ends on or after
+    date_from. A period that began earlier and still runs is therefore listed."""
 
     serializer_class = StockoutPeriodSerializer
     search_fields = ["item__sku", "item__name", "location__code"]
@@ -148,7 +154,18 @@ class StockoutPeriodViewSet(HistoryViewSet):
         "location_code": "location__code",
     }
     default_ordering = ["start_date"]
-    query_filters = {**item_location_filters(), **date_range_filters("start_date")}
+    # Overlap semantics: date_from becomes "end >= from or open", date_to "start <= to".
+    query_filters = {**item_location_filters()}
+    extra_params = (DATE_FROM, DATE_TO)
+
+    def filter_queryset(self, queryset: Any) -> Any:
+        params = self.request.query_params
+        if DATE_FROM in params:
+            start = parse_date_param(DATE_FROM, params[DATE_FROM])
+            queryset = queryset.filter(Q(end_date__isnull=True) | Q(end_date__gte=start))
+        if DATE_TO in params:
+            queryset = queryset.filter(start_date__lte=parse_date_param(DATE_TO, params[DATE_TO]))
+        return super().filter_queryset(queryset)
 
     def get_queryset(self) -> Any:
         return StockoutPeriod.objects.select_related("item", "location")
