@@ -29,10 +29,8 @@ def _token_client(email: str) -> APIClient:
 
 
 # ---- F5: non-session authentication ---------------------------------------------
-# These two tests are a REGRESSION PIN of today's behaviour, not a design decision.
-# Whether a tenant-required permission becomes the DRF default (so that views with
-# only IsAuthenticated get a clean 403 instead of TenantContextMissing) is an open
-# owner/security decision; do not weaken them and do not change the setting here.
+# S2-01 (owner decision B and C, 2026-12-20): a tenant-required permission is the DRF default,
+# and the authentication layer sets the tenant for DRF-authenticated requests.
 
 
 def test_token_auth_with_role_permission_is_denied_403_and_view_never_runs(
@@ -52,11 +50,35 @@ def test_token_auth_with_role_permission_is_denied_403_and_view_never_runs(
     assert get_current_tenant_or_none() is None
 
 
-def test_token_auth_without_role_permission_never_reaches_tenant_data(
+def test_token_auth_without_permission_classes_gets_a_clean_403_never_a_500(
     api: None, world: World
 ) -> None:
-    """IsAuthenticated alone lets the view run, but with no tenant set. The scoped
-    manager then raises TenantContextMissing: loud, and no row is ever returned."""
+    """Was a regression pin that accepted TenantContextMissing (a 500). With option B the
+    default permission refuses a view that forgot its permission_classes: a clean 403 with a
+    machine-readable code, the view body never runs, and no row is returned."""
+    from tenants.context import tenant_context
+
+    for side in (world.a, world.b):
+        with tenant_context(side.tenant):
+            Widget.objects.create(name=f"secret-{side.tenant.slug}")
+    testapi.TokenWidgetsBare.ran = 0
+    for user in (world.a.users["admin"], world.no_membership, world.superuser):
+        response = _token_client(user.email).get("/token-bare/")
+        assert response.status_code == 403
+        assert response.json()["code"] in {"no_active_tenant", "permission_denied"}
+        assert b"secret-" not in response.content
+    anonymous = APIClient().get("/token-bare/")
+    assert anonymous.status_code in (401, 403)
+    assert testapi.TokenWidgetsBare.ran == 0
+    assert get_current_tenant_or_none() is None
+
+
+def test_explicit_is_authenticated_without_the_mixin_still_fails_loudly(
+    api: None, world: World
+) -> None:
+    """The one remaining gap (pinned, not hidden): IsAuthenticated AND no tenant mixin. The
+    query raises TenantContextMissing and returns no data. test_auth_api.py forbids such a
+    view in the real URL conf."""
     from tenants.context import tenant_context
 
     for side in (world.a, world.b):
@@ -64,12 +86,32 @@ def test_token_auth_without_role_permission_never_reaches_tenant_data(
             Widget.objects.create(name=f"secret-{side.tenant.slug}")
     client = _token_client(world.a.users["admin"].email)
     with pytest.raises(TenantContextMissing):
-        client.get("/token-bare/")
+        client.get("/token-bare-explicit/")
+    assert get_current_tenant_or_none() is None
+
+
+def test_forgotten_permission_with_the_mixin_serves_only_the_callers_tenant(
+    api: None, world: World
+) -> None:
+    from tenants.context import tenant_context
+
+    for side in (world.a, world.b):
+        with tenant_context(side.tenant):
+            Widget.objects.create(name=f"secret-{side.tenant.slug}")
+    testapi.TokenWidgetsForgotPermission.ran = 0
+    mine = _token_client(world.a.users["viewer"].email).get("/token-forgot/")
+    assert mine.status_code == 200
+    assert mine.json() == {"names": ["secret-a"]}
+    for user in (world.no_membership, world.superuser, world.inactive_member):
+        denied = _token_client(user.email).get("/token-forgot/")
+        assert denied.status_code == 403 and denied.json()["code"] == "no_active_tenant"
+    assert APIClient().get("/token-forgot/").status_code in (401, 403)
+    assert testapi.TokenWidgetsForgotPermission.ran == 1
     assert get_current_tenant_or_none() is None
 
 
 def test_session_request_in_same_view_set_gets_its_own_tenant(api: None, world: World) -> None:
-    """Contrast: the session path sets the tenant and returns only that tenant's rows."""
+    """Contrast: a Bearer JWT request sets the tenant and returns only that tenant's rows."""
     from tenants.context import tenant_context
 
     for side in (world.a, world.b):
@@ -84,12 +126,18 @@ def test_session_request_in_same_view_set_gets_its_own_tenant(api: None, world: 
 
 
 def test_superuser_without_membership_gets_403(api: None, world: World) -> None:
-    client = World.client_for(world.superuser)
-    # The middleware refuses every authenticated user with no active tenant, even a
-    # superuser, before any view or permission class runs.
+    # Django-session path: the middleware refuses every authenticated user with no active
+    # tenant, even a superuser, before any view or permission class runs (plain view too).
+    client = World.session_client_for(world.superuser)
     for method, url in (("get", "/widgets/"), ("post", "/widgets/"), ("get", "/public/")):
         assert getattr(client, method)(url).status_code == 403, f"{method} {url}"
     assert client.delete("/widgets/1/").status_code == 403
+    # JWT path: the default permission and the role permissions refuse the same caller.
+    token_client = World.client_for(world.superuser)
+    for method, url in (("get", "/widgets/"), ("post", "/widgets/"), ("delete", "/widgets/1/")):
+        response = getattr(token_client, method)(url)
+        assert response.status_code == 403, f"{method} {url}"
+        assert response.json()["code"] in {"no_active_tenant", "permission_denied"}
 
 
 def test_superuser_member_gets_only_the_role_permissions(api: None, world: World) -> None:
@@ -229,3 +277,20 @@ def test_ban_detects_offenders(snippet: str) -> None:
 
 def test_ban_ignores_clean_code() -> None:
     assert role_bypass_offenders("permission_classes = [IsAuthenticated]", "x.py") == []
+
+
+# ---- S2-01: the harness clients are real JWT clients (gate G2) -------------------------------
+
+
+def test_harness_clients_authenticate_with_a_bearer_token_and_no_session(world: World) -> None:
+    client = World.client_for(world.a.users["admin"])
+    assert client._credentials["HTTP_AUTHORIZATION"].startswith("Bearer ")  # type: ignore[attr-defined]
+    assert not client.cookies  # no session cookie: Django's own request.user stays anonymous
+    session = World.session_client_for(world.a.users["admin"])
+    assert "sessionid" in session.cookies
+
+
+def test_a_session_alone_does_not_authenticate_the_api(api: None, world: World) -> None:
+    """DRF accepts only bearer tokens: a Django session reaches no API view."""
+    response = World.session_client_for(world.a.users["admin"]).get("/widgets/")
+    assert response.status_code in (401, 403)

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Suppliers and sales</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var t = A.t, which = location.hash === '#sales' ? 'sales' : 'suppliers';
+  A.init({
+    titleKey: 'nav.' + which, nav: which,
+    render: function () { return '<h1>' + t('nav.' + which) + '</h1>' + A.readonlyNotice() + '<p>' + t('mock.same_pattern') + '</p>'; }
+  });
+  window.addEventListener('hashchange', function () { location.reload(); });
+}());
+</script>
+</body>
+</html>

@@ -16,6 +16,9 @@ class Tenant(models.Model):
     name = models.CharField(max_length=200)
     slug = models.SlugField(max_length=63, unique=True)
     is_active = models.BooleanField(default=True)
+    # FR-A4: require MFA for every user of the tenant (approvers always need it). Changed
+    # only through accounts.services.set_require_mfa_for_all (admin only, audited).
+    require_mfa_for_all = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self) -> str:

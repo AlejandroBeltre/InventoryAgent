@@ -440,3 +440,29 @@ def remove_membership(*, actor: User, membership_id: int) -> None:
     _emit("membership.removed", actor, target, before, after={})
     with service_writes():
         target.delete()
+
+
+@_service
+def set_require_mfa_for_all(*, actor: User, value: bool) -> Tenant:
+    """Admin-only: require MFA for every user of the current tenant (FR-A4), or stop doing so.
+
+    Approvers need MFA regardless (policy in accounts.mfa); this setting widens it to everyone.
+    One transaction, tenant row locked, one audit event (`tenant.mfa_policy_changed`); a call
+    that changes nothing raises NoChangeError and writes nothing. There is no HTTP endpoint for
+    it yet (a settings screen task adds one); it takes effect at each user's next login.
+    """
+    _lock(actor, None, Action.MANAGE_SETTINGS)
+    tenant = Tenant.objects.select_for_update().get(pk=get_current_tenant().pk)
+    if tenant.require_mfa_for_all == value:
+        raise NoChangeError("require_mfa_for_all already has that value")
+    before = {"require_mfa_for_all": tenant.require_mfa_for_all}
+    after = {"require_mfa_for_all": value}
+    Tenant.objects.filter(pk=tenant.pk).update(require_mfa_for_all=value)
+    tenant.require_mfa_for_all = value
+    record_event(
+        event_type="tenant.mfa_policy_changed",
+        actor=actor,
+        target=tenant,
+        payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
+    )
+    return tenant

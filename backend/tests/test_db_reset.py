@@ -51,7 +51,9 @@ def _write_committed_event() -> int:
 def _write_committed_platform_event() -> int:
     user = User.objects.create_user("platform-reset@example.com", "pw")
     with transaction.atomic():
-        return record_platform_event(event_type="user.created", actor=user, payload={}).pk
+        return record_platform_event(
+            event_type="user.created", actor=user, payload={"user_id": user.pk}
+        ).pk
 
 
 def _rows(table: str) -> int:

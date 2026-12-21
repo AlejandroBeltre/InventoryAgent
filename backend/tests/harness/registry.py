@@ -22,6 +22,21 @@ def _default_payload(_: Any) -> dict[str, Any]:
     return {}
 
 
+def tenant_foreign_keys(model: type[TenantOwnedModel]) -> list[str]:
+    """Names of the forward foreign keys of `model` that point at tenant-owned models."""
+    names: list[str] = []
+    for fld in model._meta.concrete_fields:
+        related = fld.related_model
+        if (
+            fld.name != "tenant"
+            and (fld.many_to_one or fld.one_to_one)
+            and isinstance(related, type)
+            and issubclass(related, TenantOwnedModel)
+        ):
+            names.append(fld.name)
+    return names
+
+
 @dataclass(frozen=True)
 class Endpoint:
     """Declares one named route for the cross-tenant scenarios.
@@ -50,6 +65,24 @@ class Endpoint:
     visible_count       rows an own-tenant caller should see in the list (default: all
                rows of the model owned by that tenant).
     also_snapshot       related models whose victim rows are also compared before/after.
+    own_payload  JSON body that is valid for creating or updating in the CALLER'S OWN tenant,
+               given an own-tenant row (default: `payload`). Needed when the body names foreign
+               keys: `payload(victim_row)` then names the victim's rows on purpose, which a
+               correct endpoint refuses, so it cannot also be the positive control.
+    foreign_fk_payload / missing_fk_payload  (both or neither) for list routes whose body names
+               foreign keys, given a VICTIM row: a body that names the victim's related rows,
+               and the same body naming ids that exist nowhere. The harness requires both to be
+               refused with the SAME 400 (no existence oracle), creating nothing, auditing nothing.
+    no_foreign_keys_reason  a written reason, REQUIRED when the model has a foreign key to a
+               tenant-owned model but the two payload hooks above are not given (S2-03 review H2:
+               the foreign-key checks are not opt-in). Registration fails otherwise.
+    deletable  True (default) if DELETE on a detail route succeeds (204) for the own-tenant
+               admin. False (with `not_deletable_reason`) if the resource has no delete: the
+               harness then requires 405.
+    page_size_param  query parameter that sets the page size, for paginated list routes (None
+               for an unpaginated list). With `max_page_size` (the largest size the route
+               accepts) it lets the differential check put the victim's extra row exactly across
+               a page boundary (S2-13 review F1).
     readable   True if an own-tenant admin GET is expected to return 200 with the
                row's marker (the positive control that proves the URL is wired).
     """
@@ -68,10 +101,39 @@ class Endpoint:
     missing_kwargs: Callable[[Any], dict[str, Any]] | None = None
     visible_count: Callable[[Tenant], int] | None = None
     also_snapshot: tuple[type[TenantOwnedModel], ...] = ()
+    own_payload: Callable[[Any], dict[str, Any]] | None = None
+    foreign_fk_payload: Callable[[Any], dict[str, Any]] | None = None
+    missing_fk_payload: Callable[[Any], dict[str, Any]] | None = None
+    deletable: bool = True
+    not_deletable_reason: str = ""
+    page_size_param: str | None = None
+    max_page_size: int | None = None
+    no_foreign_keys_reason: str = ""
 
     def __post_init__(self) -> None:
         if not self.writable and not self.read_only_reason.strip():
             raise ValueError(f"{self.url_name}: writable=False needs a written read_only_reason")
+        if not self.deletable and not self.not_deletable_reason.strip():
+            raise ValueError(
+                f"{self.url_name}: deletable=False needs a written not_deletable_reason"
+            )
+        fks = tenant_foreign_keys(self.model)
+        if fks and self.foreign_fk_payload is None and not self.no_foreign_keys_reason.strip():
+            raise ValueError(
+                f"{self.url_name}: {self.model.__name__} has foreign keys to tenant-owned models "
+                f"{fks}: give foreign_fk_payload and missing_fk_payload so that another tenant's "
+                "related ids are tested, or a written no_foreign_keys_reason"
+            )
+        if (self.foreign_fk_payload is None) != (self.missing_fk_payload is None):
+            raise ValueError(
+                f"{self.url_name}: foreign_fk_payload and missing_fk_payload go together"
+            )
+        if (self.page_size_param is None) != (self.max_page_size is None):
+            raise ValueError(f"{self.url_name}: page_size_param and max_page_size go together")
+
+    def own_body(self, own_obj: Any) -> dict[str, Any]:
+        """The positive-control body: valid in the caller's own tenant."""
+        return (self.own_payload or self.payload)(own_obj)
 
     def kwargs_for(self, obj: Any) -> dict[str, Any]:
         if self.url_kwargs is not None:

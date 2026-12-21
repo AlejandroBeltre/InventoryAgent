@@ -181,8 +181,7 @@ Design note (review R3): the 16 KB cap also applies to the tenant log, so a batc
 than roughly 1,500 ids fails loudly. The import tasks must design around it (record counts, a range and a
 content hash for large batches) or the human sets a separate cap for the tenant log.
 
-REQUIREMENT for the first task that calls `record_platform_event` (a hard gate for its security
-review): a per-`event_type` payload allowlist (registry `event_type -> permitted keys`; unregistered
+DONE in S2-01 (see "Payload allowlist" below). The requirement, kept for the record: a per-`event_type` payload allowlist (registry `event_type -> permitted keys`; unregistered
 types or unlisted keys are refused), values built server-side, never a request body or `snapshot(user)`,
 ids rather than personal data (payloads can never be erased), and `actor`, `target` and `event_type`
 never request-supplied.
@@ -214,3 +213,21 @@ SELECT is needed because the insert uses `RETURNING id` and the platform read pa
    or a privileged role).
 3. Retention and erasure: users who appear as actors can never be deleted (PROTECT), payload personal
    data can never be erased.
+
+
+## Payload allowlist (S2-01, the hard gate for the first caller)
+
+`audit/payloads.py` holds `PAYLOAD_KEYS`: event type -> the EXACT set of payload keys. `record_platform_event`
+calls `payloads.enforce` before anything else is checked and refuses an event type that is not listed,
+a payload with an extra or a missing key, and any value that is not a plain scalar (str, int, bool, None).
+The secrets tripwire then still runs on top. The authentication code applies the same table to its
+tenant events (`accounts.audit_events.emit`).
+
+Adding an event type is a security-reviewed change to that one literal. Rules: ids, counts, booleans and
+short fixed vocabularies only; never a password, token, key, email, name or request-supplied text; who
+the event is about goes in `target`, who did it in `actor`. Failed logins for an unknown email store no
+email and no hash (the S2-01 choice; a keyed hash would need a documented key and rotation).
+
+`UNRESTRICTED_EVENT_TYPES` must stay empty. Tests that exercise the log's own mechanics with throwaway
+types patch it inside the test (see tests/test_platform_audit.py); a test pins it empty in production
+code and bans assigning it there.

@@ -10,6 +10,9 @@ dependencies = [
   "psycopg[binary]>=3.2",
   "dj-database-url>=2.2",
   "gunicorn>=23",
+  "PyJWT>=2.8,<3",  # MIT, pure Python; used only behind accounts/jwt.py
+  # Apache-2.0 OR BSD-3-Clause; used only in accounts/mfa_crypto.py (Fernet, TOTP secrets at rest)
+  "cryptography>=43,<52",
 ]
 
 [project.optional-dependencies]

@@ -108,3 +108,31 @@ def transactional_audit_db(
         )
     with transactional_database(django_db_blocker):
         yield
+
+
+class Clock:
+    """A movable offset applied to django.utils.timezone.now (and so to every token check)."""
+
+    def __init__(self) -> None:
+        self.offset = 0.0
+
+    def advance(self, seconds: float) -> None:
+        self.offset += seconds
+
+
+@pytest.fixture
+def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
+    from datetime import datetime, timedelta
+
+    from django.contrib.auth.tokens import PasswordResetTokenGenerator
+    from django.utils import timezone
+
+    state = Clock()
+    real_now = timezone.now
+    monkeypatch.setattr(timezone, "now", lambda: real_now() + timedelta(seconds=state.offset))
+    monkeypatch.setattr(
+        PasswordResetTokenGenerator,
+        "_now",
+        lambda self: datetime.now() + timedelta(seconds=state.offset),  # noqa: DTZ005
+    )
+    return state

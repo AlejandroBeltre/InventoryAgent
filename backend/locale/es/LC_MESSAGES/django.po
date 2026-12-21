@@ -1,0 +1,231 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: inventory-backend\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Language: es\n"
+
+msgid "The request is invalid."
+msgstr "La solicitud no es válida."
+
+msgid "The access token has expired."
+msgstr "El token de acceso ha caducado."
+
+msgid "The access token is not valid."
+msgstr "El token de acceso no es válido."
+
+msgid "Your account has no active organisation."
+msgstr "Tu cuenta no tiene ninguna organización activa."
+
+msgid "Enter a valid email address."
+msgstr "Introduce una dirección de correo electrónico válida."
+
+msgid "Too many failed attempts. Try again later."
+msgstr "Demasiados intentos fallidos. Inténtalo de nuevo más tarde."
+
+msgid "Too many requests. Try again later."
+msgstr "Demasiadas solicitudes. Inténtalo de nuevo más tarde."
+
+msgid "The new password does not meet the requirements."
+msgstr "La nueva contraseña no cumple los requisitos."
+
+msgid "The email or password is not correct."
+msgstr "El correo electrónico o la contraseña no son correctos."
+
+msgid "This request is not allowed from this origin."
+msgstr "Esta solicitud no está permitida desde este origen."
+
+msgid "There is no refresh token."
+msgstr "No hay ningún token de renovación."
+
+msgid "This refresh token was already used. Sign in again."
+msgstr "Este token de renovación ya se usó. Inicia sesión de nuevo."
+
+msgid "The refresh token has expired. Sign in again."
+msgstr "El token de renovación ha caducado. Inicia sesión de nuevo."
+
+msgid "The refresh token is not valid. Sign in again."
+msgstr "El token de renovación no es válido. Inicia sesión de nuevo."
+
+msgid "The current password is not correct."
+msgstr "La contraseña actual no es correcta."
+
+msgid "The new password must differ from the current one."
+msgstr "La nueva contraseña debe ser distinta de la actual."
+
+msgid "Reset your password"
+msgstr "Restablece tu contraseña"
+
+msgid "We received a request to reset your password. Open this link to choose a new one: %(url)s\n\nThe link works once and expires in %(minutes)d minutes. If you did not ask for this, you can ignore this message."
+msgstr "Hemos recibido una solicitud para restablecer tu contraseña. Abre este enlace para elegir una nueva: %(url)s\n\nEl enlace solo funciona una vez y caduca en %(minutes)d minutos. Si no lo solicitaste, puedes ignorar este mensaje."
+
+msgid "This password reset link is not valid or has expired."
+msgstr "Este enlace para restablecer la contraseña no es válido o ha caducado."
+
+
+msgid "The request body is not valid JSON."
+msgstr "La solicitud no contiene JSON válido."
+
+msgid "The request body is malformed."
+msgstr "El cuerpo de la solicitud está mal formado."
+
+msgid "The request body is nested too deeply."
+msgstr "El cuerpo de la solicitud tiene un anidamiento demasiado profundo."
+
+msgid "The request body is too large."
+msgstr "El cuerpo de la solicitud es demasiado grande."
+
+msgid "The filter %(param)s must be true or false."
+msgstr "El filtro %(param)s debe ser true o false."
+
+msgid "The ordering is not valid for this list."
+msgstr "El orden no es válido para esta lista."
+
+msgid "The filter %(param)s must be a whole number."
+msgstr "El filtro %(param)s debe ser un número entero."
+
+msgid "The search text is too long."
+msgstr "El texto de búsqueda es demasiado largo."
+
+msgid "The page does not exist."
+msgstr "La página no existe."
+
+msgid "The page size must be a whole number between 1 and %(max)d."
+msgstr "El tamaño de página debe ser un número entero entre 1 y %(max)d."
+
+msgid "Leading or trailing spaces are not allowed."
+msgstr "No se permiten espacios al principio ni al final."
+
+msgid "A whole number is required."
+msgstr "Se requiere un número entero."
+
+msgid "Must be true or false."
+msgstr "Debe ser true o false."
+
+msgid "Send decimal numbers as strings, for example \"12.50\"."
+msgstr "Envía los números decimales como texto, por ejemplo \"12.50\"."
+
+msgid "The selected object does not exist."
+msgstr "El objeto seleccionado no existe."
+
+msgid "An item with this SKU already exists."
+msgstr "Ya existe un artículo con este SKU."
+
+msgid "A supplier with this name already exists."
+msgstr "Ya existe un proveedor con este nombre."
+
+msgid "This supplier already has a part for this item."
+msgstr "Este proveedor ya tiene una pieza para este artículo."
+
+msgid "This field cannot be changed after creation."
+msgstr "Este campo no se puede cambiar después de crearlo."
+
+msgid "Unknown field."
+msgstr "Campo desconocido."
+
+msgid "The object was not found."
+msgstr "No se encontró el objeto."
+
+msgid "Unknown query parameter: %(param)s."
+msgstr "Parámetro de consulta desconocido: %(param)s."
+
+msgid "This object is used by other records and cannot be deleted."
+msgstr "Este objeto lo usan otros registros y no se puede eliminar."
+
+msgid "A text value is required."
+msgstr "Se requiere un valor de texto."
+
+msgid "Control and direction-override characters are not allowed."
+msgstr "No se permiten caracteres de control ni de anulación de dirección."
+
+msgid "Negative zero is not allowed."
+msgstr "No se permite el cero negativo."
+
+msgid "A verification code is required to finish signing in."
+msgstr "Se necesita un código de verificación para terminar de iniciar sesión."
+
+msgid "Confirm your identity with a verification code to continue."
+msgstr "Confirma tu identidad con un código de verificación para continuar."
+
+msgid "Enter a valid verification code."
+msgstr "Introduce un código de verificación válido."
+
+msgid "The verification code is not correct."
+msgstr "El código de verificación no es correcto."
+
+msgid "There is no two-factor setup in progress. Start one first."
+msgstr "No hay ninguna configuración de verificación en dos pasos en curso. Inicia una primero."
+
+msgid "This sign-in step has expired. Sign in again."
+msgstr "Este paso de inicio de sesión ha caducado. Inicia sesión de nuevo."
+
+msgid "This sign-in step is not valid. Sign in again."
+msgstr "Este paso de inicio de sesión no es válido. Inicia sesión de nuevo."
+
+msgid "Two-factor authentication is already enabled."
+msgstr "La verificación en dos pasos ya está activada."
+
+msgid "Two-factor authentication is not enabled."
+msgstr "La verificación en dos pasos no está activada."
+
+msgid "Two-factor authentication is required for your account and cannot be turned off."
+msgstr "La verificación en dos pasos es obligatoria para tu cuenta y no se puede desactivar."
+
+msgid "Your account must set up two-factor authentication before signing in."
+msgstr "Tu cuenta debe configurar la verificación en dos pasos antes de iniciar sesión."
+
+msgid "Your password is required to start this setup."
+msgstr "Se necesita tu contraseña para iniciar esta configuración."
+
+msgid "Two-factor authentication is required. Sign in again."
+msgstr "Se requiere la verificación en dos pasos. Inicia sesión de nuevo."
+
+msgid "A location is required: send a location id, or set use_default_location to true."
+msgstr "Se requiere una ubicación: envía el id de una ubicación o establece use_default_location en true."
+
+msgid "A stock count for this item, location and date already exists."
+msgstr "Ya existe un recuento de existencias para este artículo, ubicación y fecha."
+
+msgid "A stockout period for this item, location and start date already exists."
+msgstr "Ya existe un periodo de desabastecimiento para este artículo, ubicación y fecha de inicio."
+
+msgid "Choose one of the allowed values."
+msgstr "Elige uno de los valores permitidos."
+
+msgid "Send either a location or use_default_location, not both."
+msgstr "Envía una ubicación o use_default_location, no ambas."
+
+msgid "The change must not be zero."
+msgstr "El cambio no puede ser cero."
+
+msgid "The date must be between {min_date} and {max_date}."
+msgstr "La fecha debe estar entre {min_date} y {max_date}."
+
+msgid "The end date cannot be before the start date."
+msgstr "La fecha de fin no puede ser anterior a la fecha de inicio."
+
+msgid "The filter %(param)s must be a date in the format YYYY-MM-DD."
+msgstr "El filtro %(param)s debe ser una fecha con el formato AAAA-MM-DD."
+
+msgid "The filter %(param)s must be one of: %(choices)s."
+msgstr "El filtro %(param)s debe ser uno de: %(choices)s."
+
+msgid "The organisation has no default location."
+msgstr "La organización no tiene una ubicación predeterminada."
+
+msgid "The received date cannot be before the ordered date."
+msgstr "La fecha de recepción no puede ser anterior a la fecha del pedido."
+
+msgid "The supplier part must belong to the selected supplier and item."
+msgstr "La referencia de proveedor debe corresponder al proveedor y al artículo seleccionados."
+
+msgid "This field can only be used when creating a record."
+msgstr "Este campo solo se puede usar al crear un registro."
+
+msgid "Use a date in the format YYYY-MM-DD."
+msgstr "Usa una fecha con el formato AAAA-MM-DD."
+
+msgid "date_from cannot be later than date_to."
+msgstr "date_from no puede ser posterior a date_to."
+msgid "This session was ended. Sign in again."
+msgstr "Esta sesión se cerró. Inicia sesión de nuevo."

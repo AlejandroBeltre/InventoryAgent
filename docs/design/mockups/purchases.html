@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Purchases</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var D = A.data, t = A.t, L = A.L, view = 'list', editId = null;
+  function ro() { return !A.ctx().canEdit; }
+  function fields() {
+    var d = ro();
+    return [
+      { name: 'item', label: 'field.item', type: 'select', req: true, disabled: d, opts: function () { return D.items.map(function (i) { return [i.id, i.sku + ' \u00B7 ' + i.name]; }); } },
+      { name: 'supplier', label: 'field.supplier', type: 'select', req: true, disabled: d, opts: function () { return D.suppliers.map(function (s) { return [s.id, s.name]; }); } },
+      { name: 'part', label: 'field.supplier_part', type: 'select', hint: 'hint.supplier_part', disabled: d, opts: function () { return D.parts.map(function (p) { return [p.id, D.itemById(p.itemId).sku + ' \u00B7 ' + D.supplierById(p.supplierId).name]; }); },
+        check: function (v, s) { var p = D.parts.filter(function (x) { return String(x.id) === s; })[0]; return p && (String(p.itemId) !== String(v.item) || String(p.supplierId) !== String(v.supplier)) ? ['val.part_mismatch'] : null; } },
+      { name: 'ordered', label: 'field.ordered_date', type: 'date', req: true, disabled: d },
+      { name: 'received', label: 'field.received_date', type: 'date', hint: 'hint.received_date', disabled: d, check: function (v, s) { return v.ordered && s < v.ordered ? ['val.received_before_ordered'] : null; } },
+      { name: 'qty', label: 'field.quantity', type: 'int', req: true, min: 1, hint: 'hint.quantity', disabled: d },
+      { name: 'cost', label: 'field.unit_cost', type: 'decimal', req: true, min: 0, hint: 'hint.unit_cost', disabled: d }
+    ];
+  }
+  function list(c) {
+    var base = c.empty ? [] : D.purchases, q = (L.filters.q || '').toLowerCase(), st = L.filters.status || '', f = L.filters.from || '', to = L.filters.to || '';
+    var head = '<div class="pagehead"><h1>' + t('purch.title') + '</h1>' + (c.canEdit ? A.btn(t('purch.new'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) : '') + '</div>' + A.readonlyNotice() + A.locationNote() + A.supportNote();
+    if (!base.length) return head + A.empty(t('purch.empty_title'), c.canEdit ? t('purch.empty_body') : t('common.empty_read_only'), c.canEdit ? A.btn(t('purch.new'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) + ' <a class="btn" href="import.html">' + A.icon('upload_file') + t('nav.import') + '</a>' : '');
+    var rows = base.filter(function (r) {
+      var i = D.itemById(r.itemId), s = D.supplierById(r.supplierId);
+      return (!q || (i.sku + ' ' + i.name + ' ' + s.name).toLowerCase().indexOf(q) >= 0) && (!st || (st === 'received') === !!r.received) && (!f || r.ordered >= f) && (!to || r.ordered <= to);
+    });
+    var any = q || st || f || to;
+    var tb = '<div class="toolbar">' + A.search('q', 'purch.search_placeholder') + A.filterSelect('status', 'common.filter_status', [['pending', t('purch.status_pending')], ['received', t('purch.status_received')]]) +
+      '<div class="field"><label for="flt-from">' + t('common.date_from') + '</label><input class="input" type="date" id="flt-from" data-filter="from" value="' + (f) + '"></div><div class="field"><label for="flt-to">' + t('common.date_to') + '</label><input class="input" type="date" id="flt-to" data-filter="to" value="' + (to) + '"></div>' +
+      (any ? A.clearBtn() : '') + '</div>';
+    var tbl = rows.length ? A.table({
+      id: 'purch', label: t('purch.title'), rows: rows, cols: [
+        { k: 'ordered', label: 'field.ordered_date', sort: true, html: function (r) { return A.date(r.ordered); } },
+        { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return A.esc(D.itemById(r.itemId).name); } },
+        { k: 'supplier', label: 'field.supplier', sort: true, val: function (r) { return D.supplierById(r.supplierId).name; }, html: function (r) { return A.esc(D.supplierById(r.supplierId).name); } },
+        { k: 'qty', label: 'field.quantity', sort: true, num: true, html: function (r) { return A.num(r.qty); } },
+        { k: 'cost', label: 'field.unit_cost', sort: true, num: true, html: function (r) { return A.money(r.cost); } },
+        { k: 'total', label: 'field.total', num: true, html: function (r) { return A.money(r.qty * r.cost); } },
+        { k: 'received', label: 'field.received_date', sort: true, val: function (r) { return r.received || '9999'; }, html: function (r) { return r.received ? A.date(r.received) : '\u2014'; } },
+        { k: 'status', label: 'field.status', sort: true, val: function (r) { return r.received ? 1 : 0; }, html: function (r) { return r.received ? A.pill('success', t('purch.status_received')) : A.pill('warning', t('purch.status_pending')); } },
+        { k: 'act', html: function (r) { var ed = t(c.canEdit ? 'common.edit' : 'common.view'); return '<div class="rowactions">' + A.iconBtn(c.canEdit ? 'edit' : 'visibility', ed + ': ' + D.itemById(r.itemId).name, { act: 'edit', short: ed, data: ' data-id="' + r.id + '"' }) + '</div>'; } }
+      ]
+    }) : '<p role="status">' + t('common.no_results') + '</p>';
+    return head + tb + tbl;
+  }
+  function form(c) {
+    return '<p class="crumb">' + A.btn(t('common.back'), { act: 'back', kind: 'quiet', icon: 'arrow_back' }) + '</p><h1>' + t(editId ? 'purch.edit_title' : 'purch.new') + '</h1>' + A.readonlyNotice() + A.locationNote() +
+      '<form data-form="purch" novalidate>' + A.formBlock(fields(), L.form) + (c.canEdit ? '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'back' }) + '</div>' : '') + '</form>';
+  }
+  function open(id) {
+    editId = id; view = 'form'; var r = id ? D.purchases.filter(function (x) { return x.id === id; })[0] : null;
+    A.resetForm(r ? { item: String(r.itemId), supplier: String(r.supplierId), ordered: r.ordered, received: r.received || '', qty: String(r.qty), cost: String(r.cost) } : {});
+    A.rerender('main');
+  }
+  A.init({
+    titleKey: 'purch.title', nav: 'purchases', render: function (c) { return view === 'form' ? form(c) : list(c); },
+    onAct: function (a, el, c) {
+      var id = +el.dataset.id;
+      if (a === 'new') open(null); else if (a === 'edit') open(id);
+      else if (a === 'clear') { L.filters = {}; A.rerender(); }
+      else if (a === 'back') { var go = function () { view = 'list'; A.resetForm(); A.rerender('main'); }; if (L.dirty && c.canEdit) A.confirm(t('dialog.unsaved_title'), t('dialog.unsaved_body'), t('dialog.discard'), go, true, t('dialog.keep_editing')); else go(); }
+    },
+    onSubmit: function () {
+      A.submit(fields(), L.form, function () {
+        var v = L.form, r = editId ? D.purchases.filter(function (x) { return x.id === editId; })[0] : { id: 100 + D.purchases.length };
+        r.itemId = +v.item; r.supplierId = +v.supplier; r.ordered = v.ordered; r.received = v.received || null; r.qty = +v.qty; r.cost = +v.cost; if (!editId) D.purchases.push(r);
+        view = 'list'; A.resetForm(); A.toast('common.saved'); A.rerender('main');
+      });
+    }
+  });
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,294 @@
+"""REST endpoints for items, suppliers, supplier parts and locations (FR-B1, FR-B5, FR-G1).
+
+Rules every view here follows:
+
+* Every viewset adds `TenantContextMixin` first, so the tenant comes from the authenticated user.
+  Querysets use the tenant-scoped default manager only.
+* Reads need Action.VIEW, writes need Action.EDIT_DATA (admin and buyer), through
+  `accounts.permissions.require`.
+* Items and suppliers are never deleted: they are deactivated by an update (`is_active`). A
+  supplier part may be deleted unless a purchase refers to it (409, code `in_use`).
+* Every successful mutation records ONE audit event in the same transaction. A refusal (a
+  validation error, a conflict, a permission) records nothing and writes nothing. An update that
+  changes nothing writes no event, because nothing was mutated.
+* Failures are {"code", "detail"} with a stable code; a unique-constraint race is a 400, never a
+  500.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, ClassVar, cast
+
+from accounts.permissions import require
+from accounts.roles import Action
+from audit.services import record_created, record_deleted, record_updated, snapshot
+from django.core.exceptions import ObjectDoesNotExist
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import IntegrityError, transaction
+from django.db.models import Model, ProtectedError
+from django.utils.translation import gettext_lazy as _
+from rest_framework import status, viewsets
+from rest_framework.permissions import SAFE_METHODS, BasePermission
+from rest_framework.renderers import JSONRenderer
+from rest_framework.request import Request
+from rest_framework.response import Response
+from tenants.api import TenantContextMixin
+
+from .api_errors import api_error
+from .filters import (
+    ORDERING_PARAM,
+    SEARCH_PARAM,
+    QueryFilter,
+    StrictOrderingFilter,
+    StrictSearchFilter,
+    parse_bool_param,
+    parse_id_param,
+)
+from .models import Item, Location, Supplier, SupplierPart
+from .pagination import CatalogPagination
+from .serializers import (
+    ItemSerializer,
+    LocationSerializer,
+    SupplierPartSerializer,
+    SupplierSerializer,
+)
+
+# Built once: `require()` creates a class, so doing it per request would make a new class each time.
+CAN_VIEW = require(Action.VIEW)
+CAN_EDIT_DATA = require(Action.EDIT_DATA)
+_READ_PERMISSIONS: tuple[BasePermission, ...] = (CAN_VIEW(),)
+_WRITE_PERMISSIONS: tuple[BasePermission, ...] = (CAN_EDIT_DATA(),)
+AUDIT_EXCLUDE = ("tenant",)  # the tenant is implied by the event itself
+
+
+class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
+    """Shared behaviour: permissions, strict list parameters, locked and audited writes."""
+
+    renderer_classes = [JSONRenderer]
+    # The DRF default is TenantRequired; this is the explicit read permission. Writes are
+    # switched to EDIT_DATA in get_permissions(): there is no per-method path that skips both.
+    permission_classes = [CAN_VIEW]
+    pagination_class = CatalogPagination
+    filter_backends = [StrictSearchFilter, StrictOrderingFilter]
+
+    search_fields: ClassVar[list[str]] = []
+    ordering_map: ClassVar[dict[str, str]] = {"id": "id"}
+    default_ordering: ClassVar[list[str]] = ["id"]
+    query_filters: ClassVar[dict[str, QueryFilter]] = {}
+    # Parameters a view parses itself in filter_queryset (so they are not 'unknown').
+    extra_params: ClassVar[tuple[str, ...]] = ()
+
+    def get_permissions(self) -> list[BasePermission]:
+        # The permission classes hold no per-request state, so shared instances are safe.
+        safe = self.request.method in SAFE_METHODS
+        return list(_READ_PERMISSIONS if safe else _WRITE_PERMISSIONS)
+
+    def filter_queryset(self, queryset: Any) -> Any:
+        for param, query_filter in self.query_filters.items():
+            raw = self.request.query_params.get(param)
+            if raw is not None:
+                queryset = queryset.filter(**{query_filter.lookup: query_filter.parse(param, raw)})
+        return super().filter_queryset(queryset)
+
+    def get_object(self, *, for_update: bool = False) -> Any:
+        """One row of the current tenant, by pk. List filters never apply to a detail request.
+
+        A missing row and another tenant's row are the same 404.
+        """
+        pk = str(self.kwargs["pk"])
+        if not re.fullmatch(r"[1-9][0-9]*", pk):
+            # "+1", " 1", "007" and non-ASCII digits all make int() succeed: one URL per object.
+            raise api_error(
+                "not_found", _("The object was not found."), status_code=status.HTTP_404_NOT_FOUND
+            )
+        queryset = self.get_queryset()
+        if for_update:
+            queryset = queryset.select_for_update(of=("self",))
+        try:
+            obj = queryset.get(pk=self.kwargs["pk"])
+        except (ObjectDoesNotExist, ValueError, TypeError, DjangoValidationError):
+            raise api_error(
+                "not_found", _("The object was not found."), status_code=status.HTTP_404_NOT_FOUND
+            ) from None
+        self.check_object_permissions(self.request, obj)
+        return obj
+
+    def _save(self, serializer: Any) -> Any:
+        """serializer.save() in a savepoint. A unique-constraint race becomes a 400.
+
+        Two requests can both pass validation and one then hits the database constraint. The
+        input is validated again on a fresh serializer: if that now reports the duplicate it is
+        raised as a normal validation error; any other IntegrityError is re-raised unchanged.
+        """
+        try:
+            with transaction.atomic():
+                return serializer.save()
+        except IntegrityError:
+            fresh = self.get_serializer(
+                serializer.instance, data=serializer.initial_data, partial=serializer.partial
+            )
+            fresh.is_valid(raise_exception=True)
+            raise
+
+
+class ListMixin(CatalogViewSet):
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        allowed = {
+            "page",
+            "page_size",
+            SEARCH_PARAM,
+            ORDERING_PARAM,
+            *self.query_filters,
+            *self.extra_params,
+        }
+        unknown = sorted(set(request.query_params) - allowed)
+        if unknown:
+            raise api_error(
+                "unknown_parameter",
+                _("Unknown query parameter: %(param)s.") % {"param": unknown[0]},
+                param=unknown[0],
+            )
+        queryset = self.filter_queryset(self.get_queryset())
+        page = self.paginate_queryset(queryset)
+        if page is None:
+            raise RuntimeError("CatalogPagination must paginate every list")
+        return self.get_paginated_response(self.get_serializer(page, many=True).data)
+
+
+class RetrieveMixin(CatalogViewSet):
+    def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        return Response(self.get_serializer(self.get_object()).data)
+
+
+class CreateMixin(CatalogViewSet):
+    def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        serializer = self.get_serializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            obj = self._save(serializer)
+            record_created(actor=cast(Any, request.user), obj=obj, exclude=AUDIT_EXCLUDE)
+        return Response(self.get_serializer(obj).data, status=status.HTTP_201_CREATED)
+
+
+class UpdateMixin(CatalogViewSet):
+    def update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        partial = bool(kwargs.pop("partial", False))
+        with transaction.atomic():
+            instance = self.get_object(for_update=True)
+            before = snapshot(instance, AUDIT_EXCLUDE)
+            serializer = self.get_serializer(instance, data=request.data, partial=partial)
+            serializer.is_valid(raise_exception=True)
+            obj = self._save(serializer)
+            if snapshot(obj, AUDIT_EXCLUDE) != before:
+                record_updated(
+                    actor=cast(Any, request.user), before=before, obj=obj, exclude=AUDIT_EXCLUDE
+                )
+        return Response(self.get_serializer(obj).data)
+
+    def partial_update(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        kwargs["partial"] = True
+        return self.update(request, *args, **kwargs)
+
+
+class DestroyMixin(CatalogViewSet):
+    def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        """Audited hard delete, refused with 409 `in_use` while a purchase refers to the row."""
+        with transaction.atomic():
+            obj: Model = self.get_object(for_update=True)
+            record_deleted(actor=cast(Any, request.user), obj=obj, exclude=AUDIT_EXCLUDE)
+            try:
+                obj.delete()
+            except ProtectedError:
+                # Leaving the atomic block by raising rolls the audit event back too.
+                raise api_error(
+                    "in_use",
+                    _("This object is used by other records and cannot be deleted."),
+                    status_code=status.HTTP_409_CONFLICT,
+                ) from None
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class ItemViewSet(
+    ListMixin,
+    RetrieveMixin,
+    CreateMixin,
+    UpdateMixin,
+):
+    """Items. No delete: deactivate with PATCH {"is_active": false}."""
+
+    serializer_class = ItemSerializer
+    search_fields = ["sku", "name"]
+    ordering_map = {
+        "id": "id",
+        "sku": "sku",
+        "name": "name",
+        "unit_of_measure": "unit_of_measure",
+        "pack_size": "pack_size",
+        "is_active": "is_active",
+    }
+    default_ordering = ["sku"]
+    query_filters = {"is_active": QueryFilter("is_active", parse_bool_param)}
+
+    def get_queryset(self) -> Any:
+        return Item.objects.all()
+
+
+class SupplierViewSet(
+    ListMixin,
+    RetrieveMixin,
+    CreateMixin,
+    UpdateMixin,
+):
+    """Suppliers. No delete: deactivate with PATCH {"is_active": false}."""
+
+    serializer_class = SupplierSerializer
+    search_fields = ["name"]
+    ordering_map = {"id": "id", "name": "name", "is_active": "is_active"}
+    default_ordering = ["name"]
+    query_filters = {"is_active": QueryFilter("is_active", parse_bool_param)}
+
+    def get_queryset(self) -> Any:
+        return Supplier.objects.all()
+
+
+class SupplierPartViewSet(
+    ListMixin,
+    RetrieveMixin,
+    CreateMixin,
+    UpdateMixin,
+    DestroyMixin,
+):
+    """Supplier parts. Deletable unless a purchase refers to the part (409 `in_use`)."""
+
+    serializer_class = SupplierPartSerializer
+    search_fields = ["item__sku", "item__name", "supplier__name"]
+    ordering_map = {
+        "id": "id",
+        "supplier_name": "supplier__name",
+        "item_sku": "item__sku",
+        "moq": "moq",
+        "pack_size": "pack_size",
+        "lead_time_days": "lead_time_days",
+        "unit_cost": "unit_cost",
+    }
+    default_ordering = ["item_sku", "supplier_name"]
+    query_filters = {
+        "supplier": QueryFilter("supplier_id", parse_id_param),
+        "item": QueryFilter("item_id", parse_id_param),
+    }
+
+    def get_queryset(self) -> Any:
+        return SupplierPart.objects.select_related("supplier", "item")
+
+
+class LocationViewSet(ListMixin):
+    """Locations, read only (one default location per tenant, FR-B5)."""
+
+    serializer_class = LocationSerializer
+    search_fields = ["code", "name"]
+    ordering_map = {"id": "id", "code": "code", "name": "name"}
+    default_ordering = ["code"]
+
+    def get_queryset(self) -> Any:
+        return Location.objects.all()

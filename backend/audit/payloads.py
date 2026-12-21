@@ -1,0 +1,96 @@
+"""The per-event-type payload allowlist for the platform audit log (S2-01).
+
+Required by the S2-17 security review as a hard gate for the first caller of
+`record_platform_event`: the platform log is irreversible (the application role cannot
+delete, backups keep everything), so a payload may only carry fields that were reviewed
+in advance. `record_platform_event` calls `enforce` and refuses, loudly:
+
+* an event type that is not listed here,
+* a payload whose keys are not EXACTLY the listed keys (an extra key, or a missing one),
+* a payload value that is not a plain scalar (str, int, bool) or None.
+
+Rules for adding an entry (security review required):
+
+* keys name ids, counts, booleans or short fixed vocabularies, never free text;
+* never a password, token, key, email address, name or any request-supplied string.
+  Who an event is about goes in the event's `target` (a saved model instance), not in
+  the payload; who did it goes in `actor`;
+* values are built server-side. Never put a request body or a model snapshot in a payload.
+
+Events about a user's tenant activity are written with `record_event` when the user has an
+active tenant (see accounts.audit_events), and with `record_platform_event` otherwise. The
+same table governs both, so a type means the same thing in either log.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from .exceptions import InvalidAuditEvent
+
+PAYLOAD_KEYS: dict[str, frozenset[str]] = {
+    # Created by the create_user management command (a platform operator action).
+    "user.created": frozenset({"user_id"}),
+    # Sign-in. `reason` is one of: invalid_credentials, user_inactive.
+    "auth.login_succeeded": frozenset(),
+    "auth.login_failed": frozenset({"reason"}),
+    "auth.account_locked": frozenset({"lockout_seconds"}),
+    "auth.logout": frozenset({"all_devices"}),
+    # A rotated or revoked refresh token was presented again; its family was revoked.
+    "auth.refresh_reuse_detected": frozenset(),
+    "auth.password_changed": frozenset(),
+    "auth.password_change_failed": frozenset(),
+    "auth.password_reset_requested": frozenset(),
+    "auth.password_reset_ignored": frozenset({"reason"}),
+    "auth.password_reset_email_failed": frozenset(),
+    "auth.password_reset_completed": frozenset(),
+    "auth.password_reset_rejected": frozenset({"reason"}),
+    # S2-02 MFA. Fixed vocabularies and counts only: never a secret, code or hash.
+    # `purpose`: verify | enroll. `method`: totp | recovery. `reason`: invalid_code |
+    # code_reused | invalid_password. `codes_issued` / `remaining` / `count`: integers.
+    "mfa.challenge_issued": frozenset({"purpose"}),
+    "mfa.enroll_started": frozenset(),
+    "mfa.enroll_confirmed": frozenset({"codes_issued"}),
+    "mfa.enroll_failed": frozenset({"reason"}),
+    "mfa.verify_succeeded": frozenset({"method"}),
+    "mfa.verify_failed": frozenset({"reason"}),
+    "mfa.recovery_code_used": frozenset({"remaining"}),
+    "mfa.recovery_codes_regenerated": frozenset({"codes_issued"}),
+    "mfa.disabled": frozenset(),
+    "mfa.step_up_succeeded": frozenset({"method"}),
+    "mfa.step_up_failed": frozenset({"reason"}),
+    "mfa.secrets_reencrypted": frozenset({"count"}),
+}
+
+# Event types exempt from the allowlist. EMPTY in production, always. It exists only so the
+# mechanics tests of the log itself (secret tripwire, size caps) can use throwaway types;
+# they patch it inside the test. A test pins that it is empty here and that no production
+# module assigns it.
+UNRESTRICTED_EVENT_TYPES: frozenset[str] = frozenset()
+
+_SCALARS = (str, int, bool)
+
+
+def expected_keys(event_type: str) -> frozenset[str]:
+    keys = PAYLOAD_KEYS.get(event_type)
+    if keys is None:
+        raise InvalidAuditEvent(f"event_type {event_type!r} has no entry in the payload allowlist.")
+    return keys
+
+
+def enforce(event_type: str, payload: Mapping[str, Any]) -> None:
+    """Raise InvalidAuditEvent unless `payload` is exactly what `event_type` allows."""
+    if event_type in UNRESTRICTED_EVENT_TYPES:
+        return
+    keys = expected_keys(event_type)
+    actual = set(payload)
+    if actual != keys:
+        extra, missing = sorted(actual - keys), sorted(keys - actual)
+        raise InvalidAuditEvent(
+            f"payload keys for {event_type!r} must be exactly {sorted(keys)}; "
+            f"unexpected={extra} missing={missing}."
+        )
+    for key, value in payload.items():
+        if value is not None and not isinstance(value, _SCALARS):
+            raise InvalidAuditEvent(f"payload value for {key!r} must be a plain scalar.")
