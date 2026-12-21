@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Import</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var D = A.data, t = A.t, L = A.L, S = A.S;
+  var ENT = ['items', 'suppliers', 'supplier_parts', 'sales', 'purchases', 'stock'];
+  /* Template headers are owned by the backend (S2-05). Inline here only so the mockup can download a template. */
+  var HEAD = {
+    en: { items: ['sku', 'name', 'unit_of_measure', 'pack_size', 'is_active'], suppliers: ['name', 'is_active'], supplier_parts: ['supplier', 'sku', 'moq', 'pack_size', 'lead_time_days', 'unit_cost'], sales: ['date', 'sku', 'quantity', 'unit_price'], purchases: ['supplier', 'sku', 'ordered_date', 'received_date', 'quantity', 'unit_cost'], stock: ['sku', 'as_of_date', 'on_hand', 'source', 'is_stockout'] },
+    es: { items: ['sku', 'nombre', 'unidad_de_medida', 'tamano_empaque', 'activo'], suppliers: ['nombre', 'activo'], supplier_parts: ['proveedor', 'sku', 'cantidad_minima', 'tamano_empaque', 'plazo_entrega_dias', 'costo_unitario'], sales: ['fecha', 'sku', 'cantidad', 'precio_unitario'], purchases: ['proveedor', 'sku', 'fecha_pedido', 'fecha_recepcion', 'cantidad', 'costo_unitario'], stock: ['sku', 'fecha_conteo', 'existencias', 'origen', 'es_quiebre'] }
+  };
+  var SAMPLE = { items: 'ARR-001,Arroz selecto 5 lb,bolsa,10,1', suppliers: 'Molinos del Cibao,1', supplier_parts: 'Molinos del Cibao,ARR-001,20,10,7,245.50', sales: '2026-12-01,ARR-001,12,310', purchases: 'Molinos del Cibao,ARR-001,2026-11-03,2026-11-10,200,245.50', stock: 'ARR-001,2026-12-18,140,count,0' };
+  var KEYS = { items: { key: 0, num: 3 }, suppliers: { key: 0, num: -1 }, supplier_parts: { key: 1, num: 2, sup: 0 }, sales: { key: 1, num: 2, date: 0 }, purchases: { key: 1, num: 4, date: 2, sup: 0, recv: 3 }, stock: { key: 0, num: 2, date: 1 } };
+  var SCEN = ['mixed', 'clean', 'all_invalid', 'large', 'too_large', 'wrong_type', 'missing_columns', 'unreadable', 'commit_failed'];
+  var W = { step: 1, entity: 'items', tpl: null, scenario: 'mixed', file: null, phase: 'idle', pct: 0, done: 0, total: 0, valid: 0, invalid: 0, errors: [], uploadErr: null, result: null, timer: null };
+  var LIMITS = { size: '10 MB', rows: 50000 };
+
+  function head(lang) { return HEAD[lang || W.tpl || S.lang][W.entity]; }
+  function makeErrors(n) {
+    var h = head(), k = KEYS[W.entity], out = [], codes = ['required', 'not_integer', 'negative', 'invalid_date', 'duplicate_in_file', 'below_min', 'unknown_item', 'unknown_supplier', 'already_exists', 'too_long', 'invalid_choice', 'received_before_ordered'];
+    var ok = codes.filter(function (c) {
+      if (c === 'invalid_date') return k.date != null; if (c === 'received_before_ordered') return k.recv != null;
+      if (c === 'unknown_item') return W.entity !== 'items' && W.entity !== 'suppliers'; if (c === 'unknown_supplier') return k.sup != null;
+      if (c === 'already_exists') return W.entity === 'items' || W.entity === 'suppliers'; if (c === 'not_integer' || c === 'negative' || c === 'below_min') return k.num >= 0; return true;
+    });
+    var col = { required: k.key, not_integer: k.num, negative: k.num, invalid_date: k.date, duplicate_in_file: k.key, below_min: k.num, unknown_item: k.key, unknown_supplier: k.sup, already_exists: k.key, too_long: W.entity === 'items' ? 1 : 0, invalid_choice: h.length - 1, received_before_ordered: k.recv };
+    var val = { required: '', not_integer: '12,5x', negative: '-4', invalid_date: '31/12/2026', duplicate_in_file: 'ARR-001', below_min: '0', unknown_item: 'ZZZ-999', unknown_supplier: 'Proveedor Fantasma', already_exists: 'ARR-001', too_long: 'x'.repeat(215), invalid_choice: 'maybe', received_before_ordered: '2026-11-01' };
+    for (var i = 0; i < n; i++) { var c = ok[i % ok.length]; out.push({ row: 6 + i * 9 + (i % 3), col: h[col[c]], value: val[c], code: c, other: 5 + i, min: c === 'below_min' ? 1 : null, max: 200 }); }
+    return out;
+  }
+  function reason(e) { return t('import.row.' + e.code, { min: e.min, other: e.other, max: e.max }); }
+  function errorsCsv() { return [[t('import.col_row'), t('import.col_column'), t('import.col_value'), t('import.col_reason')].join(',')].concat(W.errors.map(function (e) { return [e.row, e.col, '"' + String(e.value).replace(/"/g, '""') + '"', '"' + reason(e).replace(/"/g, '""') + '"'].join(','); })).join('\n'); }
+  function stop() { if (W.timer) { clearInterval(W.timer); W.timer = null; } }
+  function reset(full) { stop(); W.phase = 'idle'; W.pct = 0; W.file = null; W.uploadErr = null; W.result = null; W.errors = []; if (full) { W.step = 1; } }
+
+  function startFile(f) {
+    stop(); W.file = f; W.uploadErr = null; var sc = W.scenario;
+    if (!/\.(csv|xlsx)$/i.test(f.name)) sc = 'wrong_type'; else if (f.size > 10 * 1024 * 1024) sc = 'too_large';
+    var fail = { too_large: 'file_too_large', wrong_type: 'wrong_type', missing_columns: 'missing_columns', unreadable: 'unreadable' }[sc];
+    var large = sc === 'large'; W.phase = 'uploading'; W.pct = 0; W.done = 0; var tick = 0;
+    W.total = sc === 'large' ? 48000 : sc === 'all_invalid' ? 12 : 120;
+    A.rerender('choose');
+    W.timer = setInterval(function () {
+      tick++;
+      if (W.phase === 'uploading') { W.pct = Math.min(100, W.pct + (large ? 10 : 25)); if (W.pct >= 100) { if (fail) { stop(); W.phase = 'idle'; W.uploadErr = fail; } else { W.phase = 'checking'; W.done = 0; } } }
+      else if (W.phase === 'checking') { W.done = Math.min(W.total, W.done + Math.ceil(W.total / (large ? 20 : 4))); if (W.done >= W.total) { stop(); finishCheck(sc); return; } }
+      A.rerender();
+    }, large ? 500 : 350);
+  }
+  function finishCheck(sc) {
+    W.invalid = sc === 'clean' ? 0 : sc === 'all_invalid' ? 12 : 12; W.valid = W.total - W.invalid; W.errors = makeErrors(W.invalid); W.phase = 'review'; W.step = 3; A.rerender('main');
+  }
+  function commit() {
+    W.step = 4; W.phase = 'queued'; W.pct = 0; stop(); A.rerender('main');
+    W.timer = setInterval(function () {
+      if (W.phase === 'queued') { W.phase = 'running'; }
+      else { W.pct = Math.min(100, W.pct + 20); if (W.pct >= 100) { stop(); var f = W.scenario === 'commit_failed'; W.phase = 'done'; W.result = f ? 'failed' : W.invalid ? 'completed_with_rejections' : 'succeeded'; A.rerender('main'); return; } }
+      A.rerender();
+    }, 450);
+  }
+  function stepper() {
+    return '<ol class="stepper" aria-label="' + t('import.title') + '">' + [1, 2, 3, 4].map(function (n) { return '<li' + (n === W.step ? ' aria-current="step"' : '') + (n < W.step ? ' class="done"' : '') + '><span class="n" aria-hidden="true">' + (n < W.step ? '\u2713' : n) + '</span>' + t('import.step_' + n) + (n === W.step ? '<span class="sr-only"> (' + t('a11y.step_current') + ')</span>' : n < W.step ? '<span class="sr-only"> (' + t('a11y.step_done') + ')</span>' : '') + '</li>'; }).join('') + '</ol>';
+  }
+  function progress(label, pct) { return '<div role="progressbar" aria-label="' + t('a11y.progress') + '" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + pct + '"><progress max="100" value="' + pct + '" aria-hidden="true"></progress></div><p class="muted" aria-live="off">' + label + '</p>'; }
+  function step1() {
+    var tpl = W.tpl || S.lang;
+    return '<h2>' + t('import.entity_label') + '</h2><fieldset style="border:0;padding:0;margin:0 0 16px"><legend class="sr-only">' + t('import.entity_label') + '</legend>' + ENT.map(function (e) { return '<div class="check" style="margin-bottom:8px"><input type="radio" name="entity" id="ent-' + e + '" value="' + e + '" data-f="entity"' + (W.entity === e ? ' checked' : '') + '><label for="ent-' + e + '">' + t('import.entity.' + e) + '</label></div>'; }).join('') + '</fieldset>' +
+      '<h2>' + t('import.template_title') + '</h2><p>' + t('import.template_body') + '</p><div class="field"><label for="tpl">' + t('import.template_language') + '</label><select class="input" id="tpl" data-f="tpl"><option value="en"' + (tpl === 'en' ? ' selected' : '') + ' lang="en">English</option><option value="es"' + (tpl === 'es' ? ' selected' : '') + ' lang="es">Espa\u00F1ol</option></select></div>' +
+      '<div class="actions">' + A.btn(t('import.template_csv'), { act: 'tpl-csv', icon: 'download' }) + A.btn(t('import.template_xlsx'), { act: 'tpl-xlsx', icon: 'download' }) + '</div><div class="actions">' + A.btn(t('common.next'), { kind: 'primary', act: 'to2' }) + '<a class="btn" href="items.html">' + t('common.cancel') + '</a></div>';
+  }
+  function step2() {
+    var out = '<h2>' + t('import.upload_title') + ' \u00B7 ' + t('import.entity.' + W.entity) + '</h2>';
+    if (W.uploadErr) {
+      var p = { maxSize: LIMITS.size, maxRows: A.num(LIMITS.rows), columns: head().slice(0, 2).join(', ') };
+      out += A.banner('danger', t('import.err.' + W.uploadErr, p), '', { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: W.uploadErr }) + '</span></p>' });
+    }
+    if (W.phase === 'uploading') return out + '<p><strong>' + A.esc(W.file.name) + '</strong></p><p class="sr-only" role="status">' + t('common.loading') + '</p>' + progress(t('import.uploading', { name: A.esc(W.file.name), percent: W.pct }), W.pct) + '<p>' + A.btn(t('import.cancel_check'), { act: 'cancel', id: 'cancel' }) + '</p>';
+    if (W.phase === 'checking') return out + '<p><strong>' + A.esc(W.file.name) + '</strong></p><p class="sr-only" role="status">' + t('state.loading') + '</p>' + progress(t('import.checking', { done: A.num(W.done), total: A.num(W.total) }), Math.round(W.done / W.total * 100)) + (W.total > 1000 ? '<p class="hint">' + t('import.large_file_note') + '</p>' : '') + '<p>' + A.btn(t('import.cancel_check'), { act: 'cancel', id: 'cancel' }) + '</p>';
+    return out + '<div class="drop" id="drop"><p>' + t('import.drop_label') + '</p>' + A.btn(t('import.choose_file'), { kind: 'primary', act: 'choose', id: 'choose', icon: 'upload_file' }) + '<input type="file" id="file" hidden accept=".csv,.xlsx"><p class="hint">' + t('import.accepted', { maxSize: LIMITS.size, maxRows: A.num(LIMITS.rows) }) + '</p></div>' +
+      '<div class="actions">' + A.btn(t('common.back'), { act: 'to1', icon: 'arrow_back' }) + A.btn(t('mock.use_sample'), { act: 'sample', kind: 'quiet' }) + '</div>';
+  }
+  function step3() {
+    var out = '<h2>' + t('import.review_title') + '</h2><p>' + t('import.file_selected', { name: A.esc(W.file.name), size: A.num(Math.round(W.file.size / 1024)) + ' KB' }) + '</p>' +
+      '<div class="stats"><div class="stat"><b>' + A.num(W.total) + '</b>' + t('import.summary_total', { count: W.total }).replace(/^[\d.,\s]+/, '') + '</div><div class="stat"><b>' + A.num(W.valid) + '</b>' + t('import.summary_valid', { count: W.valid }).replace(/^[\d.,\s]+/, '') + '</div><div class="stat"><b>' + A.num(W.invalid) + '</b>' + t('import.summary_invalid', { count: W.invalid }).replace(/^[\d.,\s]+/, '') + '</div></div>';
+    out += A.banner(W.invalid ? 'warning' : 'success', W.invalid ? t('import.summary_invalid', { count: W.invalid }) : '', t('import.no_correction'), { role: 'status' });
+    if (W.invalid) out += '<h3>' + t('import.errors_title') + '</h3><p>' + A.btn(t('import.download_errors'), { act: 'dl-errors', icon: 'download' }) + '</p>' + A.table({ id: 'errs', label: t('import.errors_title'), rows: W.errors, cols: [
+      { k: 'row', label: 'import.col_row', sort: true, num: true }, { k: 'col', label: 'import.col_column', sort: true, html: function (e) { return '<span class="mono">' + A.esc(e.col) + '</span>'; } },
+      { k: 'value', label: 'import.col_value', html: function (e) { return e.value === '' ? '<span class="muted">\u2205</span>' : '<span class="mono">' + A.esc(String(e.value).slice(0, 24)) + (String(e.value).length > 24 ? '\u2026' : '') + '</span>'; } },
+      { k: 'reason', label: 'import.col_reason', html: function (e) { return A.badge('danger', reason(e)); } }] });
+    if (W.valid) out += '<h3 style="margin-top:24px">' + t('import.preview_title', { count: 3 }) + '</h3><div class="tablewrap" tabindex="0" role="region" aria-label="' + t('import.preview_title', { count: 3 }) + '"><table><thead><tr>' + head().map(function (h) { return '<th scope="col">' + A.esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' + [0, 1, 2].map(function () { return '<tr>' + SAMPLE[W.entity].split(',').map(function (c) { return '<td>' + A.esc(c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+    else out += A.banner('danger', '', t('import.no_valid'), { role: 'alert' });
+    return out + '<div class="actions">' + A.btn(t('import.commit', { count: W.valid }), { kind: 'primary', act: 'commit', write: true, disabled: !W.valid, id: 'commit' }) + A.btn(t('import.choose_other'), { act: 'other' }) + '</div>';
+  }
+  function step4() {
+    if (W.phase !== 'done') return '<h2>' + t('import.committing') + '</h2><p><span class="badge badge-info">' + t('import.status.' + (W.phase === 'queued' ? 'queued' : 'running')) + '</span></p><p class="sr-only" role="status">' + t('import.status.' + (W.phase === 'queued' ? 'queued' : 'running')) + '</p>' + progress(t('import.committing'), W.pct) + '<p class="hint">' + t('import.leave_note') + '</p>';
+    var r = W.result, ent = t('import.entity.' + W.entity), links = '<div class="actions"><a class="btn btn-primary" href="' + ({ items: 'items.html', purchases: 'purchases.html', stock: 'stock.html', sales: 'other.html#sales', suppliers: 'other.html#suppliers', supplier_parts: 'items.html' })[W.entity] + '">' + t('import.go_to_data', { entity: ent }) + '</a>' + A.btn(t('import.start_new'), { act: 'new', id: 'newimp' }) + '</div>';
+    if (r === 'failed') return A.banner('danger', t('import.result_failed'), t('import.result_failed_body'), { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'job_failed' }) + '</span> <span class="code">' + t('common.request_id', { id: 'req_51c07be2' }) + '</span></p>' }) + '<p>' + A.badge('danger', t('import.status.failed')) + '</p><div class="actions">' + A.btn(t('common.retry'), { kind: 'primary', act: 'commit', id: 'retry' }) + A.btn(t('import.start_new'), { act: 'new' }) + '</div>';
+    return A.banner(r === 'succeeded' ? 'success' : 'warning', t(r === 'succeeded' ? 'import.result_ok' : 'import.result_partial'), '', { role: 'status' }) + '<p>' + A.badge(r === 'succeeded' ? 'success' : 'warning', t('import.status.' + r)) + '</p><div class="stats"><div class="stat"><b>' + A.num(W.valid) + '</b>' + t('import.result_imported', { count: W.valid }).replace(/^[\d.,\s]+/, '') + '</div><div class="stat"><b>' + A.num(W.invalid) + '</b>' + t('import.result_rejected', { count: W.invalid }).replace(/^[\d.,\s]+/, '') + '</div></div>' +
+      (W.invalid ? '<p>' + A.btn(t('import.download_errors'), { act: 'dl-errors', icon: 'download' }) + '</p>' : '') + links;
+  }
+  function recent() {
+    var rows = S.state === 'empty' ? [] : D.imports;
+    if (!rows.length) return '<h2 style="margin-top:32px">' + t('import.recent_title') + '</h2><p class="muted">' + t('import.recent_empty') + '</p>';
+    var failed = rows[0].status === 'failed' ? A.banner('danger', t('banner.failed_job_title'), t('banner.failed_job_body', { file: A.esc(rows[0].file) }), { role: 'alert', extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: rows[0].code }) + '</span></p>' }) : '';
+    return '<h2 style="margin-top:32px">' + t('import.recent_title') + '</h2>' + failed + '<div class="tablewrap" tabindex="0" role="region" aria-label="' + t('import.recent_title') + '"><table><thead><tr><th scope="col">' + t('import.col_when') + '</th><th scope="col">' + t('import.col_data') + '</th><th scope="col">' + t('import.col_file') + '</th><th scope="col">' + t('import.col_status') + '</th><th scope="col" class="num">' + t('import.col_imported') + '</th><th scope="col" class="num">' + t('import.col_rejected') + '</th></tr></thead><tbody>' +
+      rows.map(function (r) { var k = r.status === 'failed' ? 'danger' : r.status === 'succeeded' ? 'success' : 'warning'; return '<tr><td>' + A.date(r.when) + '</td><td>' + t('import.entity.' + r.entity) + '</td><td class="mono">' + A.esc(r.file) + '</td><td>' + A.badge(k, t('import.status.' + r.status)) + '</td><td class="num">' + A.num(r.imported) + '</td><td class="num">' + A.num(r.rejected) + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  }
+  function render() {
+    var body = [step1, step2, step3, step4][W.step - 1]();
+    return '<h1>' + t('import.title') + '</h1>' + stepper() + '<div class="card">' + body + '</div>' + recent();
+  }
+  function views() {
+    return '<nav class="mockviews" aria-label="' + t('mock.scenario') + '"><strong>' + t('mock.scenario') + ':</strong>' + SCEN.map(function (s) { return '<button type="button" class="btn btn-sm' + (W.scenario === s ? ' btn-primary' : '') + '" data-act="scen" data-v="' + s + '" aria-pressed="' + (W.scenario === s) + '">' + s + '</button>'; }).join('') + '</nav>';
+  }
+  A.init({
+    titleKey: 'import.title', nav: 'import', needs: 'edit', views: views, render: render,
+    onField: function (n) { if (n === 'entity') W.entity = L.form.entity; if (n === 'tpl') W.tpl = L.form.tpl; },
+    onAct: function (a, el) {
+      if (a === 'scen') { W.scenario = el.dataset.v; A.rerender(); }
+      else if (a === 'tpl-csv') { var h = head(); A.download(W.entity + '_template_' + (W.tpl || S.lang) + '.csv', h.join(',') + '\n' + SAMPLE[W.entity]); }
+      else if (a === 'tpl-xlsx') A.toast('mock.excel_note');
+      else if (a === 'to1') { reset(true); A.rerender('main'); }
+      else if (a === 'to2') { W.step = 2; A.rerender('main'); }
+      else if (a === 'choose') document.getElementById('file').click();
+      else if (a === 'sample') startFile({ name: W.scenario === 'wrong_type' ? 'datos.pdf' : W.scenario === 'large' ? 'ventas_2024_2026.csv' : W.entity + '_muestra.csv', size: W.scenario === 'too_large' ? 12 * 1024 * 1024 : W.scenario === 'large' ? 9.4 * 1024 * 1024 : 184 * 1024 });
+      else if (a === 'cancel') { reset(false); A.rerender('choose'); }
+      else if (a === 'other') { reset(false); W.step = 2; A.rerender('choose'); }
+      else if (a === 'dl-errors') A.download(W.entity + '_errors.csv', errorsCsv());
+      else if (a === 'commit') commit();
+      else if (a === 'new') { reset(true); A.rerender('main'); }
+    },
+    bind: function (main) {
+      var f = main.querySelector('#file'), dz = main.querySelector('#drop');
+      if (f) f.addEventListener('change', function () { if (f.files[0]) startFile({ name: f.files[0].name, size: f.files[0].size }); });
+      if (dz) {
+        ['dragenter', 'dragover'].forEach(function (n) { dz.addEventListener(n, function (e) { e.preventDefault(); dz.classList.add('over'); }); });
+        ['dragleave', 'drop'].forEach(function (n) { dz.addEventListener(n, function (e) { e.preventDefault(); dz.classList.remove('over'); if (n === 'drop' && e.dataTransfer.files[0]) startFile({ name: e.dataTransfer.files[0].name, size: e.dataTransfer.files[0].size }); }); });
+      }
+    }
+  });
+}());
+</script>
+</body>
+</html>

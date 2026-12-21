@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brand</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var t = A.t, B = A.brand, S = A.S;
+  var LIGHT = { ink: '#121722', accent: '#A8781F', primary: '#2547C0', onPrimary: '#FFFFFF' };
+  var DARK = { ink: '#E8EBF2', accent: '#E0B25A', primary: '#7B9BFF', onPrimary: '#0B1330' };
+  function mono(c, bg) { return { mono: true, ink: c, bg: bg }; }
+  function box(cls, inner) { return '<div class="brandbox ' + cls + '">' + inner + '</div>'; }
+  function concept(k) {
+    var name = t('app.name'), sel = S.logo === k;
+    return '<section class="card" style="margin-bottom:16px" aria-labelledby="c-' + k + '"><h2 id="c-' + k + '">' + t('mock.concept_' + k) + (sel ? ' \u2713' : '') + '</h2>' +
+      '<div class="stats">' +
+      '<div class="stat"><p class="muted">' + t('mock.on_light') + '</p>' + box('on-light', B.lockup(k, name, LIGHT)) + '</div>' +
+      '<div class="stat"><p class="muted">' + t('mock.on_dark') + '</p>' + box('on-dark', B.lockup(k, name, DARK)) + '</div></div>' +
+      '<div class="stats">' +
+      '<div class="stat"><p class="muted">' + t('mock.mono_light') + '</p>' + box('on-light', B.lockup(k, name, mono('#121722', '#FFFFFF'))) + '</div>' +
+      '<div class="stat"><p class="muted">' + t('mock.mono_dark') + '</p>' + box('on-dark', B.lockup(k, name, mono('#E8EBF2', '#121722'))) + '</div></div>' +
+      '<p class="muted">' + t('mock.sizes') + '</p><div class="sizes">' + box('on-light', '<div class="sizes">' + [16, 24, 32, 48].map(function (s) { return B.symbol(k, Object.assign({ size: s }, LIGHT)); }).join('') + '</div>') + box('on-dark', '<div class="sizes">' + [16, 24, 32, 48].map(function (s) { return B.symbol(k, Object.assign({ size: s }, DARK)); }).join('') + '</div>') + '</div>' +
+      '<div class="actions">' + A.btn(t('mock.logo') + ': ' + t('mock.concept_' + k), { act: 'logo', kind: sel ? 'primary' : '', data: ' data-k="' + k + '" aria-pressed="' + sel + '"' }) + '</div></section>';
+  }
+  function render() {
+    var order = [S.logo === 'a' ? 'a' : 'a', 'b', 'c'];
+    return '<h1>' + t('mock.brand') + '</h1><p>' + t('mock.why') + '</p>' +
+      '<h2>' + t('mock.in_app') + '</h2><div class="card" style="padding:0;overflow:hidden"><div class="topbar">' + A.brandMark() + '<span class="tenant">Distribuidora Costa Norte</span><span class="spacer"></span>' + A.langSwitch() + '</div></div>' +
+      '<h2 style="margin-top:24px">' + t('mock.in_login') + '</h2><div class="card authcard"><div class="authtop"><span class="brand">' + A.brandMark() + '</span></div><h3>' + t('auth.login_title') + '</h3><div class="actions authcenter">' + A.btn(t('auth.submit'), { kind: 'primary' }) + '</div></div>' +
+      '<div style="margin-top:24px">' + order.map(concept).join('') + '</div>';
+  }
+  A.init({
+    titleKey: 'mock.brand', nav: '', states: ['default'], render: render,
+    onAct: function (a, el) { if (a === 'logo') { S.logo = el.dataset.k; window.P.set('logo', S.logo); var ic = document.querySelector('link[rel="icon"]'); if (ic) ic.href = B.favicon(S.logo); A.rerender('main'); } }
+  });
+}());
+</script>
+</body>
+</html>
