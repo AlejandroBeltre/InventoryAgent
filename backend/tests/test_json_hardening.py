@@ -12,6 +12,7 @@ import pytest
 from accounts.parsers import BodyTooLarge, JsonTooDeep, StrictJSONParser, check_depth
 from django.conf import settings
 from django.urls import URLPattern, URLResolver, get_resolver, reverse
+from rest_framework.exceptions import ParseError
 from rest_framework.test import APIClient
 from rest_framework.views import APIView
 
@@ -308,31 +309,150 @@ def test_good_limits_and_django_cap_consistency() -> None:
 # ---- every view uses the project parser -------------------------------------------------------
 
 
-def _views() -> list[type[APIView]]:
-    found: list[type[APIView]] = []
+NON_DRF_ALLOWED = {"health"}  # GET only, reads no body
 
-    def walk(patterns: list[Any]) -> None:
-        for p in patterns:
-            if isinstance(p, URLResolver):
-                walk(p.url_patterns)
-            elif isinstance(p, URLPattern):
-                cls = getattr(p.callback, "cls", None)
-                if cls is not None and issubclass(cls, APIView):
-                    found.append(cls)
 
-    walk(get_resolver().url_patterns)
-    return found
+def parser_violations(patterns: list[Any], prefix: str = "") -> tuple[list[str], list[str]]:
+    """(listed views, violations). Looks past the class: initkwargs, actions, get_parsers."""
+    listed: list[str] = []
+    bad: list[str] = []
+    for p in patterns:
+        if isinstance(p, URLResolver):
+            sub_listed, sub_bad = parser_violations(p.url_patterns, prefix + str(p.pattern))
+            listed += sub_listed
+            bad += sub_bad
+            continue
+        assert isinstance(p, URLPattern)
+        route = prefix + str(p.pattern)
+        cls = getattr(p.callback, "cls", None)
+        if cls is None or not issubclass(cls, APIView):
+            if getattr(p.callback, "__name__", "") not in NON_DRF_ALLOWED:
+                bad.append(f"{route}: not a DRF view")
+            continue
+        listed.append(route)
+        if cls.parser_classes != [StrictJSONParser]:
+            bad.append(f"{route}: parser_classes differ")
+        if "parser_classes" in vars(cls):
+            bad.append(f"{route}: class overrides parser_classes")
+        if getattr(p.callback, "initkwargs", {}).get("parser_classes"):
+            bad.append(f"{route}: as_view/initkwargs parser_classes")
+        for klass in cls.__mro__:
+            if (
+                klass is not APIView
+                and "get_parsers" in vars(klass)
+                and klass.__module__ != ("rest_framework.views")
+            ):
+                bad.append(f"{route}: overrides get_parsers")
+                break
+        for name in dir(cls):
+            method = getattr(cls, name, None)
+            if callable(method) and "parser_classes" in getattr(method, "kwargs", {}):
+                bad.append(f"{route}: action {name} sets parser_classes")
+    return listed, bad
 
 
 def test_every_drf_view_uses_the_project_parser_and_none_overrides_it() -> None:
     assert settings.REST_FRAMEWORK["DEFAULT_PARSER_CLASSES"] == [
         "accounts.parsers.StrictJSONParser"
     ]
-    views = _views()
-    assert len(views) >= 7
-    for view in views:
-        assert view.parser_classes == [StrictJSONParser], view.__name__
-        assert "parser_classes" not in vars(view), view.__name__
+    listed, bad = parser_violations(get_resolver().url_patterns)
+    assert bad == []
+    assert len(listed) >= 7
+    assert any("items" in r for r in listed) and any("locations" in r for r in listed)
+    assert any("login" in r for r in listed)
+
+
+def test_the_parser_meta_check_catches_views_that_slip_past_a_class_check() -> None:
+    from django.http import HttpResponse
+    from django.urls import path
+    from rest_framework.decorators import action
+    from rest_framework.parsers import JSONParser
+    from rest_framework.response import Response
+    from rest_framework.viewsets import ViewSet
+
+    class Plain(APIView):
+        pass
+
+    class ClassOverride(APIView):
+        parser_classes = [JSONParser]
+
+    class GetParsers(APIView):
+        def get_parsers(self) -> list[Any]:
+            return [JSONParser()]
+
+    class WithAction(ViewSet):
+        @action(detail=False, methods=["post"], parser_classes=[JSONParser])
+        def upload(self, request: Any) -> Response:
+            return Response()
+
+    def plain_function(request: Any) -> HttpResponse:
+        return HttpResponse()
+
+    assert parser_violations([path("ok", Plain.as_view())])[1] == []
+    bad_cases = {
+        "class": path("a", ClassOverride.as_view()),
+        "initkwargs": path("b", Plain.as_view(parser_classes=[JSONParser])),
+        "get_parsers": path("c", GetParsers.as_view()),
+        "action": path("d", WithAction.as_view({"post": "upload"})),
+        "function": path("e", plain_function),
+    }
+    for label, pattern in bad_cases.items():
+        assert parser_violations([pattern])[1], label
+
+
+# ---- memory and time stay bounded (S2-19 F1) --------------------------------------------------
+
+
+def _peak(text: str) -> tuple[int, float]:
+    import tracemalloc
+
+    tracemalloc.start()
+    started = time.monotonic()
+    try:
+        check_depth(text, DEPTH)
+    except ParseError:
+        pass
+    elapsed = time.monotonic() - started
+    _, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    return peak, elapsed
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '"' + "\\n" * 500_000 + '"',  # escape-heavy string, valid
+        '"' + "\\n" * 500_000,  # escape-heavy, unterminated
+        '"' + "\\\\" * 500_000 + '"',
+        "[]" * 500_000,  # many small tokens
+        '""' * 500_000,
+        '"a",' * 200_000,
+    ],
+)
+def test_the_depth_scan_has_bounded_memory_and_time(text: str) -> None:
+    body = len(text.encode())
+    assert body <= 1_100_000
+    peak, elapsed = _peak(text)
+    assert peak < 4 * body, peak
+    assert elapsed < 3, elapsed
+
+
+def test_scan_agrees_with_json_loads_on_small_fuzz() -> None:
+    rng = random.Random(7)  # noqa: S311 - test data
+    for _ in range(20000):
+        text = "".join(rng.choice('[]{}"\\a,: ') for _ in range(rng.randint(0, 14)))
+        try:
+            check_depth(text, 3)
+            scan_ok = True
+        except ParseError:
+            scan_ok = False
+        try:
+            json.loads(text)
+        except (ValueError, RecursionError):
+            continue
+        # Valid JSON: the scan may refuse only when it really nests deeper than 3.
+        if not scan_ok:
+            assert text.count("[") + text.count("{") > 3, text
 
 
 def test_error_bodies_never_echo_the_request() -> None:
@@ -344,3 +464,40 @@ def test_error_bodies_never_echo_the_request() -> None:
         b"\xff" + marker,
     ):
         assert marker not in send(APIClient(), "login", body).content
+
+
+# ---- catalog endpoints (S2-03) ----------------------------------------------------------------
+
+CATALOG_LISTS = ["catalog:item-list", "catalog:supplier-list", "catalog:supplierpart-list"]
+
+
+@pytest.mark.parametrize("route", CATALOG_LISTS)
+@pytest.mark.parametrize(("label", "body", "status", "code"), REPRODUCERS)
+def test_catalog_writes_refuse_hostile_bodies(
+    world: World, route: str, label: str, body: bytes, status: int, code: str
+) -> None:
+    client = bearer(login("admin-a@example.com").json()["access_token"])
+    url = reverse(route)
+    started = time.monotonic()
+    created = _raw(client).generic("POST", url, body, content_type=JSON)
+    assert_clean(created, status, code)
+    assert time.monotonic() - started < 5, label
+    for method in ("PUT", "PATCH"):
+        detail = _raw(client).generic(
+            method,
+            reverse(route.replace("-list", "-detail"), args=[999999]),
+            body,
+            content_type=JSON,
+        )
+        assert detail.status_code < 500, (method, label)
+        assert detail.status_code in (400, 404, 413), (method, label, detail.status_code)
+
+
+def test_catalog_lists_with_hostile_queries_and_bodies_are_not_5xx(world: World) -> None:
+    client = bearer(login("admin-a@example.com").json()["access_token"])
+    for route in [*CATALOG_LISTS, "catalog:location-list"]:
+        url = reverse(route)
+        assert client.get(url).status_code == 200
+        assert client.get(url + "?a[b][c]=" + "[" * 2000).status_code < 500
+        hostile = _raw(client).generic("GET", url, b"[" * 100000, content_type=JSON)
+        assert hostile.status_code < 500
