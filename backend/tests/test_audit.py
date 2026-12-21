@@ -702,6 +702,7 @@ PROD_ENV = {
     "FRONTEND_BASE_URL": "https://app.example.test",
     "AUTH_ALLOWED_ORIGINS": "https://app.example.test",
     "AUTH_TRUSTED_PROXY_COUNT": "1",
+    "MFA_ENCRYPTION_KEY": "fsPmMu9mPc_V7SE_9SknIYIp9z3MWRfiQZUcR-891cM=",
 }
 
 
