@@ -3,8 +3,9 @@
 The `.po` files are the source of truth (translators edit them); the `.mo` files are
 committed so no build step needs `msgfmt`. `python -m tests.i18n_tools` recompiles every
 `locale/*/LC_MESSAGES/django.po`; a test fails if a committed `.mo` is stale.
-Supports what the catalogues use: msgid/msgstr, multi-line strings, \\n \\t \\" \\\\ escapes,
-`#` comments and the header entry. No plural forms, no msgctxt (refused loudly).
+Supports what the catalogues use: msgid/msgstr, plural entries (msgid_plural, msgstr[N]),
+multi-line strings, \\n \\t \\" \\\\ escapes, `#` comments and the header entry. No msgctxt
+(refused loudly).
 """
 
 from __future__ import annotations
@@ -36,34 +37,56 @@ def _unquote(raw: str) -> str:
 
 
 def parse_po(text: str) -> dict[str, str]:
-    """{msgid: msgstr} including the header entry under the empty msgid."""
+    """{msgid: msgstr} including the header entry under the empty msgid.
+
+    A plural entry (msgid, msgid_plural, msgstr[0], msgstr[1]) is stored the way the .mo format
+    stores it: the key is "singular\\0plural" and the value "form0\\0form1".
+    """
     entries: dict[str, str] = {}
     current: str | None = None
     ids: list[str] = []
-    strs: list[str] = []
+    plural_ids: list[str] = []
+    strs: list[list[str]] = []
 
     def flush() -> None:
-        nonlocal ids, strs
+        nonlocal ids, plural_ids, strs
         if ids or strs:
-            entries["".join(ids)] = "".join(strs)
-        ids, strs = [], []
+            key = "".join(ids)
+            if plural_ids:
+                key += "\0" + "".join(plural_ids)
+            entries[key] = "\0".join("".join(form) for form in strs) if strs else ""
+        ids, plural_ids, strs = [], [], []
 
     for line in text.splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
-        if line.startswith(("msgctxt", "msgid_plural", "msgstr[")):
+        if line.startswith("msgctxt"):
             raise ValueError(f"unsupported entry: {line[:30]}")
-        if line.startswith("msgid "):
-            if current == "msgstr":
+        if line.startswith("msgid_plural "):
+            current = "msgid_plural"
+            plural_ids.append(_unquote(line[13:]))
+        elif line.startswith("msgid "):
+            if current in ("msgstr", "msgstr[]"):
                 flush()
             current = "msgid"
             ids.append(_unquote(line[6:]))
+        elif line.startswith("msgstr["):
+            match = re.fullmatch(r"msgstr\[(\d+)\] (.*)", line)
+            if match is None or int(match.group(1)) != len(strs):
+                raise ValueError(f"plural forms must be in order: {line[:30]}")
+            current = "msgstr[]"
+            strs.append([_unquote(match.group(2))])
         elif line.startswith("msgstr "):
             current = "msgstr"
-            strs.append(_unquote(line[7:]))
+            strs.append([_unquote(line[7:])])
         elif line.startswith('"'):
-            (ids if current == "msgid" else strs).append(_unquote(line))
+            if current == "msgid":
+                ids.append(_unquote(line))
+            elif current == "msgid_plural":
+                plural_ids.append(_unquote(line))
+            else:
+                strs[-1].append(_unquote(line))
         else:
             raise ValueError(f"cannot parse: {line[:40]}")
     flush()

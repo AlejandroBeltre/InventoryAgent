@@ -1,3 +1,4 @@
+from django.urls import path
 from rest_framework.routers import SimpleRouter
 
 from . import views
@@ -10,4 +11,4 @@ router.register("suppliers", views.SupplierViewSet, basename="supplier")
 router.register("supplier-parts", views.SupplierPartViewSet, basename="supplierpart")
 router.register("locations", views.LocationViewSet, basename="location")
 
-urlpatterns = router.urls
+urlpatterns = [*router.urls, path("units/", views.UnitListView.as_view(), name="unit-list")]

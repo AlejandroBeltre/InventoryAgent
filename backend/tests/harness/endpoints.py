@@ -13,6 +13,7 @@ from typing import Any
 
 from accounts import mfa_views
 from accounts import views as auth_views
+from catalog import views as catalog_views
 from catalog.models import Item, Location, Supplier, SupplierPart
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from tenants.context import tenant_context
@@ -83,8 +84,9 @@ ALLOWLIST.allow(
 # page_size_param/max_page_size for the page-boundary differential (S2-13 review F1).
 
 _NO_DELETE = (
-    "Items and suppliers are never deleted; they are deactivated with PATCH is_active=false "
-    "(FR-B1), so DELETE is not routed (405)."
+    "Items, suppliers and supplier parts are never deleted (owner policy 2026-12-21: soft "
+    "deletes only); they are deactivated with PATCH is_active=false (FR-B1), so DELETE is not "
+    "routed (405)."
 )
 
 
@@ -101,7 +103,7 @@ def _seed_item(tenant: Tenant) -> Item:
     item: Item = Item.objects.create(
         sku=f"SKU-{tenant.slug}-{token}",
         name=f"secret-item-{tenant.slug}-{token}",
-        unit_of_measure="ea",
+        stock_unit="unit",
     )
     return item
 
@@ -117,6 +119,7 @@ def _seed_part(tenant: Tenant) -> SupplierPart:
         item=_seed_item(tenant),
         moq=2,
         pack_size=2,
+        pack_unit="box",
         lead_time_days=7,
         unit_cost="1.2500",
     )
@@ -136,8 +139,9 @@ def _item_payload(_: Any) -> dict[str, Any]:
     return {
         "sku": f"NEW-{token}",
         "name": f"new item {token}",
-        "unit_of_measure": "ea",
-        "pack_size": 6,
+        "stock_unit": "bag",
+        "net_content_quantity": "5.000",
+        "net_content_unit": "lb",
         "is_active": True,
     }
 
@@ -152,6 +156,7 @@ def _part_body(supplier_id: int, item_id: int) -> dict[str, Any]:
         "item": item_id,
         "moq": 3,
         "pack_size": 4,
+        "pack_unit": "box",
         "lead_time_days": 5,
         "unit_cost": "2.5000",
     }
@@ -257,7 +262,18 @@ REGISTRY.register(
         foreign_fk_payload=_part_payload_naming_victims_rows,
         missing_fk_payload=_part_payload_missing_ids,
         also_snapshot=(Item, Supplier),
+        deletable=False,
+        not_deletable_reason=_NO_DELETE,
     )
+)
+ALLOWLIST.allow(
+    "catalog:unit-list",
+    "Shared reference data: the controlled list of units of measure is defined in code "
+    "(catalog/units.py) and is identical for every tenant. It reads and writes no tenant-owned "
+    "model, so the cross-tenant scenarios have nothing to seed or compare. It needs a signed-in "
+    "member with Action.VIEW (pinned in tests/test_catalog_units.py, which also checks that the "
+    "body does not change with the tenant and that no write method is routed).",
+    view=catalog_views.UnitListView,
 )
 REGISTRY.register(
     Endpoint(

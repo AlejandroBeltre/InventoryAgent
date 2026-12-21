@@ -1,7 +1,8 @@
 """Serializers for items, suppliers, supplier parts and locations (FR-B1, FR-B5).
 
-Rules are the model rules (pack size and MOQ >= 1, lead time >= 0, unit cost a non-negative
-Decimal), checked here for a clean 400 and again by the model validators and the database
+Units come from the controlled list in units.py (codes, case-sensitive). Rules are the model
+rules (pack size and MOQ >= 1, lead time >= 0, unit cost a non-negative Decimal, net content both
+or neither), checked here for a clean 400 and again by the model validators and the database
 CheckConstraints. Nothing is corrected silently: text is not trimmed, JSON floats are refused for
 money, booleans and integers must have the right JSON type, unknown fields are refused. A related
 id of another tenant is indistinguishable from an id that does not exist.
@@ -20,7 +21,21 @@ from rest_framework.exceptions import ErrorDetail
 from rest_framework.fields import empty
 from tenants.models import TenantOwnedModel
 
-from .models import Item, Location, Supplier, SupplierPart
+from .models import (
+    NET_CONTENT_DECIMAL_PLACES,
+    NET_CONTENT_MAX_DIGITS,
+    Item,
+    Location,
+    Supplier,
+    SupplierPart,
+)
+from .units import (
+    ALL_CODES,
+    NET_CONTENT_CODES,
+    PACKAGING_CODES,
+    net_content_label,
+)
+from .units import pack_label as render_pack_label
 
 # Unicode bidirectional marks, embeddings, overrides and isolates (they can reorder what a
 # person reads on screen or in an export). Category Cc (C0 and C1 controls) is refused too.
@@ -123,6 +138,36 @@ class StrictDecimalField(serializers.DecimalField):
         return super().to_internal_value(data)
 
 
+class UnitCodeField(serializers.Field):  # type: ignore[type-arg]
+    """One code of the controlled unit list, exactly as written (lowercase, case-sensitive).
+
+    Anything else is refused with the code `invalid_choice`; the message lists the valid codes
+    and does not echo what was sent.
+    """
+
+    default_error_messages = {"invalid_type": _("A text value is required.")}
+
+    def __init__(self, codes: tuple[str, ...], **kwargs: Any) -> None:
+        self.codes = codes
+        super().__init__(**kwargs)
+
+    def to_internal_value(self, data: Any) -> str:
+        if not isinstance(data, str):
+            self.fail("invalid_type")
+        if data not in self.codes:
+            raise serializers.ValidationError(
+                _error(
+                    _("This is not an allowed unit. Allowed codes: %(codes)s.")
+                    % {"codes": ", ".join(self.codes)},
+                    "invalid_choice",
+                )
+            )
+        return data
+
+    def to_representation(self, value: Any) -> str:
+        return str(value)
+
+
 class TenantRelatedField(serializers.PrimaryKeyRelatedField):  # type: ignore[type-arg]
     """A foreign key whose choices are the CURRENT tenant's rows only.
 
@@ -173,14 +218,36 @@ class StrictFieldsSerializer(serializers.ModelSerializer):  # type: ignore[type-
 class ItemSerializer(StrictFieldsSerializer):
     sku = StrictCharField(max_length=100)
     name = StrictCharField(max_length=200)
-    unit_of_measure = StrictCharField(max_length=20)
-    pack_size = StrictIntegerField(min_value=1, max_value=INT_MAX, required=False)
+    stock_unit = UnitCodeField(codes=ALL_CODES)
+    net_content_quantity = StrictDecimalField(
+        max_digits=NET_CONTENT_MAX_DIGITS,
+        decimal_places=NET_CONTENT_DECIMAL_PLACES,
+        min_value=Decimal("0.001"),
+        required=False,
+        allow_null=True,
+    )
+    net_content_unit = UnitCodeField(codes=NET_CONTENT_CODES, required=False, allow_null=True)
+    net_content_label = serializers.SerializerMethodField()
     is_active = StrictBooleanField(required=False)
 
     class Meta:
         model = Item
-        fields = ["id", "sku", "name", "unit_of_measure", "pack_size", "is_active"]
+        fields = [
+            "id",
+            "sku",
+            "name",
+            "stock_unit",
+            "net_content_quantity",
+            "net_content_unit",
+            "net_content_label",
+            "is_active",
+        ]
         read_only_fields = ["id"]
+
+    def get_net_content_label(self, obj: Item) -> str | None:
+        if obj.net_content_quantity is None or obj.net_content_unit is None:
+            return None
+        return net_content_label(obj.net_content_quantity, obj.net_content_unit)
 
     def validate_sku(self, value: str) -> str:
         taken = Item.objects.filter(sku=value)
@@ -189,6 +256,30 @@ class ItemSerializer(StrictFieldsSerializer):
         if taken.exists():
             raise serializers.ValidationError(_("An item with this SKU already exists."), "unique")
         return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        # Both or neither, judged on the values the row will have after this request.
+        names = ("net_content_quantity", "net_content_unit")
+        quantity = attrs.get("net_content_quantity")
+        unit = attrs.get("net_content_unit")
+        if self.instance is not None:
+            if "net_content_quantity" not in attrs:
+                quantity = self.instance.net_content_quantity
+            if "net_content_unit" not in attrs:
+                unit = self.instance.net_content_unit
+        if (quantity is None) != (unit is None):
+            raise serializers.ValidationError(
+                {
+                    name: [
+                        _error(
+                            _("Net content needs both a quantity and a unit, or neither."),
+                            "net_content_incomplete",
+                        )
+                    ]
+                    for name in names
+                }
+            )
+        return attrs
 
 
 # ---- supplier --------------------------------------------------------------------------------
@@ -222,12 +313,16 @@ class SupplierPartSerializer(StrictFieldsSerializer):
     item = TenantRelatedField(model=Item)
     moq = StrictIntegerField(min_value=1, max_value=INT_MAX, required=False)
     pack_size = StrictIntegerField(min_value=1, max_value=INT_MAX, required=False)
+    pack_unit = UnitCodeField(codes=PACKAGING_CODES)
     lead_time_days = StrictIntegerField(min_value=0, max_value=INT_MAX)
     unit_cost = StrictDecimalField(
         max_digits=UNIT_COST_MAX_DIGITS,
         decimal_places=UNIT_COST_DECIMAL_PLACES,
         min_value=Decimal("0"),
     )
+    is_active = StrictBooleanField(required=False)
+    pack_label = serializers.SerializerMethodField()
+    item_stock_unit = serializers.CharField(source="item.stock_unit", read_only=True)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     item_sku = serializers.CharField(source="item.sku", read_only=True)
     item_name = serializers.CharField(source="item.name", read_only=True)
@@ -241,12 +336,19 @@ class SupplierPartSerializer(StrictFieldsSerializer):
             "item",
             "item_sku",
             "item_name",
+            "item_stock_unit",
             "moq",
             "pack_size",
+            "pack_unit",
+            "pack_label",
             "lead_time_days",
             "unit_cost",
+            "is_active",
         ]
         read_only_fields = ["id"]
+
+    def get_pack_label(self, obj: SupplierPart) -> str:
+        return render_pack_label(obj.pack_size, obj.item.stock_unit, obj.pack_unit)
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if self.instance is None:

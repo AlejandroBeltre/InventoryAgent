@@ -89,7 +89,7 @@ def event_count(tenant: Tenant) -> int:
 
 def mk_item(tenant: Tenant, sku: str) -> Item:
     with tenant_context(tenant):
-        item: Item = Item.objects.create(sku=sku, name=f"name-{sku}", unit_of_measure="ea")
+        item: Item = Item.objects.create(sku=sku, name=f"name-{sku}", stock_unit="unit")
         return item
 
 
@@ -105,7 +105,7 @@ def part_for(side: Side) -> SupplierPart:
         part, _ = SupplierPart.objects.get_or_create(
             supplier=side.supplier,
             item=side.item,
-            defaults={"lead_time_days": 7, "unit_cost": "1.5000"},
+            defaults={"pack_unit": "box", "lead_time_days": 7, "unit_cost": "1.5000"},
         )
         result: SupplierPart = part
         return result

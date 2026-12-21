@@ -4,6 +4,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Language: en\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "The request is invalid."
 msgstr "The request is invalid."
@@ -129,8 +130,6 @@ msgstr "The object was not found."
 msgid "Unknown query parameter: %(param)s."
 msgstr "Unknown query parameter: %(param)s."
 
-msgid "This object is used by other records and cannot be deleted."
-msgstr "This object is used by other records and cannot be deleted."
 
 msgid "A text value is required."
 msgstr "A text value is required."
@@ -229,3 +228,143 @@ msgid "date_from cannot be later than date_to."
 msgstr "date_from cannot be later than date_to."
 msgid "This session was ended. Sign in again."
 msgstr "This session was ended. Sign in again."
+
+msgid "This is not an allowed unit. Allowed codes: %(codes)s."
+msgstr "This is not an allowed unit. Allowed codes: %(codes)s."
+
+msgid "Net content needs both a quantity and a unit, or neither."
+msgstr "Net content needs both a quantity and a unit, or neither."
+
+msgid "The filter %(param)s must be one of the allowed unit codes."
+msgstr "The filter %(param)s must be one of the allowed unit codes."
+
+msgid "%(quantity)d %(stock_unit)s per %(pack_unit)s"
+msgstr "%(quantity)d %(stock_unit)s per %(pack_unit)s"
+
+msgid "%(quantity)s %(unit)s"
+msgstr "%(quantity)s %(unit)s"
+
+msgid "g"
+msgstr "g"
+
+msgid "kg"
+msgstr "kg"
+
+msgid "oz"
+msgstr "oz"
+
+msgid "lb"
+msgstr "lb"
+
+msgid "mL"
+msgstr "mL"
+
+msgid "L"
+msgstr "L"
+
+msgid "fl oz"
+msgstr "fl oz"
+
+msgid "gal"
+msgstr "gal"
+
+msgid "unit (abbreviation)"
+msgstr "ea"
+
+msgid "doz"
+msgstr "doz"
+
+msgid "gram"
+msgid_plural "grams"
+msgstr[0] "gram"
+msgstr[1] "grams"
+
+msgid "kilogram"
+msgid_plural "kilograms"
+msgstr[0] "kilogram"
+msgstr[1] "kilograms"
+
+msgid "ounce"
+msgid_plural "ounces"
+msgstr[0] "ounce"
+msgstr[1] "ounces"
+
+msgid "pound"
+msgid_plural "pounds"
+msgstr[0] "pound"
+msgstr[1] "pounds"
+
+msgid "millilitre"
+msgid_plural "millilitres"
+msgstr[0] "millilitre"
+msgstr[1] "millilitres"
+
+msgid "litre"
+msgid_plural "litres"
+msgstr[0] "litre"
+msgstr[1] "litres"
+
+msgid "fluid ounce"
+msgid_plural "fluid ounces"
+msgstr[0] "fluid ounce"
+msgstr[1] "fluid ounces"
+
+msgid "gallon"
+msgid_plural "gallons"
+msgstr[0] "gallon"
+msgstr[1] "gallons"
+
+msgid "unit"
+msgid_plural "units"
+msgstr[0] "unit"
+msgstr[1] "units"
+
+msgid "dozen"
+msgid_plural "dozens"
+msgstr[0] "dozen"
+msgstr[1] "dozens"
+
+msgid "bag"
+msgid_plural "bags"
+msgstr[0] "bag"
+msgstr[1] "bags"
+
+msgid "sack"
+msgid_plural "sacks"
+msgstr[0] "sack"
+msgstr[1] "sacks"
+
+msgid "box"
+msgid_plural "boxes"
+msgstr[0] "box"
+msgstr[1] "boxes"
+
+msgid "bottle"
+msgid_plural "bottles"
+msgstr[0] "bottle"
+msgstr[1] "bottles"
+
+msgid "can"
+msgid_plural "cans"
+msgstr[0] "can"
+msgstr[1] "cans"
+
+msgid "pack"
+msgid_plural "packs"
+msgstr[0] "pack"
+msgstr[1] "packs"
+
+msgid "bar"
+msgid_plural "bars"
+msgstr[0] "bar"
+msgstr[1] "bars"
+
+msgid "jar"
+msgid_plural "jars"
+msgstr[0] "jar"
+msgstr[1] "jars"
+
+msgid "pallet"
+msgid_plural "pallets"
+msgstr[0] "pallet"
+msgstr[1] "pallets"

@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 
 from .api_errors import api_error
 from .pagination import parse_positive_int
+from .units import ALL_CODES
 
 MAX_SEARCH_CHARS = 100
 MAX_SEARCH_TERMS = 5
@@ -46,6 +47,17 @@ def parse_id_param(param: str, raw: str) -> int:
             param=param,
         )
     return value
+
+
+def parse_unit_param(param: str, raw: str) -> str:
+    """A unit code of the controlled list, exactly as stored (lowercase, case-sensitive)."""
+    if raw not in ALL_CODES:
+        raise api_error(
+            "invalid_filter",
+            _("The filter %(param)s must be one of the allowed unit codes.") % {"param": param},
+            param=param,
+        )
+    return raw
 
 
 @dataclass(frozen=True)
