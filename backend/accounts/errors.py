@@ -27,10 +27,12 @@ class AuthApiError(APIException):
         *,
         status_code: int = status.HTTP_400_BAD_REQUEST,
         extra: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(detail, code)
         self.status_code = status_code
         self.extra = extra or {}
+        self.response_headers = headers or {}
 
 
 def error_response(
@@ -59,6 +61,8 @@ def api_exception_handler(exc: Exception, context: dict[str, Any]) -> Response |
         }
         body.update(getattr(exc, "extra", {}))
         response.data = body
+        for name, value in getattr(exc, "response_headers", {}).items():
+            response[name] = value
     else:  # Http404 and PermissionDenied converted by DRF keep a plain detail
         response.data = {"code": "error", "detail": str(response.data.get("detail", ""))}
     return response

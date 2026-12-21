@@ -62,3 +62,41 @@ msgstr "We received a request to reset your password. Open this link to choose a
 msgid "This password reset link is not valid or has expired."
 msgstr "This password reset link is not valid or has expired."
 
+msgid "A verification code is required to finish signing in."
+msgstr "A verification code is required to finish signing in."
+
+msgid "Confirm your identity with a verification code to continue."
+msgstr "Confirm your identity with a verification code to continue."
+
+msgid "Enter a valid verification code."
+msgstr "Enter a valid verification code."
+
+msgid "The verification code is not correct."
+msgstr "The verification code is not correct."
+
+msgid "There is no two-factor setup in progress. Start one first."
+msgstr "There is no two-factor setup in progress. Start one first."
+
+msgid "This sign-in step has expired. Sign in again."
+msgstr "This sign-in step has expired. Sign in again."
+
+msgid "This sign-in step is not valid. Sign in again."
+msgstr "This sign-in step is not valid. Sign in again."
+
+msgid "Two-factor authentication is already enabled."
+msgstr "Two-factor authentication is already enabled."
+
+msgid "Two-factor authentication is not enabled."
+msgstr "Two-factor authentication is not enabled."
+
+msgid "Two-factor authentication is required for your account and cannot be turned off."
+msgstr "Two-factor authentication is required for your account and cannot be turned off."
+
+msgid "Your account must set up two-factor authentication before signing in."
+msgstr "Your account must set up two-factor authentication before signing in."
+
+msgid "Your password is required to start this setup."
+msgstr "Your password is required to start this setup."
+
+msgid "Two-factor authentication is required. Sign in again."
+msgstr "Two-factor authentication is required. Sign in again."

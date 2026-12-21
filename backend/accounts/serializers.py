@@ -56,3 +56,60 @@ class PasswordResetConfirmSerializer(serializers.Serializer[Any]):
 
 class LogoutSerializer(serializers.Serializer[Any]):
     all_devices = serializers.BooleanField(required=False, default=False)
+
+
+class VerificationCodeField(serializers.CharField):
+    """A TOTP code (six digits) or a recovery code. Shape only; nothing is repaired."""
+
+    default_error_messages = {"invalid": _("Enter a valid verification code.")}
+
+    def __init__(self, **kwargs: Any) -> None:
+        super().__init__(max_length=32, trim_whitespace=False, **kwargs)
+
+    def to_internal_value(self, data: Any) -> str:
+        from .mfa import is_valid_code_shape
+
+        text = super().to_internal_value(data)
+        if not is_valid_code_shape(text):
+            self.fail("invalid")
+        return text
+
+
+class TotpCodeField(VerificationCodeField):
+    """Exactly six digits (enrolment confirmation takes no recovery code)."""
+
+    def to_internal_value(self, data: Any) -> str:
+        from .mfa import METHOD_TOTP, classify_code
+
+        text = super().to_internal_value(data)
+        if classify_code(text) != METHOD_TOTP:
+            self.fail("invalid")
+        return text
+
+
+class MfaVerifySerializer(serializers.Serializer[Any]):
+    challenge = serializers.CharField(max_length=4096, trim_whitespace=False)
+    code = VerificationCodeField()
+
+
+class MfaCodeSerializer(serializers.Serializer[Any]):
+    code = VerificationCodeField()
+
+
+class MfaEnrolConfirmSerializer(serializers.Serializer[Any]):
+    code = TotpCodeField()
+
+
+class MfaEnrolBeginSerializer(serializers.Serializer[Any]):
+    # Required when the caller is a signed-in session (context password_required); not asked
+    # with an enrolment challenge, whose holder just proved the password at login.
+    password = serializers.CharField(
+        max_length=MAX_PASSWORD_LENGTH, trim_whitespace=False, write_only=True, required=False
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        if self.context.get("password_required") and "password" not in attrs:
+            raise serializers.ValidationError(
+                {"password": [_("Your password is required to start this setup.")]}
+            )
+        return attrs
