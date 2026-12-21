@@ -353,7 +353,8 @@ def _describe_difference(before: Fingerprint, after: Fingerprint) -> str:
 
 def all_tenant_rows(endpoint: Endpoint) -> int:
     """Rows of the endpoint's model in EVERY tenant (test-only unscoped read)."""
-    return endpoint.model.objects.all_tenants().count()
+    total: int = endpoint.model.objects.all_tenants().count()
+    return total
 
 
 def boundary_sizes(endpoint: Endpoint) -> list[int]:
