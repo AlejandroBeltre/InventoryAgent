@@ -227,3 +227,5 @@ msgstr "Usa una fecha con el formato AAAA-MM-DD."
 
 msgid "date_from cannot be later than date_to."
 msgstr "date_from no puede ser posterior a date_to."
+msgid "This session was ended. Sign in again."
+msgstr "Esta sesión se cerró. Inicia sesión de nuevo."
