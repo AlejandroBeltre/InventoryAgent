@@ -700,6 +700,8 @@ def test_registered_deploy_check_uses_the_setting(settings: Any) -> None:
 PROD_ENV = {
     "JWT_SIGNING_KEY": "Zq8vN2mXk4Rt7Yb1Hs6Lw9Pd3Fc5Gj0A",
     "FRONTEND_BASE_URL": "https://app.example.test",
+    "AUTH_ALLOWED_ORIGINS": "https://app.example.test",
+    "AUTH_TRUSTED_PROXY_COUNT": "1",
 }
 
 

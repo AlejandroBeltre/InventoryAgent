@@ -13,7 +13,7 @@ from accounts import jwt
 
 KEY = b"k" * 40
 KEYS = {"k1": KEY}
-NOW = 1_800_000_000.0
+NOW = 1_800_000_000
 
 
 def claims(**over: Any) -> dict[str, Any]:
@@ -143,7 +143,20 @@ def test_every_required_claim_is_required(name: str) -> None:
 
 @pytest.mark.parametrize(
     "over",
-    [{"exp": True}, {"iat": "1"}, {"exp": None}, {"sub": 7}, {"jti": ""}, {"nbf": "0"}],
+    [
+        {"exp": True},
+        {"iat": "1"},
+        {"exp": None},
+        {"sub": 7},
+        {"jti": ""},
+        {"nbf": "0"},
+        {"exp": NOW + 600.5},  # non-integer
+        {"iat": NOW + 0.0},  # a float, even a whole one
+        {"nbf": NOW + 0.5},
+        {"exp": -1},
+        {"exp": 10**400},  # used to raise OverflowError (a 500)
+        {"exp": 2**40},
+    ],
 )
 def test_claim_types_are_checked(over: dict[str, Any]) -> None:
     token = forge({"alg": "HS256", "typ": "JWT", "kid": "k1"}, claims(**over))
@@ -182,3 +195,94 @@ def test_encode_refuses_claims_outside_the_fixed_set() -> None:
     del payload["jti"]
     with pytest.raises(ValueError):
         jwt.encode(payload, key_id="k1", key=KEY)
+
+
+# ---- S2-01 security review F1: every malformed input is a TokenError, never another error ----
+
+
+def raw_signed(header_json: str, payload_json: str, key: bytes = KEY) -> str:
+    signing_input = f"{b64(header_json.encode())}.{b64(payload_json.encode())}"
+    sig = hmac.new(key, signing_input.encode(), hashlib.sha256).digest()
+    return f"{signing_input}.{b64(sig)}"
+
+
+HEADER = '{"alg":"HS256","typ":"JWT","kid":"k1"}'
+
+
+def test_f1_nested_brackets_in_the_header_are_malformed_not_a_recursion_error() -> None:
+    nested = b64(b"[" * 2200)
+    assert len(nested) <= 4096
+    assert code_of(f"{nested}.{b64({})}.AAAA") == "malformed"
+    assert code_of(f"{b64(b'[' * 150)}.{b64({})}.AAAA") == "malformed"  # under the cap too
+
+
+def test_f1_non_ascii_in_the_body_segment_is_malformed_not_a_unicode_error() -> None:
+    head = b64(json.loads(HEADER))
+    assert code_of(f"{head}.é.AAAA") == "malformed"
+    assert code_of(f"{head}.{b64({})}.é") == "malformed"
+    assert code_of(f"é.{b64({})}.AAAA") == "malformed"
+
+
+def test_f1_nested_brackets_in_a_signed_payload_are_malformed() -> None:
+    assert code_of(raw_signed(HEADER, "[" * 700)) == "malformed"
+    assert code_of(raw_signed(HEADER, "[" * 5000)) == "malformed"  # over the payload cap
+
+
+def test_f1_huge_exponent_is_a_claims_error_not_an_overflow() -> None:
+    payload = json.dumps(claims()).replace(str(NOW + 600), "1" + "0" * 400)
+    assert code_of(raw_signed(HEADER, payload)) == "claims"
+
+
+@pytest.mark.parametrize("constant", ["NaN", "Infinity", "-Infinity"])
+def test_f1_nan_and_infinity_are_refused(constant: str) -> None:
+    payload = json.dumps(claims()).replace(str(NOW + 600), constant)
+    assert code_of(raw_signed(HEADER, payload)) == "malformed"
+
+
+def test_f1_duplicate_json_keys_are_refused() -> None:
+    dup = json.dumps(claims())[:-1] + ',"exp":' + str(NOW + 999999) + "}"
+    assert code_of(raw_signed(HEADER, dup)) == "malformed"
+    dup_header = '{"alg":"HS256","alg":"HS256","typ":"JWT","kid":"k1"}'
+    assert code_of(raw_signed(dup_header, json.dumps(claims()))) == "malformed"
+
+
+def test_f1_the_token_length_is_capped_before_any_parsing() -> None:
+    assert code_of("a" * 4097) == "malformed"
+    assert code_of(".".join(["a"] * 3000)) == "malformed"
+
+
+def test_f1_fuzz_only_token_error_or_claims_ever_comes_out() -> None:
+    import random
+
+    rng = random.Random(20260920)  # noqa: S311 - a fixed seed, not security
+    good = make()
+    alphabet = 'abcXYZ019-_=.+/ \n\x00é[]{}",'
+    cases: list[str] = []
+    for _ in range(3000):
+        kind = rng.randrange(7)
+        if kind == 0:
+            cases.append("".join(rng.choice(alphabet) for _ in range(rng.randrange(0, 4200))))
+        elif kind == 1:
+            cut = rng.randrange(len(good))
+            cases.append(good[:cut])
+        elif kind == 2:
+            chars = list(good)
+            for _ in range(rng.randrange(1, 6)):
+                chars[rng.randrange(len(chars))] = rng.choice(alphabet)
+            cases.append("".join(chars))
+        elif kind == 3:
+            cases.append(".".join(b64(rng.randbytes(rng.randrange(0, 40))) for _ in range(3)))
+        elif kind == 4:
+            cases.append("." * rng.randrange(0, 5000))
+        elif kind == 5:
+            depth = rng.randrange(1, 3000)
+            cases.append(f"{b64(b'[' * depth)}.{b64(b'{' * depth)}.{b64(b'x')}")
+        else:
+            payload = rng.choice(["1e999", "NaN", "[]", "null", '"s"', "{" * 900])
+            cases.append(raw_signed(HEADER, payload))
+    for case in cases:
+        try:
+            result = decode(case)
+        except jwt.TokenError:
+            continue
+        assert isinstance(result, jwt.Claims)  # only the untouched good token may pass

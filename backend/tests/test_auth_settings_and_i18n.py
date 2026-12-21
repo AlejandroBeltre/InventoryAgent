@@ -18,11 +18,14 @@ from django.conf import settings
 from tests.i18n_tools import BACKEND, LOCALE_DIR, compile_mo, parse_po, placeholders
 
 GOOD_KEY = "Zq8vN2mXk4Rt7Yb1Hs6Lw9Pd3Fc5Gj0A"
+OLD_KEY = "Qw3rTy7uIo9pAs2dFg5hJk8lZx1cVb4N"
 PROD = {
     "DJANGO_DEBUG": "0",
     "DJANGO_SECRET_KEY": "s" * 40,
     "JWT_SIGNING_KEY": GOOD_KEY,
     "FRONTEND_BASE_URL": "https://app.example.test",
+    "AUTH_ALLOWED_ORIGINS": "https://app.example.test",
+    "AUTH_TRUSTED_PROXY_COUNT": "1",
 }
 
 
@@ -57,10 +60,22 @@ def test_production_settings_accept_a_good_configuration() -> None:
         ({"JWT_SIGNING_KEY": "a" * 40}, "JWT_SIGNING_KEY must be set"),  # one character: weak
         ({"JWT_SIGNING_KEY": "s" * 40, "DJANGO_SECRET_KEY": "s" * 40}, "must set|weak|differ"),
         (
-            {"JWT_PREVIOUS_SIGNING_KEYS": f"k1:{'p' * 40}"},
+            {"JWT_PREVIOUS_SIGNING_KEYS": f"k1:{OLD_KEY}"},
             "must not repeat the active key",
         ),
         ({"FRONTEND_BASE_URL": None}, "FRONTEND_BASE_URL must be set"),
+        ({"FRONTEND_BASE_URL": "http://app.example.test"}, "must be set and start with https"),
+        ({"AUTH_ALLOWED_ORIGINS": None}, "AUTH_ALLOWED_ORIGINS must be set"),
+        ({"AUTH_ALLOWED_ORIGINS": ""}, "AUTH_ALLOWED_ORIGINS must be set"),
+        ({"AUTH_TRUSTED_PROXY_COUNT": None}, "AUTH_TRUSTED_PROXY_COUNT must be set"),
+        ({"AUTH_TRUSTED_PROXY_COUNT": ""}, "non-negative integer"),
+        ({"AUTH_TRUSTED_PROXY_COUNT": "-1"}, "non-negative integer"),
+        ({"AUTH_TRUSTED_PROXY_COUNT": "one"}, "non-negative integer"),
+        ({"JWT_SIGNING_KEY": "abcdefghij" * 4}, "not repetitive"),  # 10 distinct, repeated
+        ({"JWT_SIGNING_KEY": "Zq8vN2mXk4Rt7Yb1" * 3}, "not repetitive"),
+        ({"JWT_PREVIOUS_SIGNING_KEYS": "k0:a"}, "strength checks"),
+        ({"JWT_PREVIOUS_SIGNING_KEYS": f"k0:{'abcdefghij' * 4}"}, "strength checks"),
+        ({"JWT_PREVIOUS_SIGNING_KEYS": "nocolon"}, "kid:key"),
     ],
 )
 def test_production_settings_stop_startup_when_unsafe(
@@ -78,9 +93,14 @@ def test_signing_key_equal_to_the_django_secret_is_refused() -> None:
     assert out.returncode != 0 and "must differ from DJANGO_SECRET_KEY" in out.stderr
 
 
+def test_zero_proxies_is_legal_when_set_on_purpose() -> None:
+    out = settings_run({**PROD, "AUTH_TRUSTED_PROXY_COUNT": "0"}, "s.AUTH_TRUSTED_PROXY_COUNT")
+    assert out.returncode == 0 and out.stdout.strip() == "0"
+
+
 def test_previous_keys_are_parsed_for_rotation() -> None:
     out = settings_run(
-        {**PROD, "JWT_PREVIOUS_SIGNING_KEYS": "k0:oldkeyoldkeyoldkeyoldkeyoldkey00"},
+        {**PROD, "JWT_PREVIOUS_SIGNING_KEYS": f"k0:{OLD_KEY}"},
         "sorted(s.JWT_PREVIOUS_SIGNING_KEYS)",
     )
     assert out.stdout.strip() == "['k0']"

@@ -162,6 +162,8 @@ class LoginView(TenantAPIView):
     permission_classes = [AllowAny]
 
     def post(self, request: Request) -> Response:
+        if not _origin_allowed(request):
+            return origin_refused()
         data = LoginSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         email: str = data.validated_data["email"]
@@ -218,8 +220,21 @@ class LoginView(TenantAPIView):
 
 
 def _origin_allowed(request: Request) -> bool:
+    """A browser sends Origin on every cross-origin POST (and on same-origin ones), so a request
+    WITH an Origin must come from an allowed origin. A request without one is not from a browser
+    page (curl, server-to-server, the mobile app); it carries no ambient cookie authority on
+    login or reset, and the refresh endpoint additionally requires a custom header (S2-01
+    review F10; the stricter option, rejecting a missing Origin, is listed in the PR)."""
     origin = request.META.get("HTTP_ORIGIN")
     return origin is None or origin in settings.AUTH_ALLOWED_ORIGINS
+
+
+def origin_refused() -> Response:
+    return error_response(
+        "origin_not_allowed",
+        _("This request is not allowed from this origin."),
+        status.HTTP_403_FORBIDDEN,
+    )
 
 
 class TokenRefreshView(TenantAPIView):
@@ -304,7 +319,9 @@ class MeView(TenantAPIView):
     def get(self, request: Request) -> Response:
         user = request.user
         assert isinstance(user, User)  # noqa: S101
-        return Response(describe_user(user))
+        response = Response(describe_user(user))
+        response["Cache-Control"] = "no-store"
+        return response
 
 
 class PasswordChangeView(TenantAPIView):
@@ -381,6 +398,8 @@ class PasswordResetRequestView(TenantAPIView):
     permission_classes = [AllowAny]
 
     def post(self, request: Request) -> Response:
+        if not _origin_allowed(request):
+            return origin_refused()
         data = PasswordResetRequestSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         email: str = data.validated_data["email"]
@@ -420,6 +439,8 @@ class PasswordResetConfirmView(TenantAPIView):
     permission_classes = [AllowAny]
 
     def post(self, request: Request) -> Response:
+        if not _origin_allowed(request):
+            return origin_refused()
         data = PasswordResetConfirmSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         verdict = throttle.attempt("confirm_ip", throttle.client_ip(request))
@@ -441,10 +462,24 @@ class PasswordResetConfirmView(TenantAPIView):
         if problems:
             return password_invalid(problems)
         with transaction.atomic():
-            user.set_password(new_password)
-            user.save(update_fields=["password"])
-            tokens.invalidate_all_tokens(user, "password_reset")
-            emit("auth.password_reset_completed", user=user)
+            # Single use under concurrency (review F11): lock the user row, then re-check the
+            # token against the locked row. The winner changes the password hash, which makes
+            # the token invalid for the loser, who re-reads the row after the lock is released.
+            locked = User.objects.select_for_update().filter(pk=user.pk, is_active=True).first()
+            if locked is None or not default_token_generator.check_token(
+                locked, data.validated_data["token"]
+            ):
+                emit("auth.password_reset_rejected", user=None, payload={"reason": "invalid_token"})
+                return error_response(
+                    "invalid_reset_token",
+                    _("This password reset link is not valid or has expired."),
+                    status.HTTP_400_BAD_REQUEST,
+                )
+            locked.set_password(new_password)
+            locked.save(update_fields=["password"])
+            tokens.invalidate_all_tokens(locked, "password_reset")
+            emit("auth.password_reset_completed", user=locked)
+        throttle.clear("login_account", locked.email)  # a completed reset lifts a login lock
         return Response({"status": "password_reset"})
 
     @staticmethod
