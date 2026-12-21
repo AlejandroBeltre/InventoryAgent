@@ -138,3 +138,63 @@ A recovery login stamps `mfa_verified_at` like a TOTP login, so with one recover
 ## Recommended, not blocking
 
 3. F6, F7, F9, F10.
+
+---
+
+# Re-review of the fixes (commit `60c9ebd`, diff `1739017..60c9ebd`)
+
+Method: read the whole diff, started the app with DEBUG off against 20 key values, ran the PR tests on SQLite and Postgres 16 (321 passed in the MFA, hardening, races, settings and audit files on Postgres), and ran my own attack tests and concurrency races in a scratch worktree and a throwaway postgres container (both removed). No code was modified.
+
+## Verdict: APPROVED (F1 closed; one new Medium finding F12 must be fixed before first deploy, it does not block the merge)
+
+## Status of the earlier findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| F1 public keys accepted | Closed | Started with `DJANGO_DEBUG=0`: refused are the dev key, all three test keys, counting up and down from any start, steps of 2 and 3, constant, repeated 8/16-byte blocks and two identical halves, the dev key re-encoded with the standard base64 alphabet, whitespace-padded keys, a key equal to `JWT_SIGNING_KEY`, a key equal to `DJANGO_SECRET_KEY`, and the same bad keys as a previous key. A random key is accepted. The repo-wide search found exactly four Fernet-shaped literals in history (dev key plus three test keys); all four are in `MFA_PUBLIC_KEYS`, and `test_no_fernet_key_literal_in_the_tests_can_pass_production` pins that going forward. |
+| F2 existing sessions | Closed | See below. |
+| F5 key id and window limits | Closed | Key ids 1 to 32 `[A-Za-z0-9_-]` checked at start-up for the active and previous keys (tested for `""`, 33 characters, space, `!`, `é`); the setting must be in (0, 60]; decorator and permission cap at 60 (tested with `0`, `-1`, `60.5`, `61`, `True`). |
+| F6 binding | Closed | See below. |
+| F7 no-store | Closed | `Cache-Control: no-store` and `Pragma: no-cache` verified on the two login 401s (through a new `AuthApiError` headers hook in the exception handler), `enroll/begin`, `enroll/confirm`, status, step-up, regenerate and refresh. |
+| F8 rotation command | Closed | See below. |
+| F3, F4, F6 (S2-01), F9, F10, F11 | Unchanged, human or later tasks (see the end). |
+
+## Attacks on the changes
+
+### Key validation (F1)
+Residual, accepted and stated by the builder: the check is a heuristic. It still accepts ASCII-text-like keys with 12 or more distinct bytes (for example the letters `abcdef...EF`), a count-up followed by a count-down, and the SHA-256 of a common word. None of these is in this repository and none is a plausible choice for someone who runs the generation command from the PR. The runbook must say "generate with the command, never type a key". No change required.
+
+### Refresh without MFA proof (F2)
+- Family without proof, MFA now enabled: 401 `mfa_required_relogin`, nothing revoked or rotated, the cookie is kept. Another family of the same user that holds a proof does not help (the stamp is read per family). Another user's stamp cannot help. A garbage or expired cookie still gets `token_invalid` first, so the new code is visible only to the holder of a genuine, signed refresh token: no existence leak, and it cannot be used to lock out a user who has not been given a token.
+- The proof really travels: the newest stamp of the family is copied into each new record (I rotated three times and deleted every rotated record, as the purge would; the proof survived). The stamp keeps its original time, so rotation does not make a proof "fresh": a 3-day-old proof still lets the session refresh (by design, the proof is "this login did MFA") but `step_up.fresh` stays false (verified).
+- After `disable`, stamps are cleared and a not-required user keeps refreshing (verified); a required user cannot disable.
+- Enrolment ends other sessions. From a session: the current family is kept and stamped, others revoked with reason `mfa_enrolled` (their access tokens die at once because the record is revoked; the old refresh token returns 401). From a forced-enrolment challenge: the new family is excluded from the revoke, so the current login is not killed (verified, and the old session is dead). Revoking others needs the password (session path) or the password-only challenge (forced path), so it is no new lever for an attacker.
+- Concurrency (Postgres): enrolment racing a login or a refresh of an old family can leave one live family without proof (a login whose hook ran before the enrolment committed, or a refresh that checked before it). Its next refresh is refused, because MFA is then enabled, so the exposure is bounded by the 10-minute access-token life. Accepted.
+- A refresh of a family that enrolment just revoked answers `token_reuse_detected` ("already used"): a misleading code and message but no event (nothing newly revoked). Info; return `token_invalid` or a revoked-specific code when the family was revoked for `mfa_enrolled`.
+- Operational note for the settings task: switching `require_mfa_for_all` on makes every member's next refresh (within about 10 minutes) require re-login and enrolment, and that enrolment is password-only (F3). Turn-on needs a warning and, ideally, the admin-issued link.
+
+### F12 (new). Lock-order inversion: a deadlock between MFA writes and refresh. Severity: Medium (availability of a security flow; fails closed). Required before first deploy.
+Evidence on Postgres 16: enrolment confirm racing a refresh of an old family of the same user failed with `deadlock detected` in 1 of 12 runs; enrolment racing a refresh and a login failed in 5 of 12 runs (HTTP 500, nothing committed, so MFA was not half-enabled). Cause: `confirm_enrolment` (and `disable`, `regenerate_recovery_codes`, `begin_enrolment`) take the user row with `SELECT ... FOR UPDATE` (`mfa._lock_user`) and then, through `tokens.revoke_other_families` / `disable`'s stamp clearing, lock the token rows; `rotate_refresh` locks the family's token rows first and then inserts the new record, which takes `FOR KEY SHARE` on the same user row through the foreign key. Opposite orders, so a cycle. At `1739017` enrolment did not touch token rows, so this is new with the F2 fix; `disable` has the same inversion since the first commit.
+Required fix (backend-dev): in `mfa._lock_user` use `select_for_update(no_key=True)` (`FOR NO KEY UPDATE` does not conflict with `FOR KEY SHARE`, so the foreign-key insert no longer waits for the user lock), keeping serialisation between MFA writers; add a Postgres race test for enrolment-versus-refresh and disable-versus-refresh (a loop of a dozen races, require no `OperationalError`). The same pattern exists in the S2-01 password reset and password change (`select_for_update` on the user, then `revoke_all_for_user`); apply the same change there. Do not retry in a loop to hide it.
+
+### Sealed-secret binding (F6)
+Payload `"<user_id>:<secret>"` is inside the Fernet token. Tried: user 1, 10, 11, 100 against each other (all refused), a secret containing `:` (round-trips, because only the first colon splits), payloads without a colon, `05:`, `+5:`, ` 5:`, `5 :` and an Arabic-Indic digit (all refused, the owner is compared as an exact ASCII decimal string), a non-numeric user id in `seal` (raises). A swap of two users' credentials makes each user's check raise `MfaCryptoError` (a loud 500 for those two users, no login, as intended). `reencrypt_all` and the command also refuse a swapped row.
+
+### `rotate_mfa_keys` (F8)
+Dry run is the default and writes nothing; `--apply` moves the rows and writes exactly one platform event with the count. Mixed key ids work. A row sealed under an unknown key id makes the whole command fail with `CommandError` and nothing at all is moved or audited (one transaction: all or nothing, verified). The message holds only the key id, never a key, secret or ciphertext (tested in the PR and again by me with keys of two generations). Second run reports 0 (idempotent). Known limits, Info: the dry run only opens rows that are not on the active key (rows already on it are not verified); reusing a key id for a different key value is not detected until a secret fails to open, loudly.
+
+### Changed tests
+`test_audit.py` and `test_auth_settings_and_i18n.py` now generate production keys with `Fernet.generate_key()` at run time: nothing weakened (the start-up failures still assert the reason under test, and a fresh key passes start-up, tested). `test_mfa_crypto_settings.py` only gained the `user_id` argument and kept every assertion. `test_mfa_hardening.py` is thorough (every refused key started with DEBUG off, tamper and swap cases, refusal leaves nothing revoked or rotated, header checks, command behaviour).
+
+## Remaining items
+
+Required before the first deploy with real approvers:
+1. F12 (backend-dev, small).
+2. Human decisions F3 (forced enrolment on the password alone: recommend the admin-issued one-time link) and F4 (replace authenticator and admin reset; the reset must not become a password-only re-enrolment).
+
+Human-only, unchanged:
+- Generate the production `MFA_ENCRYPTION_KEY` with the command in the PR (never a key from this repository or a typed value), different from `DJANGO_SECRET_KEY` and `JWT_SIGNING_KEY`, back it up, keep `DJANGO_DEBUG=0` on every Railway environment. Losing the key disables every authenticator.
+- Decisions: F3, F4, decision 7 together with S2-01 F6, decision 10 (consider MFA for admins).
+- Verify at deploy that the application database role has no UPDATE or DELETE on the audit tables.
+
+Assigned to later tasks (unchanged): S5-03 (apply step-up to approve and reject, shorter or consumed window, hash binding and different-user rule), settings task (endpoint for `require_mfa_for_all`, with the warning above), S6-01 (SSO must run the post-password hook), notifications (emails for enrolment, recovery use, disable), dependency scan (lock file), frontend (trim code input, handle `step_up_required` and `mfa_required_relogin`).
