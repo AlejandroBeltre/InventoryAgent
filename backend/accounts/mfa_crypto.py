@@ -40,14 +40,24 @@ def _fernet_for(key_id: str) -> Fernet:
         raise MfaCryptoError(f"MFA encryption key {key_id!r} is not a valid Fernet key") from exc
 
 
-def seal(plaintext: str) -> tuple[str, str]:
-    """(key id, ciphertext) for `plaintext`, under the active key."""
+def seal(plaintext: str, user_id: int) -> tuple[str, str]:
+    """(key id, ciphertext) for `plaintext`, under the active key.
+
+    The payload is `<user_id>:<plaintext>`, so a sealed secret copied onto another user's row
+    fails to open (S2-02 review F6). The format has no compatibility path: no data existed
+    outside development when it was chosen.
+    """
     key_id = active_key_id()
-    return key_id, _fernet_for(key_id).encrypt(plaintext.encode("utf-8")).decode("ascii")
+    payload = f"{int(user_id)}:{plaintext}".encode()
+    return key_id, _fernet_for(key_id).encrypt(payload).decode("ascii")
 
 
-def open_sealed(key_id: str, ciphertext: str) -> str:
+def open_sealed(key_id: str, ciphertext: str, user_id: int) -> str:
     try:
-        return _fernet_for(key_id).decrypt(ciphertext.encode("ascii")).decode("utf-8")
+        payload = _fernet_for(key_id).decrypt(ciphertext.encode("ascii")).decode("utf-8")
     except (InvalidToken, UnicodeError) as exc:
         raise MfaCryptoError("a stored MFA secret failed authentication") from exc
+    owner, sep, plaintext = payload.partition(":")
+    if not sep or owner != str(int(user_id)):
+        raise MfaCryptoError("a stored MFA secret does not belong to this user")
+    return plaintext

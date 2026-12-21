@@ -97,3 +97,6 @@ msgstr "Tu cuenta debe configurar la verificación en dos pasos antes de iniciar
 
 msgid "Your password is required to start this setup."
 msgstr "Se necesita tu contraseña para iniciar esta configuración."
+
+msgid "Two-factor authentication is required. Sign in again."
+msgstr "Se requiere la verificación en dos pasos. Inicia sesión de nuevo."

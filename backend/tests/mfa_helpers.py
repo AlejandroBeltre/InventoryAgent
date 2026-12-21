@@ -17,7 +17,7 @@ from tests.auth_helpers import bearer, login
 def enable_mfa(user: User, *, confirmed: bool = True) -> str:
     """Give `user` an MFA credential directly (test setup). Returns the base32 secret."""
     secret = totp.generate_secret()
-    key_id, sealed = mfa_crypto.seal(secret)
+    key_id, sealed = mfa_crypto.seal(secret, user.pk)
     now = timezone.now()
     MfaCredential.objects.create(
         user=user,

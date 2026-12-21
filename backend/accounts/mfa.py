@@ -53,6 +53,7 @@ from .errors import AuthApiError
 from .models import MfaChallenge, MfaCredential, MfaRecoveryCode, RefreshTokenRecord, User
 from .roles import Role
 
+NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 METHOD_TOTP = "totp"
 METHOD_RECOVERY = "recovery"
 _TOTP_SHAPE = re.compile(r"[0-9]{6}")
@@ -201,7 +202,9 @@ def check_code(user: User, code: str, now: datetime | None = None) -> CodeResult
 
 
 def _check_totp(credential: MfaCredential, code: str, moment: datetime) -> CodeResult:
-    secret = mfa_crypto.open_sealed(credential.key_id, credential.secret_encrypted)
+    secret = mfa_crypto.open_sealed(
+        credential.key_id, credential.secret_encrypted, credential.user_id
+    )
     step = totp.match_step(secret, code, moment.timestamp())
     if step is None:
         return CodeResult(False, reason="invalid_code")
@@ -261,7 +264,7 @@ def begin_enrolment(user: User) -> Enrolment:
         if existing is not None and existing.is_confirmed:
             raise MfaAlreadyEnabled("MFA is already enabled")
         secret = totp.generate_secret()
-        key_id, sealed = mfa_crypto.seal(secret)
+        key_id, sealed = mfa_crypto.seal(secret, locked.pk)
         if existing is None:
             MfaCredential.objects.create(
                 user=locked,
@@ -296,7 +299,9 @@ def confirm_enrolment(
             raise MfaAlreadyEnabled("MFA is already enabled")
         if _TOTP_SHAPE.fullmatch(code) is None:
             return None
-        secret = mfa_crypto.open_sealed(credential.key_id, credential.secret_encrypted)
+        secret = mfa_crypto.open_sealed(
+            credential.key_id, credential.secret_encrypted, credential.user_id
+        )
         step = totp.match_step(secret, code, _now().timestamp())
         if step is None:
             return None
@@ -464,6 +469,11 @@ def has_fresh_mfa(user: User, jti: str, max_age_minutes: float | None = None) ->
     return timedelta(0) <= age <= timedelta(minutes=window)
 
 
+def requires_mfa_proof(user: User) -> bool:
+    """True when a session of `user` must carry an MFA proof: MFA is enabled, or required now."""
+    return is_enabled(user) or policy_for(user).required
+
+
 # ---- login hook ------------------------------------------------------------------------------
 
 
@@ -483,20 +493,24 @@ def post_password_hook(request: Request, user: User) -> None:
             _("A verification code is required to finish signing in."),
             status_code=401,
             extra={"challenge": token, "expires_in": lifetime},
+            headers=NO_STORE,
         )
     raise AuthApiError(
         "mfa_enrollment_required",
         _("Your account must set up two-factor authentication before signing in."),
         status_code=401,
         extra={"challenge": token, "expires_in": lifetime},
+        headers=NO_STORE,
     )
 
 
 # ---- key rotation ----------------------------------------------------------------------------
 
 
-def reencrypt_all() -> int:
-    """Move every stored secret to the active encryption key. Returns how many were moved.
+def reencrypt_all(*, dry_run: bool = False) -> int:
+    """Move every stored secret to the active encryption key. Returns how many were (or, in a
+    dry run, would be) moved. A dry run opens every row that is not on the active key, so a
+    missing old key or a tampered row fails loudly, but it writes nothing.
 
     Run after adding a new MFA_ENCRYPTION_KEY (the old one in MFA_PREVIOUS_ENCRYPTION_KEYS);
     drop the old key only when this returns 0. Audited once (a platform event with the count).
@@ -505,13 +519,17 @@ def reencrypt_all() -> int:
     moved = 0
     with transaction.atomic():
         for credential in MfaCredential.objects.select_for_update().exclude(key_id=active):
-            plain = mfa_crypto.open_sealed(credential.key_id, credential.secret_encrypted)
-            key_id, sealed = mfa_crypto.seal(plain)
+            plain = mfa_crypto.open_sealed(
+                credential.key_id, credential.secret_encrypted, credential.user_id
+            )
+            moved += 1
+            if dry_run:
+                continue
+            key_id, sealed = mfa_crypto.seal(plain, credential.user_id)
             MfaCredential.objects.filter(pk=credential.pk).update(
                 key_id=key_id, secret_encrypted=sealed
             )
-            moved += 1
-        if moved:
+        if moved and not dry_run:
             record_platform_event(
                 event_type="mfa.secrets_reencrypted", actor=None, payload={"count": moved}
             )
