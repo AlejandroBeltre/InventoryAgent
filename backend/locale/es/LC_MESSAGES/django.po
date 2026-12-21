@@ -62,3 +62,15 @@ msgstr "Hemos recibido una solicitud para restablecer tu contraseña. Abre este 
 msgid "This password reset link is not valid or has expired."
 msgstr "Este enlace para restablecer la contraseña no es válido o ha caducado."
 
+
+msgid "The request body is not valid JSON."
+msgstr "La solicitud no contiene JSON válido."
+
+msgid "The request body is malformed."
+msgstr "El cuerpo de la solicitud está mal formado."
+
+msgid "The request body is nested too deeply."
+msgstr "El cuerpo de la solicitud tiene un anidamiento demasiado profundo."
+
+msgid "The request body is too large."
+msgstr "El cuerpo de la solicitud es demasiado grande."
