@@ -399,14 +399,14 @@ def test_s2_13_count_in_the_body_is_flagged(
 def test_s2_13_count_in_a_cookie_is_flagged(
     api: None, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Even a cookie named like a framework cookie is compared when its value is a count."""
+    """A cookie carrying the all-tenant count is compared exactly (S2-13 review F5)."""
     original = testapi.WidgetViewSet.list
 
     def list_with_cookie(self: Any, request: Any, *a: Any, **kw: Any) -> Any:
         from tests.testapp.models import Widget
 
         response = original(self, request, *a, **kw)
-        response.set_cookie("csrftoken", str(Widget.objects.all_tenants().count()))
+        response.set_cookie("visible_total", str(Widget.objects.all_tenants().count()))
         return response
 
     monkeypatch.setattr(testapi.WidgetViewSet, "list", list_with_cookie)
@@ -452,27 +452,47 @@ def test_s2_13_unexplained_nondeterminism_fails_loudly(
         _differential(world)
 
 
-def test_s2_13_normalisations_hide_only_the_clock_and_random_tokens() -> None:
+def test_s2_13_the_fingerprint_is_exact_nothing_is_normalised() -> None:
+    """S2-13 review F3 and F4: the Date mask and the cookie masks are gone, the reason phrase and
+    every cookie attribute are compared. A change in any one of them is a difference."""
     from django.http import HttpResponse
 
     from tests.harness.scenarios import response_fingerprint
 
-    def make(date: str, token: str, expires: str, total: str) -> HttpResponse:
-        r = HttpResponse("body")
+    def make(
+        date: str = "Mon",
+        token: str = "a" * 32,
+        expires: str = "e1",
+        total: str = "3",
+        reason: str = "OK",
+    ) -> HttpResponse:
+        r = HttpResponse("body", reason=reason)
         r["Date"] = date
         r["X-Total"] = total
         r.set_cookie("csrftoken", token)
         r.cookies["csrftoken"]["expires"] = expires
         return r
 
-    base = response_fingerprint(make("Mon", "a" * 32, "e1", "3"))
-    # N1 (Date), N2 (random token value, cookie expiry) are normalised away ...
-    assert base == response_fingerprint(make("Tue", "B" * 64, "e2", "3"))
-    # ... but a different count header, or a non-token-shaped cookie value, is not.
-    assert base != response_fingerprint(make("Mon", "a" * 32, "e1", "4"))
-    assert response_fingerprint(make("Mon", "7", "e1", "3")) != response_fingerprint(
-        make("Mon", "8", "e1", "3")
-    )
+    base = response_fingerprint(make())
+    assert base == response_fingerprint(make())
+    for change in (
+        {"date": "Tue"},  # was N1
+        {"token": "B" * 64},  # was N2 (token value)
+        {"expires": "e2"},  # was N2 (expiry)
+        {"total": "4"},
+        {"reason": "Count 7"},  # reason phrase (F4)
+    ):
+        assert base != response_fingerprint(make(**change)), change
+
+
+def test_s2_13_harness_has_no_normalisation_left() -> None:
+    import inspect
+
+    from tests.harness import scenarios
+
+    source = inspect.getsource(scenarios)
+    for gone in ("_CSRF_TOKEN", "_SESSION_KEY", "_TOKEN_COOKIES", '"<token>"', '!= "date"'):
+        assert gone not in source, gone
 
 
 def test_s2_13_the_differential_runs_in_the_full_scenario_for_every_role(
@@ -491,8 +511,20 @@ def test_s2_13_the_differential_runs_in_the_full_scenario_for_every_role(
     registry, _ = build_registry()
     lst = next(e for e in registry.endpoints if e.url_name == "widget-list")
     run_all_scenarios(lst, world)
-    members = [c for c in calls if "@" in c]
     from accounts.roles import Role
 
-    assert len(members) == 2 * len(Role)  # every role, both directions
-    assert {"anonymous", "no-membership", "superuser"} <= set(calls)
+    expected_members = {
+        f"{role.value}@{actor} vs {victim}"
+        for role in Role
+        for actor, victim in (("a", "b"), ("b", "a"))
+    }
+    outsiders = {
+        "anonymous",
+        "no-membership",
+        "superuser",
+        "inactive-membership",
+        "deactivated-tenant",
+    }
+    assert expected_members | outsiders <= set(calls)
+    assert len([c for c in calls if "@" in c]) == len(expected_members)
+    assert len(calls) == len(expected_members) + len(outsiders)  # each exactly once

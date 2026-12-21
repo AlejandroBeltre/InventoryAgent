@@ -192,6 +192,7 @@ def test_user_locale_choices_match_the_configured_languages() -> None:
 
 TRANSLATED_SOURCES = [
     *sorted((BACKEND / "accounts").glob("*.py")),
+    *sorted((BACKEND / "catalog").glob("*.py")),
     BACKEND / "tenants" / "middleware.py",
 ]
 GETTEXT_NAMES = {"gettext", "gettext_lazy", "_", "ngettext"}
