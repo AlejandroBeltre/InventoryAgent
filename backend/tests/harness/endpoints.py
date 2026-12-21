@@ -1,29 +1,23 @@
 """The production registry and allowlist. Later tasks add their endpoints here.
 
-Example (S2-03 would add something like):
-
-    REGISTRY.register(
-        Endpoint(
-            url_name="item-list",
-            kind="list",
-            model=Item,
-            seed=lambda t: Item.objects.create(sku=f"S-{t.slug}", name=f"secret-{t.slug}",
-                                               unit_of_measure="ea"),
-            marker=lambda o: o.name,
-            payload=lambda victim_obj: {"sku": "X1", "name": "x", "unit_of_measure": "ea"},
-        )
-    )
-    REGISTRY.register(Endpoint(url_name="item-detail", kind="detail", ...))
+Every seed and payload generates a FRESH unique value on each call (a created row can later be a
+victim row, and a reused value would be mistaken for a leak).
 """
 
 from __future__ import annotations
 
+import uuid
+from typing import Any
+
 from accounts import mfa_views
 from accounts import views as auth_views
+from catalog.models import Item, Location, Supplier, SupplierPart
+from tenants.context import tenant_context
+from tenants.models import Tenant
 
 from core.health import health
 
-from .registry import Allowlist, Registry
+from .registry import Allowlist, Endpoint, Registry
 
 REGISTRY = Registry()
 ALLOWLIST = Allowlist()
@@ -78,6 +72,210 @@ ALLOWLIST.allow(
     _NO_TENANT_DATA + "Public by design; authorised by a single-use emailed token.",
     view=auth_views.PasswordResetConfirmView,
 )
+
+
+# ---- S2-03: catalog (items, suppliers, supplier parts, locations) ------------------------------
+#
+# All four lists are paginated (page size 25 by default, 100 at most), so each registers
+# page_size_param/max_page_size for the page-boundary differential (S2-13 review F1).
+
+_NO_DELETE = (
+    "Items and suppliers are never deleted; they are deactivated with PATCH is_active=false "
+    "(FR-B1), so DELETE is not routed (405)."
+)
+
+
+def _fresh() -> str:
+    """A random token. Names built from it must not be able to contain another tenant's leak
+    marker: the world's rows are called "supplier-a", "item-a", and a hex token that starts with
+    "a" after "supplier-" would be a false positive (a 1 in 16 flake). So fresh payload names use
+    spaces, never "item-" or "supplier-" followed by the token."""
+    return uuid.uuid4().hex[:10]
+
+
+def _seed_item(tenant: Tenant) -> Item:
+    token = _fresh()
+    item: Item = Item.objects.create(
+        sku=f"SKU-{tenant.slug}-{token}",
+        name=f"secret-item-{tenant.slug}-{token}",
+        unit_of_measure="ea",
+    )
+    return item
+
+
+def _seed_supplier(tenant: Tenant) -> Supplier:
+    supplier: Supplier = Supplier.objects.create(name=f"secret-supplier-{tenant.slug}-{_fresh()}")
+    return supplier
+
+
+def _seed_part(tenant: Tenant) -> SupplierPart:
+    part: SupplierPart = SupplierPart.objects.create(
+        supplier=_seed_supplier(tenant),
+        item=_seed_item(tenant),
+        moq=2,
+        pack_size=2,
+        lead_time_days=7,
+        unit_cost="1.2500",
+    )
+    return part
+
+
+def _seed_location(tenant: Tenant) -> Location:
+    token = _fresh()
+    location: Location = Location.objects.create(
+        code=f"L-{token}", name=f"secret-location-{tenant.slug}-{token}"
+    )
+    return location
+
+
+def _item_payload(_: Any) -> dict[str, Any]:
+    token = _fresh()
+    return {
+        "sku": f"NEW-{token}",
+        "name": f"new item {token}",
+        "unit_of_measure": "ea",
+        "pack_size": 6,
+        "is_active": True,
+    }
+
+
+def _supplier_payload(_: Any) -> dict[str, Any]:
+    return {"name": f"new supplier {_fresh()}", "is_active": True}
+
+
+def _part_body(supplier_id: int, item_id: int) -> dict[str, Any]:
+    return {
+        "supplier": supplier_id,
+        "item": item_id,
+        "moq": 3,
+        "pack_size": 4,
+        "lead_time_days": 5,
+        "unit_cost": "2.5000",
+    }
+
+
+def _part_payload_naming_victims_rows(victim_part: SupplierPart) -> dict[str, Any]:
+    """Names the VICTIM's supplier and item: a correct endpoint refuses it for any other tenant."""
+    return _part_body(victim_part.supplier_id, victim_part.item_id)
+
+
+def _part_payload_missing_ids(_: Any) -> dict[str, Any]:
+    return _part_body(10**9, 10**9 + 1)
+
+
+def _part_payload_own(own_part: SupplierPart) -> dict[str, Any]:
+    """A valid create body in the caller's own tenant: a fresh supplier and item of that tenant."""
+    with tenant_context(own_part.tenant):
+        supplier = _seed_supplier(own_part.tenant)
+        item = _seed_item(own_part.tenant)
+    return _part_body(supplier.pk, item.pk)
+
+
+def _part_patch_own(own_part: SupplierPart) -> dict[str, Any]:
+    """A valid PATCH/PUT body for an own part: its own supplier and item, new numbers."""
+    body = _part_body(own_part.supplier_id, own_part.item_id)
+    body["lead_time_days"] = 9 + uuid.uuid4().int % 50
+    return body
+
+
+REGISTRY.register(
+    Endpoint(
+        url_name="catalog:item-list",
+        kind="list",
+        model=Item,
+        seed=_seed_item,
+        marker=lambda o: o.name,
+        payload=_item_payload,
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="catalog:item-detail",
+        kind="detail",
+        model=Item,
+        seed=_seed_item,
+        marker=lambda o: o.name,
+        payload=_item_payload,
+        deletable=False,
+        not_deletable_reason=_NO_DELETE,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="catalog:supplier-list",
+        kind="list",
+        model=Supplier,
+        seed=_seed_supplier,
+        marker=lambda o: o.name,
+        payload=_supplier_payload,
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="catalog:supplier-detail",
+        kind="detail",
+        model=Supplier,
+        seed=_seed_supplier,
+        marker=lambda o: o.name,
+        payload=_supplier_payload,
+        deletable=False,
+        not_deletable_reason=_NO_DELETE,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="catalog:supplierpart-list",
+        kind="list",
+        model=SupplierPart,
+        seed=_seed_part,
+        marker=lambda o: o.item.sku,
+        payload=_part_payload_naming_victims_rows,
+        own_payload=_part_payload_own,
+        foreign_fk_payload=_part_payload_naming_victims_rows,
+        missing_fk_payload=_part_payload_missing_ids,
+        also_snapshot=(Item, Supplier),
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="catalog:supplierpart-detail",
+        kind="detail",
+        model=SupplierPart,
+        seed=_seed_part,
+        marker=lambda o: o.item.sku,
+        payload=_part_payload_naming_victims_rows,
+        own_payload=_part_patch_own,
+        foreign_fk_payload=_part_payload_naming_victims_rows,
+        missing_fk_payload=_part_payload_missing_ids,
+        also_snapshot=(Item, Supplier),
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="catalog:location-list",
+        kind="list",
+        model=Location,
+        seed=_seed_location,
+        # Every tenant's default location is the same row content (MAIN / Main) by design, so it
+        # cannot be a leak marker; an empty marker is skipped. The seeded rows carry unique names,
+        # and the differential and own-count checks still cover the default row.
+        marker=lambda o: "" if o.is_default else o.name,
+        writable=False,
+        read_only_reason=(
+            "Locations are read only in the MVP: one default location per tenant is created "
+            "with the tenant (FR-B5); there is no create, update or delete route (405)."
+        ),
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+
 
 # S2-02: the MFA endpoints. Like the S2-01 views they read and write no tenant-owned model (the
 # credential, recovery codes and challenges belong to the user, not to a tenant), so the generic

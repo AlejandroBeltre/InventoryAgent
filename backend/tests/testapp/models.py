@@ -13,6 +13,7 @@ class Widget(TenantOwnedModel):
 
 class Part(TenantOwnedModel):
     widget = models.ForeignKey(Widget, on_delete=models.CASCADE, related_name="parts")
+    widget_id: int
     label = models.CharField(max_length=50)
 
     class Meta(TenantOwnedModel.Meta):
