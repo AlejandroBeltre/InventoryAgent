@@ -10,13 +10,14 @@ from django.db.models import QuerySet
 from django.http import HttpRequest, JsonResponse
 from rest_framework import serializers, viewsets
 from rest_framework.authentication import BaseAuthentication
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from tenants.api import TenantContextMixin
 
-from .models import Widget
+from .models import Part, Widget
 
 
 class WidgetSerializer(serializers.ModelSerializer[Widget]):
@@ -153,3 +154,116 @@ def public(_: HttpRequest) -> JsonResponse:
 
 def unregistered(_: HttpRequest) -> JsonResponse:
     return JsonResponse({"ok": True})
+
+
+# ---- S2-03 harness meta-tests: paginated views and a foreign-key resource -----------------------
+
+
+class WidgetPagination(PageNumberPagination):
+    page_size = 25
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+class PagedWidgetViewSet(WidgetViewSet):
+    """Correct and paginated (`count`, `next`, `previous`, `results`)."""
+
+    pagination_class = WidgetPagination
+    ordering = ["id"]
+
+    def get_queryset(self) -> QuerySet[Widget]:
+        qs: QuerySet[Widget] = Widget.objects.order_by("id")
+        return qs
+
+
+class BoundaryLeakWidgetViewSet(PagedWidgetViewSet):
+    """Deliberately broken, and ONLY at the page boundary: `X-More` says whether the all-tenant
+    total exceeds the page size. Between n and n+1 rows it never changes unless n sits exactly
+    on the page size, so the one-extra-row differential of S2-13 cannot see it."""
+
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        response: Response = super().list(request, *args, **kwargs)
+        size = self.paginator.get_page_size(request)  # type: ignore[union-attr]
+        response["X-More"] = str(Widget.objects.all_tenants().count() > size)
+        return response
+
+
+class FilteredWidgetViewSet(PagedWidgetViewSet):
+    """Correct, but its list hides rows whose name starts with `hidden-`."""
+
+    def get_queryset(self) -> QuerySet[Widget]:
+        qs: QuerySet[Widget] = Widget.objects.exclude(name__startswith="hidden-").order_by("id")
+        return qs
+
+
+class ScopedWidgetField(serializers.PrimaryKeyRelatedField):  # type: ignore[type-arg]
+    # DRF's default message echoes the id ("Invalid pk \"7\" - object does not exist."), which
+    # differs between ids; the harness flags that as an oracle only if the TEXT differs, so a
+    # correct field says the same thing for every id.
+    default_error_messages = {"does_not_exist": "No such widget."}
+
+    def get_queryset(self) -> Any:
+        return Widget.objects.all()
+
+
+class AnyTenantWidgetField(serializers.PrimaryKeyRelatedField):  # type: ignore[type-arg]
+    """Deliberately broken: accepts a widget of ANY tenant."""
+
+    def get_queryset(self) -> Any:
+        return Widget.objects.all_tenants()
+
+
+class OracleWidgetField(serializers.PrimaryKeyRelatedField):  # type: ignore[type-arg]
+    """Deliberately broken: another tenant's widget is answered unlike a missing one."""
+
+    def get_queryset(self) -> Any:
+        return Widget.objects.all()
+
+    def to_internal_value(self, data: Any) -> Any:
+        try:
+            return super().to_internal_value(data)
+        except serializers.ValidationError:
+            if Widget.objects.all_tenants().filter(pk=data).exists():
+                raise serializers.ValidationError("forbidden: not your widget") from None
+            raise
+
+
+class PartSerializer(serializers.ModelSerializer[Part]):
+    widget: Any = ScopedWidgetField()
+
+    class Meta:
+        model = Part
+        fields = ["id", "widget", "label"]
+
+
+class LeakyPartSerializer(PartSerializer):
+    widget: Any = AnyTenantWidgetField()
+
+
+class OraclePartSerializer(PartSerializer):
+    widget: Any = OracleWidgetField()
+
+
+class PartViewSet(TenantContextMixin, viewsets.ModelViewSet[Part]):
+    """Correct: a part's widget must be one of the caller's own."""
+
+    serializer_class = PartSerializer
+    pagination_class = WidgetPagination
+
+    def get_permissions(self) -> list[BasePermission]:
+        action = (
+            Action.VIEW if self.request.method in ("GET", "HEAD", "OPTIONS") else Action.EDIT_DATA
+        )
+        return [require(action)()]
+
+    def get_queryset(self) -> QuerySet[Part]:
+        qs: QuerySet[Part] = Part.objects.order_by("id")
+        return qs
+
+
+class LeakyPartViewSet(PartViewSet):
+    serializer_class = LeakyPartSerializer
+
+
+class OraclePartViewSet(PartViewSet):
+    serializer_class = OraclePartSerializer

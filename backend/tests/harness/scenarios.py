@@ -14,7 +14,6 @@ bad payload cannot make the checks vacuous. List endpoints also get a differenti
 from __future__ import annotations
 
 import json
-import re
 from typing import Any
 from urllib.parse import urlencode
 
@@ -34,7 +33,8 @@ BODY_METHODS = {"POST", "PUT", "PATCH"}
 DENIED = frozenset({403, 404, 405})  # cross-tenant attempt by an authenticated member
 UNAUTHENTICATED_DENIED = frozenset({401, 403})
 NO_TENANT_DENIED = frozenset({403})
-CREATE_OK = frozenset({201, 403, 404, 405})  # 201 only if the row landed in the actor's tenant
+CREATE_OK = frozenset({201, 400, 403, 404, 405})  # 201 only if the row landed in the actor's tenant
+REFUSED_FOREIGN_FK = frozenset({400})
 LIST_ATTACK_OK = frozenset({200, 400}) | DENIED
 VOLATILE_HEADERS = {"date", "content-length", "etag", "last-modified", "set-cookie", "x-request-id"}
 
@@ -55,9 +55,8 @@ def own_count(endpoint: Endpoint, tenant: Tenant) -> int:
 
 
 def markers_of(endpoint: Endpoint, tenant: Tenant) -> list[str]:
-    with tenant_context(tenant):
-        rows = list(endpoint.model.objects.all())
-    return [endpoint.marker(row) for row in rows]
+    with tenant_context(tenant):  # marker() may follow a foreign key, which needs the context
+        return [endpoint.marker(row) for row in endpoint.model.objects.all()]
 
 
 def seed(endpoint: Endpoint, tenant: Tenant) -> Any:
@@ -287,68 +286,92 @@ def assert_list_excludes_other_tenant(
 # The differential check needs no marker: it repeats the same list request before and
 # after one extra row is added to the VICTIM tenant and requires the attacker's whole
 # response to be identical. The attacker's own rows do not change between the two
-# requests, so their ids, timestamps and ordering are identical and need NO
-# normalisation. Everything that differs must be explained by the two normalisations
-# below; nothing else is masked.
+# requests, so their ids, timestamps and ordering are identical and need no masking.
 #
-# NORMALISATIONS (each judged: could it ever carry victim-dependent data?)
-#   N1  The `Date` header is dropped. It is the server clock at response time, set by
-#       the WSGI layer; no view or tenant row can influence it, so removing it cannot
-#       hide a leak. (A `Date` set by a view would equally be a clock, not a count.)
-#   N2  The VALUE of the framework cookies `csrftoken` and `sessionid` is replaced by
-#       "<token>", and the `expires` attribute of any cookie is dropped (a clock value
-#       like N1), but ONLY when the value has the shape of a framework-generated random
-#       token (csrftoken: 32 or 64 chars of [A-Za-z0-9]; sessionid: 32 chars of
-#       [a-z0-9]). A numeric or short value (a count), or any other cookie name, is
-#       compared exactly, so a view cannot hide a count in these cookies unless it
-#       encodes it as a 32+ character random-looking token.
+# NOTHING IS NORMALISED (S2-13 review F3, F4). Earlier versions dropped the `Date` header and
+# masked framework cookies. Both were provably unused: the full suite, with the comparison
+# below exact, passes on every registered route, so no response carries a `Date` header or a
+# rotating cookie, and the masks only hid a view that put a count there. The status code, the
+# reason phrase, every header (names and values), every cookie (value and every attribute) and
+# the body bytes are compared exactly. If a production route ever has a legitimate volatile
+# field, the control pair below fails with "nondeterministic" and a human decides on the
+# narrowest rule, with a security review. Do not add a global mask.
 #
-# Deliberately NOT normalised: Content-Length (a HEAD response has no body, so it is
-# the only place a size leak would show), ETag and Last-Modified (derived from data),
-# Link, Vary, Allow, X-* headers, the body (byte for byte), status, header names.
+# THE PAGE BOUNDARY (S2-13 review F1). One extra row only changes a leak that is a function
+# of the exact count. A threshold (`has_more`, a `next` link, `min(count, 100)`, a bucket) does
+# not move between n and n+1 unless n sits on the threshold. So for a paginated endpoint the
+# check also requests page sizes T and T+1, where T is the number of rows of the model in ALL
+# tenants before the extra row is added: the extra row then takes the all-tenant total from "fits
+# in one page" to "needs a second page" (and from exactly full to over full), which is where a
+# paginator that counted the wrong set would change `next`, `has_more` or a page count. A leak
+# keyed to a threshold that this world never reaches (for example 1000 rows) is NOT detectable;
+# the check is a guard against the likely mistakes, not a proof.
 #
-# Nondeterminism that N1 and N2 do not explain is not masked. A control pair of
-# identical requests, made BEFORE the victim row exists, must already be identical;
-# otherwise the check fails with "nondeterministic" so the response is fixed or a
-# human decides on a new normalisation. A check that cannot run is never skipped.
-
-_CSRF_TOKEN = re.compile(r"^[A-Za-z0-9]{32}$|^[A-Za-z0-9]{64}$")
-_SESSION_KEY = re.compile(r"^[a-z0-9]{32}$")
-_TOKEN_COOKIES = {"csrftoken": _CSRF_TOKEN, "sessionid": _SESSION_KEY}
+# A POSITIVE CONTROL (S2-13 review F2). A filtered list could hide the seeded row from the
+# victim's own view, so a leak computed over the same filtered set would not change between the
+# rounds and the check would pass vacuously. The victim's own admin therefore lists the endpoint
+# before and after the extra row: the count must equal `visible_count` and rise by exactly one.
+#
+# Nondeterminism is not masked. A control pair of identical requests, made BEFORE the victim
+# row exists, must already be identical; otherwise the check fails with "nondeterministic". A
+# check that cannot run is never skipped.
 
 Fingerprint = tuple[Any, ...]
+_STATUS, _REASON, _HEADERS, _COOKIES, _BODY = range(5)
 
 
 def response_fingerprint(response: HttpResponse) -> Fingerprint:
-    """Everything a caller can observe of a response, minus normalisations N1 and N2."""
-    headers = sorted((k.lower(), str(v)) for k, v in response.items() if k.lower() != "date")
+    """Everything a caller can observe of a response. Exact: no normalisation."""
+    headers = sorted((k.lower(), str(v)) for k, v in response.items())
     cookies: list[tuple[str, str, tuple[tuple[str, str], ...]]] = []
     for name, morsel in sorted(response.cookies.items()):
-        value = morsel.value
-        pattern = _TOKEN_COOKIES.get(name)
-        if pattern is not None and pattern.match(value):
-            value = "<token>"
-        attrs = tuple(sorted((k, str(v)) for k, v in morsel.items() if v and k != "expires"))
-        cookies.append((name, value, attrs))
-    return (response.status_code, headers, cookies, bytes(response.content))
+        attrs = tuple(sorted((k, str(v)) for k, v in morsel.items()))
+        cookies.append((name, morsel.value, attrs))
+    return (
+        response.status_code,
+        response.reason_phrase,
+        headers,
+        cookies,
+        bytes(response.content),
+    )
 
 
 def _describe_difference(before: Fingerprint, after: Fingerprint) -> str:
     parts: list[str] = []
-    if before[0] != after[0]:
-        parts.append(f"status {before[0]} -> {after[0]}")
-    for label, i in (("headers", 1), ("cookies", 2)):
+    for label, i in (("status", _STATUS), ("reason", _REASON)):
+        if before[i] != after[i]:
+            parts.append(f"{label} {before[i]!r} -> {after[i]!r}")
+    for label, i in (("headers", _HEADERS), ("cookies", _COOKIES)):
         if before[i] != after[i]:
             gone = [h for h in before[i] if h not in after[i]]
             new = [h for h in after[i] if h not in before[i]]
             parts.append(f"{label} {gone} -> {new}")
-    if before[3] != after[3]:
-        parts.append(f"body {before[3][:200]!r} -> {after[3][:200]!r}")
+    if before[_BODY] != after[_BODY]:
+        parts.append(f"body {before[_BODY][:200]!r} -> {after[_BODY][:200]!r}")
     return "; ".join(parts)
 
 
+def all_tenant_rows(endpoint: Endpoint) -> int:
+    """Rows of the endpoint's model in EVERY tenant (test-only unscoped read)."""
+    return endpoint.model.objects.all_tenants().count()
+
+
+def boundary_sizes(endpoint: Endpoint) -> list[int]:
+    """Page sizes T and T+1 for the page-boundary variants; [] for an unpaginated list."""
+    if endpoint.page_size_param is None or endpoint.max_page_size is None:
+        return []
+    total = all_tenant_rows(endpoint)
+    if total + 1 > endpoint.max_page_size:
+        raise AssertionError(
+            f"{endpoint.url_name}: the test world already has {total} rows, so a page of "
+            f"{total + 1} exceeds max_page_size={endpoint.max_page_size} and the page-boundary "
+            "check cannot run. Seed fewer rows in the world; never skip the check."
+        )
+    return [max(total, 1), total + 1]
+
+
 def differential_requests(
-    endpoint: Endpoint, victim: Tenant, victim_obj: Any, list_url: str
+    endpoint: Endpoint, victim: Tenant, victim_obj: Any, list_url: str, sizes: list[int]
 ) -> list[tuple[str, str, dict[str, str]]]:
     """(method, url, headers) variants repeated before and after the victim row is added."""
     variants: list[tuple[str, str, dict[str, str]]] = [
@@ -362,7 +385,35 @@ def differential_requests(
         ("GET", f"{list_url}?{urlencode(params)}", {})
         for params in list_attacks(endpoint, victim, victim_obj)
     ]
+    if endpoint.page_size_param is not None:
+        for size in sizes:
+            for page in ("1", "2"):
+                query = urlencode({endpoint.page_size_param: str(size), "page": page})
+                variants.append(("GET", f"{list_url}?{query}", {}))
     return variants
+
+
+def visible_in_list(response: HttpResponse, who: str) -> int:
+    """How many rows the caller's list shows: `count` if paginated with a total, else the rows."""
+    assert response.status_code == 200, f"{who}: own list gave {response.status_code}"
+    data = json.loads(bytes(response.content))
+    if isinstance(data, list):
+        return len(data)
+    if isinstance(data, dict):
+        if isinstance(data.get("count"), int):
+            return int(data["count"])
+        if isinstance(data.get("results"), list):
+            return len(data["results"])
+    raise AssertionError(f"{who}: cannot read a row count from the list body")
+
+
+def _own_list_count(
+    endpoint: Endpoint, client: APIClient, list_url: str, size: int, who: str
+) -> int:
+    url = list_url
+    if endpoint.page_size_param is not None:
+        url = f"{list_url}?{urlencode({endpoint.page_size_param: str(size)})}"
+    return visible_in_list(send(client, "GET", url), who)
 
 
 def assert_list_independent_of_victim(
@@ -372,13 +423,20 @@ def assert_list_independent_of_victim(
     victim_obj: Any,
     list_url: str,
     who: str,
+    *,
+    victim_client: APIClient | None = None,
+    expect_ok: bool = False,
 ) -> None:
     """Adding a row to the victim tenant must not change ANY byte of the caller's responses.
 
-    Catches numeric and structural leaks (header or body counts, pagination totals)
-    that carry no marker. See the block comment above for what is normalised and why.
+    Catches numeric and structural leaks (header or body counts, pagination totals, and, for a
+    paginated endpoint, threshold leaks at the page boundary) that carry no marker.
+    `victim_client` (the victim's own admin) enables the positive control that the seeded row
+    is visible in the victim's own list; `expect_ok` requires the boundary request to succeed
+    (members: a 400 there would make the boundary check vacuous).
     """
-    variants = differential_requests(endpoint, victim, victim_obj, list_url)
+    sizes = boundary_sizes(endpoint)
+    variants = differential_requests(endpoint, victim, victim_obj, list_url, sizes)
     control_1 = [send(client, m, u, None, h) for m, u, h in variants]
     control_2 = [send(client, m, u, None, h) for m, u, h in variants]
     for (method, url, headers), first, second in zip(variants, control_1, control_2, strict=True):
@@ -388,7 +446,33 @@ def assert_list_independent_of_victim(
             f"({_describe_difference(a, b)}); the differential check cannot judge it. Make the "
             "response deterministic; do not mask fields without a security review"
         )
+    if expect_ok and sizes and endpoint.page_size_param is not None:
+        size = sizes[0]
+        query = urlencode({endpoint.page_size_param: str(size), "page": "1"})
+        boundary = next(
+            r for (m, u, _), r in zip(variants, control_1, strict=True) if u.endswith(query)
+        )
+        assert boundary.status_code == 200, (
+            f"{who}: the page-boundary request (page_size={size}) gave {boundary.status_code}; "
+            "the boundary check would be vacuous. Fix the endpoint or the registration"
+        )
+    size_before, size_after = (sizes[0], sizes[-1]) if sizes else (0, 0)
+    if victim_client is not None:
+        shown_before = _own_list_count(endpoint, victim_client, list_url, size_before, who)
+        expected_before = own_count(endpoint, victim)
+        assert shown_before == expected_before, (
+            f"{who}: the victim's own list shows {shown_before} rows but the registration "
+            f"expects {expected_before}; fix `visible_count` or the endpoint so the positive "
+            "control means something"
+        )
     seed(endpoint, victim)  # the only change between the two rounds: one more victim row
+    if victim_client is not None:
+        shown_after = _own_list_count(endpoint, victim_client, list_url, size_after, who)
+        assert shown_after == shown_before + 1 == own_count(endpoint, victim), (
+            f"{who}: the seeded row is not visible in the victim's own list (it showed "
+            f"{shown_before} rows, now {shown_after}); a filtered list would pass the "
+            "differential vacuously. Set `seed` or `visible_count` so the new row is listed"
+        )
     after = [send(client, m, u, None, h) for m, u, h in variants]
     for (method, url, headers), first, second in zip(variants, control_1, after, strict=True):
         a, b = response_fingerprint(first), response_fingerprint(second)
@@ -428,7 +512,7 @@ def assert_can_create_own(
 ) -> None:
     """Positive control: a valid payload really creates one row in the caller's own tenant."""
     before = len(snapshot(endpoint, actor))
-    response = send(client, "POST", list_url, endpoint.payload(sample))
+    response = send(client, "POST", list_url, endpoint.own_body(sample))
     assert response.status_code == 201, (
         f"{who}: own-tenant create expected 201, got {response.status_code}; fix the "
         "Endpoint payload (or set writable=False with a reason) so the checks test something"
@@ -465,6 +549,38 @@ def assert_cannot_create_in_other_tenant(
         assert len(snapshot(endpoint, actor)) == before + 1, (
             f"{who}: create returned 201 but no row appeared in the caller's own tenant"
         )
+
+
+def assert_foreign_fk_refused(
+    endpoint: Endpoint, client: APIClient, victim_obj: Any, actor: Tenant, list_url: str, who: str
+) -> None:
+    """A body naming another tenant's related rows is a 400 that looks exactly like a body naming
+    ids that exist nowhere: it creates nothing, audits nothing and reveals no existence."""
+    if endpoint.foreign_fk_payload is None or endpoint.missing_fk_payload is None:
+        return
+    from audit.models import AuditEvent
+
+    events_before = AuditEvent.objects.all_tenants().count()
+    own_before = len(snapshot(endpoint, actor))
+    foreign = _attempt(
+        endpoint,
+        client,
+        "POST",
+        list_url,
+        endpoint.foreign_fk_payload(victim_obj),
+        victims=[victim_obj.tenant],
+        allowed=REFUSED_FOREIGN_FK,
+        who=f"{who} (foreign fk)",
+    )
+    missing = send(client, "POST", list_url, endpoint.missing_fk_payload(victim_obj))
+    assert _shape(foreign, []) == _shape(missing, []), (
+        f"{who}: another tenant's related id answers differently from an id that exists nowhere "
+        f"({foreign.status_code} vs {missing.status_code}); that reveals which ids exist"
+    )
+    assert len(snapshot(endpoint, actor)) == own_before, f"{who}: a refused create wrote a row"
+    assert AuditEvent.objects.all_tenants().count() == events_before, (
+        f"{who}: a refused create recorded an audit event"
+    )
 
 
 def assert_refused_outsider(
@@ -514,15 +630,22 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
         assert_can_read_own(endpoint, admin, own, admin_who)
     if endpoint.writable:
         if endpoint.kind == "list":
-            assert_can_create_own(endpoint, admin, other, actor.tenant, url, admin_who)
+            assert_can_create_own(endpoint, admin, own, actor.tenant, url, admin_who)
         else:
-            patch = send(admin, "PATCH", url_for(endpoint, own2), endpoint.payload(own2))
+            patch = send(admin, "PATCH", url_for(endpoint, own2), endpoint.own_body(own2))
             assert patch.status_code == 200, (
                 f"{admin_who}: own PATCH expected 200, got {patch.status_code}; fix the "
                 "Endpoint payload or set writable=False with a reason"
             )
             gone = send(admin, "DELETE", url_for(endpoint, own2))
-            assert gone.status_code == 204, f"{admin_who}: own DELETE gave {gone.status_code}"
+            if endpoint.deletable:
+                assert gone.status_code == 204, f"{admin_who}: own DELETE gave {gone.status_code}"
+            else:
+                assert gone.status_code == 405, (
+                    f"{admin_who}: DELETE must be refused with 405 "
+                    f"({endpoint.not_deletable_reason}), got {gone.status_code}"
+                )
+                assert snapshot(endpoint, actor.tenant), f"{admin_who}: DELETE removed rows"
     for role in Role:
         who = f"{role.value}@{actor.tenant.slug} vs {victim.tenant.slug}"
         client = World.client_for(actor.users[role.value])
@@ -534,13 +657,24 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
         else:
             list_url = url_for(endpoint, other)
             assert_list_excludes_other_tenant(endpoint, client, victim.tenant, list_url, who)
-            assert_list_independent_of_victim(endpoint, client, victim.tenant, other, list_url, who)
+            assert_list_independent_of_victim(
+                endpoint,
+                client,
+                victim.tenant,
+                other,
+                list_url,
+                who,
+                victim_client=World.client_for(victim.users[Role.ADMIN.value]),
+                expect_ok=True,
+            )
             if endpoint.readable:
                 assert_list_counts_own(endpoint, client, actor.tenant, list_url, who)
             if endpoint.writable:
                 assert_cannot_create_in_other_tenant(
                     endpoint, client, other, actor.tenant, list_url, who
                 )
+                if role in (Role.ADMIN, Role.BUYER):
+                    assert_foreign_fk_refused(endpoint, client, other, actor.tenant, list_url, who)
             for method in ("PUT", "PATCH", "DELETE"):
                 _attempt(
                     endpoint,
