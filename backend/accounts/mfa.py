@@ -47,7 +47,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.request import Request
 
-from . import mfa_crypto, tokens, totp
+from . import locking, mfa_crypto, tokens, totp
 from .audit_events import emit
 from .errors import AuthApiError
 from .models import MfaChallenge, MfaCredential, MfaRecoveryCode, RefreshTokenRecord, User
@@ -144,7 +144,7 @@ def _now() -> datetime:
 
 def _lock_user(user: User) -> User:
     """Lock the user's row for this transaction (serialises every MFA change of the user)."""
-    locked = User.objects.select_for_update().filter(pk=user.pk, is_active=True).first()
+    locked = locking.lock_user(user.pk)  # FOR NO KEY UPDATE, first in the lock order (locking.py)
     if locked is None:
         raise MfaAccountUnavailable("the user is not active")
     return locked
@@ -366,7 +366,7 @@ def disable(user: User) -> None:
             raise MfaRequiredByPolicy("MFA is required for this account")
         MfaRecoveryCode.objects.filter(user_id=locked.pk).delete()
         MfaCredential.objects.filter(user_id=locked.pk).delete()
-        RefreshTokenRecord.objects.filter(user_id=locked.pk).update(mfa_verified_at=None)
+        tokens.clear_mfa_stamps(locked)
         emit("mfa.disabled", user=locked, actor=locked)
 
 

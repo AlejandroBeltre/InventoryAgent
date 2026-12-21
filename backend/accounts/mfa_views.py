@@ -246,7 +246,7 @@ class MfaEnrolConfirmView(TenantAPIView):
                 mfa.consume_challenge(auth)
                 pair = tokens.issue_token_pair(locked, mfa_verified_at=timezone.now())
                 issued.append(pair)
-                tokens.revoke_other_families(locked, pair.family_id, "mfa_enrolled")
+                tokens.revoke_other_families(locked, pair.family_id, tokens.REVOKED_BY_ENROLMENT)
                 User.objects.filter(pk=locked.pk).update(last_login=timezone.now())
                 emit("auth.login_succeeded", user=locked, actor=locked)
             else:
@@ -254,7 +254,7 @@ class MfaEnrolConfirmView(TenantAPIView):
                 mfa.stamp_current_login(locked, jti)
                 family = tokens.family_of_access(jti)
                 if family is not None:  # a session that predates MFA must not survive it
-                    tokens.revoke_other_families(locked, family, "mfa_enrolled")
+                    tokens.revoke_other_families(locked, family, tokens.REVOKED_BY_ENROLMENT)
 
         try:
             codes = mfa.confirm_enrolment(user, data.validated_data["code"], within=finish_login)

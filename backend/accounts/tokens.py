@@ -40,6 +40,7 @@ REFRESH = "refresh"
 MFA_CHALLENGE = (
     "mfa_challenge"  # S2-02: reaches only the MFA endpoints, never `authenticate_access`
 )
+REVOKED_BY_ENROLMENT = "mfa_enrolled"  # revoked_reason written when enrolment ends other logins
 _PURGE_BATCH = 100
 _PURGE_AFTER = timedelta(days=1)
 
@@ -235,6 +236,17 @@ def revoke_other_families(user: User, keep_family: str, reason: str) -> int:
         )
 
 
+def clear_mfa_stamps(user: User) -> int:
+    """Erase the MFA proof stamp of every login of `user` (MFA was turned off).
+
+    Locks the token rows in a separate statement first (S2-20), like the revocations, so the
+    UPDATE also sees a record a concurrent refresh inserted while we waited; otherwise that
+    new record would keep a stale stamp. Call inside the transaction with the user row locked
+    (accounts.locking order: user row, then token rows)."""
+    _lock_rows(user_id=user.pk)
+    return RefreshTokenRecord.objects.filter(user_id=user.pk).update(mfa_verified_at=None)
+
+
 def invalidate_all_tokens(user: User, reason: str) -> None:
     """Cut off every token of `user`: set the cut-off time and revoke every family.
 
@@ -263,6 +275,11 @@ def rotate_refresh(token: str) -> tuple[User, TokenPair]:
         raise TokenRejected("token_invalid")
     user = _load_user(claims)
     now = _now()
+    if _ended_by_enrolment(record):
+        # S2-20: the live token of a family that enrolment ended on purpose. Not a replay (it
+        # was never rotated), so no reuse alarm. A ROTATED token of such a family still counts
+        # as reuse below.
+        raise TokenRejected("token_revoked", user=user)
     if record.rotated_at is not None or record.revoked_at is not None:
         raise _reuse(record, user)
     family_end = record.family_started_at + timedelta(
@@ -270,18 +287,20 @@ def rotate_refresh(token: str) -> tuple[User, TokenPair]:
     )
     if record.expires_at <= now or family_end <= now:
         raise TokenRejected("token_expired")
-    stamp = RefreshTokenRecord.objects.filter(
-        family_id=record.family_id, revoked_at__isnull=True
-    ).aggregate(latest=Max("mfa_verified_at"))["latest"]
     from . import mfa  # local: accounts.mfa imports this module
 
-    if stamp is None and mfa.requires_mfa_proof(user):
-        # S2-02 review F2: this login never proved a second factor but one is needed now
-        # (enabled, or required by role or tenant policy since it started). Nothing is revoked:
-        # the client signs in again, which goes through the MFA step.
-        raise TokenRejected("mfa_required_relogin", user=user)
     with transaction.atomic():
         _lock_rows(family_id=record.family_id)  # serialises with logout and other refreshes
+        # S2-20: the proof stamp is read AFTER the lock, so a concurrent `mfa.disable` (which
+        # clears stamps under the same row locks) cannot leave a stale stamp on the new record.
+        stamp = RefreshTokenRecord.objects.filter(
+            family_id=record.family_id, revoked_at__isnull=True
+        ).aggregate(latest=Max("mfa_verified_at"))["latest"]
+        if stamp is None and mfa.requires_mfa_proof(user):
+            # S2-02 review F2: this login never proved a second factor but one is needed now
+            # (enabled, or required by role or tenant policy since it started). Nothing is
+            # revoked: the client signs in again, which goes through the MFA step.
+            raise TokenRejected("mfa_required_relogin", user=user)
         won = RefreshTokenRecord.objects.filter(
             pk=record.pk, rotated_at__isnull=True, revoked_at__isnull=True
         ).update(rotated_at=now)
@@ -295,9 +314,23 @@ def rotate_refresh(token: str) -> tuple[User, TokenPair]:
             if won == 1
             else None
         )
-    if pair is None:  # lost a race with a concurrent use of the same token: that is reuse
+    if pair is None:
+        # Lost the conditional UPDATE: a concurrent use of this token (reuse) or a concurrent
+        # revocation. Re-read to tell enrolment ending the session on purpose from a replay.
+        current = RefreshTokenRecord.objects.filter(pk=record.pk).first()
+        if current is not None and _ended_by_enrolment(current):
+            raise TokenRejected("token_revoked", user=user)
         raise _reuse(record, user)
     return user, pair
+
+
+def _ended_by_enrolment(record: RefreshTokenRecord) -> bool:
+    """True for a never-rotated token whose family was revoked by MFA enrolment."""
+    return (
+        record.rotated_at is None
+        and record.revoked_at is not None
+        and record.revoked_reason == REVOKED_BY_ENROLMENT
+    )
 
 
 def _reuse(record: RefreshTokenRecord, user: User) -> TokenRejected:
