@@ -36,11 +36,16 @@ from .models import User
 F = TypeVar("F", bound=Callable[..., Any])
 
 
+MAX_WINDOW_MINUTES = 60  # "fresh" must never quietly come to mean "today" (review F5)
+
+
 def _checked_window(max_age_minutes: float | None) -> float | None:
     if max_age_minutes is not None and (
-        isinstance(max_age_minutes, bool) or not max_age_minutes > 0
+        isinstance(max_age_minutes, bool) or not 0 < max_age_minutes <= MAX_WINDOW_MINUTES
     ):
-        raise ValueError("max_age_minutes must be a positive number or None")
+        raise ValueError(
+            f"max_age_minutes must be a positive number of at most {MAX_WINDOW_MINUTES} or None"
+        )
     return max_age_minutes
 
 

@@ -13,14 +13,16 @@ from typing import Any
 import pytest
 from accounts.emails import InvalidEmailAddress, clean_email_address, normalize_email_address
 from accounts.models import User
+from cryptography.fernet import Fernet
 from django.conf import settings
 
 from tests.i18n_tools import BACKEND, LOCALE_DIR, compile_mo, parse_po, placeholders
 
 GOOD_KEY = "Zq8vN2mXk4Rt7Yb1Hs6Lw9Pd3Fc5Gj0A"
 OLD_KEY = "Qw3rTy7uIo9pAs2dFg5hJk8lZx1cVb4N"
-GOOD_FERNET_KEY = "fsPmMu9mPc_V7SE_9SknIYIp9z3MWRfiQZUcR-891cM="
-OLD_FERNET_KEY = "qrPXrK1Xv1geG21EKKFoLXBX6yf1oiARBzEz88AnOIg="
+# Generated on every run: a key written in the repository is public (startup refuses it).
+GOOD_FERNET_KEY = Fernet.generate_key().decode()
+OLD_FERNET_KEY = Fernet.generate_key().decode()
 PROD = {
     "DJANGO_DEBUG": "0",
     "DJANGO_SECRET_KEY": "s" * 40,

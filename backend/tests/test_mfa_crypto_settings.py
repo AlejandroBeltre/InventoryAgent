@@ -22,10 +22,10 @@ from tests.test_auth_settings_and_i18n import (
 
 
 def test_round_trip_and_the_ciphertext_hides_the_secret() -> None:
-    key_id, sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP")
+    key_id, sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP", 7)
     assert key_id == "m1" and "JBSWY3DPEHPK3PXP" not in sealed
-    assert mfa_crypto.open_sealed(key_id, sealed) == "JBSWY3DPEHPK3PXP"
-    assert mfa_crypto.seal("JBSWY3DPEHPK3PXP")[1] != sealed  # a fresh IV every time
+    assert mfa_crypto.open_sealed(key_id, sealed, 7) == "JBSWY3DPEHPK3PXP"
+    assert mfa_crypto.seal("JBSWY3DPEHPK3PXP", 7)[1] != sealed  # a fresh IV every time
 
 
 @pytest.mark.django_db
@@ -38,28 +38,28 @@ def test_the_database_holds_only_ciphertext() -> None:
 
 
 def test_tampered_or_foreign_ciphertext_fails_loudly() -> None:
-    key_id, sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP")
+    key_id, sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP", 7)
     with pytest.raises(mfa_crypto.MfaCryptoError, match="authentication"):
-        mfa_crypto.open_sealed(key_id, sealed[:-4] + "AAAA")
+        mfa_crypto.open_sealed(key_id, sealed[:-4] + "AAAA", 7)
     other = Fernet(Fernet.generate_key()).encrypt(b"x").decode()
     with pytest.raises(mfa_crypto.MfaCryptoError):
-        mfa_crypto.open_sealed(key_id, other)
+        mfa_crypto.open_sealed(key_id, other, 7)
     with pytest.raises(mfa_crypto.MfaCryptoError, match="unknown MFA encryption key id"):
-        mfa_crypto.open_sealed("m9", sealed)
+        mfa_crypto.open_sealed("m9", sealed, 7)
 
 
 def test_key_rotation_reads_old_values_and_seals_new_ones_with_the_new_key(settings: Any) -> None:
-    old_id, old_sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP")
+    old_id, old_sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP", 7)
     settings.MFA_PREVIOUS_ENCRYPTION_KEYS = {old_id: settings.MFA_ENCRYPTION_KEY}
     settings.MFA_ENCRYPTION_KEY = OLD_FERNET_KEY
     settings.MFA_ENCRYPTION_KEY_ID = "m2"
-    assert mfa_crypto.open_sealed(old_id, old_sealed) == "JBSWY3DPEHPK3PXP"
-    new_id, new_sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP")
+    assert mfa_crypto.open_sealed(old_id, old_sealed, 7) == "JBSWY3DPEHPK3PXP"
+    new_id, new_sealed = mfa_crypto.seal("JBSWY3DPEHPK3PXP", 7)
     assert new_id == "m2"
     settings.MFA_PREVIOUS_ENCRYPTION_KEYS = {}  # the old key is retired
-    assert mfa_crypto.open_sealed(new_id, new_sealed) == "JBSWY3DPEHPK3PXP"
+    assert mfa_crypto.open_sealed(new_id, new_sealed, 7) == "JBSWY3DPEHPK3PXP"
     with pytest.raises(mfa_crypto.MfaCryptoError, match="unknown"):
-        mfa_crypto.open_sealed(old_id, old_sealed)
+        mfa_crypto.open_sealed(old_id, old_sealed, 7)
 
 
 @pytest.mark.django_db
@@ -76,7 +76,7 @@ def test_reencrypt_all_moves_every_row_to_the_active_key_and_audits_once(setting
     settings.MFA_PREVIOUS_ENCRYPTION_KEYS = {}
     for user, secret in zip(users, secrets_, strict=True):
         row = MfaCredential.objects.get(user=user)
-        assert mfa_crypto.open_sealed(row.key_id, row.secret_encrypted) == secret
+        assert mfa_crypto.open_sealed(row.key_id, row.secret_encrypted, user.pk) == secret
     assert mfa.reencrypt_all() == 0
     events = platform_events("mfa.secrets_reencrypted")
     assert [e.payload for e in events] == [{"count": 3}]

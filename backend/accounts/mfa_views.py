@@ -52,6 +52,7 @@ CHALLENGE_MESSAGES = {
 
 def _no_store(response: Response) -> Response:
     response["Cache-Control"] = "no-store"
+    response["Pragma"] = "no-cache"
     return response
 
 
@@ -243,11 +244,17 @@ class MfaEnrolConfirmView(TenantAPIView):
         def finish_login(locked: User) -> None:
             if isinstance(auth, MfaChallenge):
                 mfa.consume_challenge(auth)
-                issued.append(tokens.issue_token_pair(locked, mfa_verified_at=timezone.now()))
+                pair = tokens.issue_token_pair(locked, mfa_verified_at=timezone.now())
+                issued.append(pair)
+                tokens.revoke_other_families(locked, pair.family_id, "mfa_enrolled")
                 User.objects.filter(pk=locked.pk).update(last_login=timezone.now())
                 emit("auth.login_succeeded", user=locked, actor=locked)
             else:
-                mfa.stamp_current_login(locked, cast(jwt.Claims, auth).jti)
+                jti = cast(jwt.Claims, auth).jti
+                mfa.stamp_current_login(locked, jti)
+                family = tokens.family_of_access(jti)
+                if family is not None:  # a session that predates MFA must not survive it
+                    tokens.revoke_other_families(locked, family, "mfa_enrolled")
 
         try:
             codes = mfa.confirm_enrolment(user, data.validated_data["code"], within=finish_login)

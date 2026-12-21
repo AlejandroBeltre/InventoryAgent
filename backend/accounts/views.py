@@ -94,6 +94,7 @@ def token_response(pair: tokens.TokenPair, user: User | None = None) -> Response
         body["user"] = describe_user(user)
     response = Response(body)
     response["Cache-Control"] = "no-store"
+    response["Pragma"] = "no-cache"
     response.set_cookie(
         settings.AUTH_REFRESH_COOKIE_NAME,
         pair.refresh,
@@ -277,6 +278,12 @@ class TokenRefreshView(TenantAPIView):
                     with transaction.atomic():
                         emit("auth.refresh_reuse_detected", user=exc.user, actor=None)
                 detail = _("This refresh token was already used. Sign in again.")
+            elif exc.code == "mfa_required_relogin":
+                return error_response(
+                    exc.code,
+                    _("Two-factor authentication is required. Sign in again."),
+                    status.HTTP_401_UNAUTHORIZED,
+                )
             elif exc.code == "token_expired":
                 detail = _("The refresh token has expired. Sign in again.")
             else:

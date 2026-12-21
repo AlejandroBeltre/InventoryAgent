@@ -97,3 +97,6 @@ msgstr "Your account must set up two-factor authentication before signing in."
 
 msgid "Your password is required to start this setup."
 msgstr "Your password is required to start this setup."
+
+msgid "Two-factor authentication is required. Sign in again."
+msgstr "Two-factor authentication is required. Sign in again."
