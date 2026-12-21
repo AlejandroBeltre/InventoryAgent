@@ -14,6 +14,7 @@ from rest_framework.permissions import BasePermission, IsAuthenticated
 from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from tenants.api import TenantContextMixin
 
 from .models import Widget
 
@@ -24,7 +25,7 @@ class WidgetSerializer(serializers.ModelSerializer[Widget]):
         fields = ["id", "name"]
 
 
-class WidgetViewSet(viewsets.ModelViewSet[Widget]):
+class WidgetViewSet(TenantContextMixin, viewsets.ModelViewSet[Widget]):
     """Correct: tenant-scoped queryset, role permissions (read: VIEW, write: EDIT_DATA)."""
 
     serializer_class = WidgetSerializer
@@ -89,7 +90,27 @@ class TokenWidgetsGuarded(APIView):
 
 
 class TokenWidgetsBare(APIView):
-    """Token auth with only IsAuthenticated: the view body runs with no tenant set."""
+    """Token auth and NO permission_classes (a view that forgot its permission).
+
+    Option B (S2-01): the DRF default, TenantRequired, refuses it with a clean 403 because
+    this view does not use the tenant mixin, so no tenant is set. The body never runs.
+    """
+
+    authentication_classes = [TokenHeaderAuthentication]
+    ran = 0
+
+    def get(self, request: Request) -> JsonResponse:
+        type(self).ran += 1
+        return JsonResponse({"names": [w.name for w in Widget.objects.all()]})
+
+
+class TokenWidgetsBareExplicit(APIView):
+    """Token auth, explicit IsAuthenticated, and NO tenant mixin: bypasses both safeguards.
+
+    This is the one remaining way to reach a tenant query with no tenant. It still fails
+    loudly (TenantContextMissing, no data), and the enumeration test in test_auth_api.py
+    forbids such a view in the real URL conf.
+    """
 
     authentication_classes = [TokenHeaderAuthentication]
     permission_classes = [IsAuthenticated]
@@ -98,6 +119,32 @@ class TokenWidgetsBare(APIView):
     def get(self, request: Request) -> JsonResponse:
         type(self).ran += 1
         return JsonResponse({"names": [w.name for w in Widget.objects.all()]})
+
+
+class TokenWidgetsForgotPermission(TenantContextMixin, APIView):
+    """Token auth, the tenant mixin (option C), and NO permission_classes (option B)."""
+
+    authentication_classes = [TokenHeaderAuthentication]
+    ran = 0
+
+    def get(self, request: Request) -> JsonResponse:
+        type(self).ran += 1
+        return JsonResponse({"names": [w.name for w in Widget.objects.all()]})
+
+
+class TenantProbe(TenantContextMixin, APIView):
+    """Reports the tenant visible inside the view, and can raise (option C reset tests)."""
+
+    authentication_classes = [TokenHeaderAuthentication]
+    permission_classes = [IsAuthenticated]  # tenant-optional: runs for tenantless users too
+
+    def get(self, request: Request) -> JsonResponse:
+        from tenants.context import get_current_tenant_or_none
+
+        tenant = get_current_tenant_or_none()
+        if request.query_params.get("boom"):
+            raise RuntimeError("boom inside the view")
+        return JsonResponse({"tenant": tenant.slug if tenant is not None else None})
 
 
 def public(_: HttpRequest) -> JsonResponse:

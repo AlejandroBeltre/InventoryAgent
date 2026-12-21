@@ -694,6 +694,17 @@ def test_registered_deploy_check_uses_the_setting(settings: Any) -> None:
     assert ids == (["audit.W001"] if IS_POSTGRES else [])
 
 
+# What production settings need besides the audit variables (S2-01): a JWT signing key and
+# the frontend URL. Without them startup stops for THAT reason, which would make the
+# audit-variable tests below pass vacuously.
+PROD_ENV = {
+    "JWT_SIGNING_KEY": "Zq8vN2mXk4Rt7Yb1Hs6Lw9Pd3Fc5Gj0A",
+    "FRONTEND_BASE_URL": "https://app.example.test",
+    "AUTH_ALLOWED_ORIGINS": "https://app.example.test",
+    "AUTH_TRUSTED_PROXY_COUNT": "1",
+}
+
+
 def test_setting_defaults_to_required_when_debug_is_off() -> None:
     code = (
         "import os; os.environ.pop('AUDIT_REQUIRE_RESTRICTED_ROLE', None); "
@@ -701,7 +712,12 @@ def test_setting_defaults_to_required_when_debug_is_off() -> None:
         "import config.settings as s; print(s.AUDIT_REQUIRE_RESTRICTED_ROLE)"
     )
     out = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", code], cwd=BACKEND, capture_output=True, text=True, check=True
+        [sys.executable, "-c", code],
+        cwd=BACKEND,
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, **PROD_ENV},
     )
     assert out.stdout.strip() == "True"
 
@@ -783,7 +799,7 @@ def _settings_value(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         cwd=BACKEND,
         capture_output=True,
         text=True,
-        env={**base, "DJANGO_SECRET_KEY": "x", **env},
+        env={**base, "DJANGO_SECRET_KEY": "x", **PROD_ENV, **env},
     )
 
 

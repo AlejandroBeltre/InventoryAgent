@@ -53,6 +53,29 @@ pytestmark = pytest.mark.django_db
 
 TABLE = "audit_platformauditevent"
 
+# These tests exercise the MECHANICS of the log (append-only layers, read guards, the secret
+# tripwire, size caps) with throwaway event types and payloads. Since S2-01 every real event
+# type needs an entry in audit.payloads; here they are exempted for the test only. The
+# allowlist itself is tested in tests/test_payload_allowlist.py.
+THROWAWAY_EVENT_TYPES = frozenset(
+    {
+        "a.b",
+        "c.d",
+        "x.y",
+        "tenant.created",
+        "bootstrap.ran",
+        "user.created",
+        "user.password_changed",
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def _throwaway_event_types(monkeypatch: pytest.MonkeyPatch) -> None:
+    from audit import payloads
+
+    monkeypatch.setattr(payloads, "UNRESTRICTED_EVENT_TYPES", THROWAWAY_EVENT_TYPES)
+
 
 @pytest.fixture
 def tenant() -> Tenant:

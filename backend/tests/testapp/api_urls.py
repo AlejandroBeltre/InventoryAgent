@@ -15,5 +15,12 @@ urlpatterns = [
     path("public/", api.public, name="public"),
     path("token-guarded/", api.TokenWidgetsGuarded.as_view(), name="token-guarded"),
     path("token-bare/", api.TokenWidgetsBare.as_view(), name="token-bare"),
+    path(
+        "token-bare-explicit/",
+        api.TokenWidgetsBareExplicit.as_view(),
+        name="token-bare-explicit",
+    ),
+    path("token-forgot/", api.TokenWidgetsForgotPermission.as_view(), name="token-forgot"),
+    path("tenant-probe/", api.TenantProbe.as_view(), name="tenant-probe"),
     path("new-endpoint/", api.unregistered, name="new-endpoint"),
 ]
