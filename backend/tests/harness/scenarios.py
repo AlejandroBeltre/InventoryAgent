@@ -25,7 +25,7 @@ from rest_framework.test import APIClient
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
-from .registry import Endpoint
+from .registry import Endpoint, tenant_foreign_keys
 from .world import Side, World
 
 ALL_METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
@@ -211,7 +211,7 @@ def assert_no_existence_oracle(
     """The other tenant's real id must answer exactly like an id that exists nowhere."""
     real, missing = url_for(endpoint, victim_obj), missing_url_for(endpoint, victim_obj)
     ids = [victim_obj.pk]
-    for method in ("GET", "PUT", "PATCH", "DELETE"):
+    for method in ("GET", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE"):
         payload = endpoint.payload(victim_obj) if method in BODY_METHODS else None
         a = send(client, method, real, payload)
         b = send(client, method, missing, payload)
@@ -417,6 +417,35 @@ def _own_list_count(
     return visible_in_list(send(client, "GET", url), who)
 
 
+def looks_paginated(response: HttpResponse) -> bool:
+    """True if a list response has the shape of a paginated one (S2-03 review H1)."""
+    if response.status_code != 200:
+        return False
+    if response.has_header("Link"):
+        return True
+    try:
+        data = json.loads(bytes(response.content))
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool({"count", "next", "previous", "results"} & set(data))
+
+
+def assert_pagination_declared(
+    endpoint: Endpoint, client: APIClient, list_url: str, who: str
+) -> None:
+    """A paginated list MUST declare page_size_param and max_page_size.
+
+    Otherwise the page-boundary check (S2-13 F1) would silently not run.
+    """
+    if endpoint.page_size_param is not None:
+        return
+    response = send(client, "GET", list_url)
+    assert not looks_paginated(response), (
+        f"{who}: {endpoint.url_name} is a paginated list registered without page_size_param and "
+        "max_page_size, so the page-boundary leak check would be skipped. Declare them"
+    )
+
+
 def assert_list_independent_of_victim(
     endpoint: Endpoint,
     client: APIClient,
@@ -436,6 +465,8 @@ def assert_list_independent_of_victim(
     is visible in the victim's own list; `expect_ok` requires the boundary request to succeed
     (members: a 400 there would make the boundary check vacuous).
     """
+    if expect_ok:  # a member: the list answers 200 and shows its shape
+        assert_pagination_declared(endpoint, client, list_url, who)
     sizes = boundary_sizes(endpoint)
     variants = differential_requests(endpoint, victim, victim_obj, list_url, sizes)
     control_1 = [send(client, m, u, None, h) for m, u, h in variants]
@@ -533,8 +564,34 @@ def assert_cannot_create_in_other_tenant(
 
     A 201 is acceptable only if the row landed in the actor's own tenant.
     """
+    own = seed(endpoint, actor)
     payload = {**endpoint.payload(victim_obj), "tenant": victim_obj.tenant_id}
     payload["tenant_id"] = victim_obj.tenant_id
+    # (1) An otherwise VALID body plus a tenant key: a strict serializer must refuse BECAUSE of
+    # the tenant key; a lenient one must ignore it and create in the caller's tenant (S2-03 H2).
+    valid = {**endpoint.own_body(own), "tenant": victim_obj.tenant_id}
+    valid["tenant_id"] = victim_obj.tenant_id
+    count = len(snapshot(endpoint, actor))
+    injected = _attempt(
+        endpoint,
+        client,
+        "POST",
+        list_url,
+        valid,
+        victims=[victim_obj.tenant],
+        allowed=frozenset({201, 400, 403, 404, 405}),
+        who=f"{who} (tenant key, valid body)",
+    )
+    if injected.status_code == 400:
+        assert "tenant" in _body(injected), (
+            f"{who}: a valid body plus a tenant key was refused for another reason, so the "
+            "tenant injection was never evaluated"
+        )
+    elif injected.status_code == 201:
+        assert len(snapshot(endpoint, actor)) == count + 1, (
+            f"{who}: create returned 201 but no row appeared in the caller's own tenant"
+        )
+    # (2) The victim's related rows, no tenant key, is covered by assert_foreign_fk_refused.
     before = len(snapshot(endpoint, actor))
     response = _attempt(
         endpoint,
@@ -558,6 +615,9 @@ def assert_foreign_fk_refused(
     """A body naming another tenant's related rows is a 400 that looks exactly like a body naming
     ids that exist nowhere: it creates nothing, audits nothing and reveals no existence."""
     if endpoint.foreign_fk_payload is None or endpoint.missing_fk_payload is None:
+        assert endpoint.no_foreign_keys_reason.strip() or not tenant_foreign_keys(endpoint.model), (
+            f"{who}: {endpoint.url_name} has foreign keys but no foreign key payloads"
+        )
         return
     from audit.models import AuditEvent
 
@@ -582,6 +642,40 @@ def assert_foreign_fk_refused(
     assert AuditEvent.objects.all_tenants().count() == events_before, (
         f"{who}: a refused create recorded an audit event"
     )
+
+
+def assert_foreign_fk_refused_on_update(
+    endpoint: Endpoint, client: APIClient, own_obj: Any, victim_obj: Any, who: str
+) -> None:
+    """PUT and PATCH of an OWN row naming another tenant's related rows: a 400 that looks exactly
+    like one naming ids that exist nowhere; nothing changes in either tenant (S2-03 H2)."""
+    if endpoint.foreign_fk_payload is None or endpoint.missing_fk_payload is None:
+        return
+    from audit.models import AuditEvent
+
+    url = url_for(endpoint, own_obj)
+    for method in ("PUT", "PATCH"):
+        events_before = AuditEvent.objects.all_tenants().count()
+        own_before = snapshot(endpoint, own_obj.tenant)
+        foreign = _attempt(
+            endpoint,
+            client,
+            method,
+            url,
+            endpoint.foreign_fk_payload(victim_obj),
+            victims=[victim_obj.tenant],
+            allowed=REFUSED_FOREIGN_FK,
+            who=f"{who} (foreign fk on update)",
+        )
+        missing = send(client, method, url, endpoint.missing_fk_payload(victim_obj))
+        assert _shape(foreign, []) == _shape(missing, []), (
+            f"{who}: {method} naming another tenant's related id answers differently from an id "
+            f"that exists nowhere ({foreign.status_code} vs {missing.status_code})"
+        )
+        assert snapshot(endpoint, own_obj.tenant) == own_before, f"{who}: {method} changed a row"
+        assert AuditEvent.objects.all_tenants().count() == events_before, (
+            f"{who}: a refused {method} recorded an audit event"
+        )
 
 
 def assert_refused_outsider(
@@ -655,6 +749,8 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
             assert_cannot_write(endpoint, client, other, who)
             assert_cannot_delete(endpoint, client, other, who)
             assert_no_existence_oracle(endpoint, client, other, who)
+            if role in (Role.ADMIN, Role.BUYER) and endpoint.writable:
+                assert_foreign_fk_refused_on_update(endpoint, client, own, other, who)
         else:
             list_url = url_for(endpoint, other)
             assert_list_excludes_other_tenant(endpoint, client, victim.tenant, list_url, who)

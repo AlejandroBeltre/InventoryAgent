@@ -234,6 +234,14 @@ def test_the_tenant_comes_from_the_caller_never_from_the_body(world: World) -> N
         ({"is_active": 1}, "is_active", "invalid"),
         ({"surprise": 1}, "surprise", "unknown_field"),
         ({"sku": "a\x00b"}, "sku", "null_characters_not_allowed"),
+        ({"sku": 123}, "sku", "invalid_type"),
+        ({"sku": 1.50}, "sku", "invalid_type"),
+        ({"name": True}, "name", "invalid_type"),
+        ({"name": ["x"]}, "name", "invalid_type"),
+        ({"sku": "a\nb"}, "sku", "control_characters"),
+        ({"sku": "a\x85b"}, "sku", "control_characters"),
+        ({"name": "evil\u202egnp"}, "name", "control_characters"),
+        ({"name": "x\u2067y"}, "name", "control_characters"),
     ],
 )
 def test_item_validation_errors_are_400_with_field_codes(
@@ -292,8 +300,18 @@ def test_body_must_be_a_json_object(world: World) -> None:
         ({"lead_time_days": 1.5}, "lead_time_days", "invalid"),
         ({"moq": "5"}, "moq", "invalid"),
         ({"supplier": None}, "supplier", "null"),
-        ({"item": "abc"}, "item", "incorrect_type"),
-        ({"item": True}, "item", "incorrect_type"),
+        ({"item": "abc"}, "item", "does_not_exist"),
+        ({"item": True}, "item", "does_not_exist"),
+        ({"item": 1.5}, "item", "does_not_exist"),
+        ({"supplier": "1"}, "supplier", "does_not_exist"),
+        ({"supplier": 1.0}, "supplier", "does_not_exist"),
+        ({"unit_cost": " 1"}, "unit_cost", "invalid"),
+        ({"unit_cost": "1 "}, "unit_cost", "invalid"),
+        ({"unit_cost": "+1"}, "unit_cost", "invalid"),
+        ({"unit_cost": "1e2"}, "unit_cost", "invalid"),
+        ({"unit_cost": "-0"}, "unit_cost", "negative_zero"),
+        ({"unit_cost": "-0.0000"}, "unit_cost", "negative_zero"),
+        ({"unit_cost": "1" * 41}, "unit_cost", "invalid"),
     ],
 )
 def test_supplier_part_validation_errors(
@@ -459,7 +477,18 @@ def test_retrieve_and_not_found(world: World) -> None:
     c = client(world.a)
     ok = c.get(url("item-detail", pk=world.a.item.pk))
     assert ok.status_code == 200 and body(ok)["sku"] == world.a.item.sku
-    for pk in (world.b.item.pk, 10**9, 10**30, "abc"):
+    canonical = world.a.item.pk
+    for pk in (
+        world.b.item.pk,
+        10**9,
+        10**30,
+        "abc",
+        f"+{canonical}",
+        f"0{canonical}",
+        f" {canonical}",
+        "\u0661",
+        f"{canonical}\u0660",
+    ):
         response = c.get(f"/api/items/{pk}/")
         assert response.status_code == 404, pk
         assert body(response)["code"] == "not_found"
@@ -1029,3 +1058,24 @@ def test_no_user_facing_string_is_missing_from_either_catalogue() -> None:
     for lang in ("en", "es"):
         po = parse_po((LOCALE_DIR / lang / "LC_MESSAGES" / "django.po").read_text("utf-8"))
         assert [s for s in sorted(literals) if not po.get(s)] == [], lang
+
+
+def test_unicode_letters_and_accents_are_still_accepted(world: World) -> None:
+    payload = {"sku": "ÑU-1", "name": "Tornillo ñandú 螺丝", "unit_of_measure": "ud"}
+    assert client(world.a).post(url("item-list"), payload, format="json").status_code == 201
+
+
+def test_a_text_field_never_changes_value(world: World) -> None:
+    response = client(world.a).post(url("item-list"), {**ITEM, "sku": "1.50"}, format="json")
+    assert body(response)["sku"] == "1.50"
+
+
+def test_permission_instances_are_built_once() -> None:
+    from catalog import views
+
+    first = views.ItemViewSet()
+    first.request = type("R", (), {"method": "GET"})()
+    second = views.SupplierViewSet()
+    second.request = type("R", (), {"method": "GET"})()
+    assert first.get_permissions()[0] is second.get_permissions()[0]
+    assert type(first.get_permissions()[0]) is views.CAN_VIEW

@@ -118,3 +118,12 @@ msgstr "Parámetro de consulta desconocido: %(param)s."
 
 msgid "This object is used by other records and cannot be deleted."
 msgstr "Este objeto lo usan otros registros y no se puede eliminar."
+
+msgid "A text value is required."
+msgstr "Se requiere un valor de texto."
+
+msgid "Control and direction-override characters are not allowed."
+msgstr "No se permiten caracteres de control ni de anulación de dirección."
+
+msgid "Negative zero is not allowed."
+msgstr "No se permite el cero negativo."

@@ -9,6 +9,7 @@ id of another tenant is indistinguishable from an id that does not exist.
 
 from __future__ import annotations
 
+import unicodedata
 from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
@@ -20,6 +21,23 @@ from rest_framework.fields import empty
 from tenants.models import TenantOwnedModel
 
 from .models import Item, Location, Supplier, SupplierPart
+
+# Unicode bidirectional marks, embeddings, overrides and isolates (they can reorder what a
+# person reads on screen or in an export). Category Cc (C0 and C1 controls) is refused too.
+BIDI_CONTROLS = frozenset(
+    "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+)
+MAX_DECIMAL_DIGITS = 40
+
+
+def _is_plain_decimal(text: str) -> bool:
+    """-?digits(.digits)? in ASCII digits only, each part at most 40 long."""
+    whole, dot, fraction = text.removeprefix("-").partition(".")
+    parts = (whole, fraction) if dot else (whole,)
+    return all(
+        part.isascii() and part.isdigit() and len(part) <= MAX_DECIMAL_DIGITS for part in parts
+    )
+
 
 INT_MAX = 2_147_483_647  # PositiveIntegerField range on PostgreSQL
 UNIT_COST_MAX_DIGITS = 14
@@ -36,16 +54,29 @@ def _error(message: Any, code: str) -> ErrorDetail:
 class StrictCharField(serializers.CharField):
     """Text exactly as sent. Leading or trailing whitespace is refused, not trimmed."""
 
-    default_error_messages = {"whitespace": _("Leading or trailing spaces are not allowed.")}
+    default_error_messages = {
+        "whitespace": _("Leading or trailing spaces are not allowed."),
+        "invalid_type": _("A text value is required."),
+        "control_characters": _("Control and direction-override characters are not allowed."),
+    }
 
     def __init__(self, **kwargs: Any) -> None:
         kwargs.setdefault("trim_whitespace", False)
         super().__init__(**kwargs)
 
+    def to_internal_value(self, data: Any) -> str:
+        # DRF's CharField turns 123 and 1.50 into "123" and "1.5": that is a silent change.
+        if not isinstance(data, str):
+            self.fail("invalid_type")
+        return super().to_internal_value(data)
+
     def run_validation(self, data: Any = empty) -> Any:
         value = super().run_validation(data)
-        if isinstance(value, str) and value != value.strip():
-            self.fail("whitespace")
+        if isinstance(value, str):
+            if value != value.strip():
+                self.fail("whitespace")
+            if any(unicodedata.category(ch) == "Cc" or ch in BIDI_CONTROLS for ch in value):
+                self.fail("control_characters")
         return value
 
 
@@ -76,11 +107,19 @@ class StrictDecimalField(serializers.DecimalField):
 
     default_error_messages = {
         "float_not_allowed": _('Send decimal numbers as strings, for example "12.50".'),
+        "negative_zero": _("Negative zero is not allowed."),
     }
 
     def to_internal_value(self, data: Any) -> Decimal:
         if isinstance(data, bool | float):
             self.fail("float_not_allowed")
+        if isinstance(data, str):
+            # Plain digits with an optional minus and decimal point: no spaces, no plus sign,
+            # no exponent, no NaN or Infinity, bounded length.
+            if not _is_plain_decimal(data):
+                self.fail("invalid")
+            if data.startswith("-") and not data.strip("-0."):
+                self.fail("negative_zero")
         return super().to_internal_value(data)
 
 
@@ -102,6 +141,13 @@ class TenantRelatedField(serializers.PrimaryKeyRelatedField):  # type: ignore[ty
 
     def get_queryset(self) -> Any:
         return self._related_model.objects.all()
+
+    def to_internal_value(self, data: Any) -> Any:
+        # Exactly a JSON integer. A float, a numeric string or a boolean is refused with the
+        # same error as an id that does not exist.
+        if isinstance(data, bool) or not isinstance(data, int):
+            self.fail("does_not_exist")
+        return super().to_internal_value(data)
 
     def use_pk_only_optimization(self) -> bool:
         return False
