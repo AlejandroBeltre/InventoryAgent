@@ -37,7 +37,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from tenants.api import TenantAPIView
 
-from . import jwt, mfa, throttle, tokens
+from . import jwt, locking, mfa, throttle, tokens
 from .audit_events import emit
 from .errors import error_response
 from .hooks import run_post_password_hooks
@@ -278,6 +278,8 @@ class TokenRefreshView(TenantAPIView):
                     with transaction.atomic():
                         emit("auth.refresh_reuse_detected", user=exc.user, actor=None)
                 detail = _("This refresh token was already used. Sign in again.")
+            elif exc.code == "token_revoked":
+                detail = _("This session was ended. Sign in again.")
             elif exc.code == "mfa_required_relogin":
                 return error_response(
                     exc.code,
@@ -481,7 +483,7 @@ class PasswordResetConfirmView(TenantAPIView):
             # Single use under concurrency (review F11): lock the user row, then re-check the
             # token against the locked row. The winner changes the password hash, which makes
             # the token invalid for the loser, who re-reads the row after the lock is released.
-            locked = User.objects.select_for_update().filter(pk=user.pk, is_active=True).first()
+            locked = locking.lock_user(user.pk)  # FOR NO KEY UPDATE; see accounts/locking.py
             if locked is None or not default_token_generator.check_token(
                 locked, data.validated_data["token"]
             ):

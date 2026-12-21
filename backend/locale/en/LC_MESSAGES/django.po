@@ -100,3 +100,6 @@ msgstr "Your password is required to start this setup."
 
 msgid "Two-factor authentication is required. Sign in again."
 msgstr "Two-factor authentication is required. Sign in again."
+
+msgid "This session was ended. Sign in again."
+msgstr "This session was ended. Sign in again."

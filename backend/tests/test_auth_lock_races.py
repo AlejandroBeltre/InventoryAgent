@@ -1,0 +1,297 @@
+"""S2-20 (S2-02 finding F12): the user row lock versus refresh, on PostgreSQL.
+
+Lock order of accounts/ (accounts/locking.py): user row FOR NO KEY UPDATE first, then token
+rows. `rotate_refresh` locks a family's token rows and then inserts the new record, which takes
+FOR KEY SHARE on the user row. With FOR UPDATE on the user row an MFA or password writer
+deadlocked against it (finding F12). Each test below races such a writer against refreshes of
+another family of the same user, 30 times, with a fresh user per iteration.
+
+To make the overlap certain instead of lucky, `issue_token_pair` waits 0.15 s before inserting
+(the refresh then holds its token row locks while the writer takes the user row and asks for
+the token rows). Each thread has its own connection (closed in a `finally`).
+
+Every iteration requires: no thread raised (a raw OperationalError or DeadlockDetected would
+surface as an exception through the test client), no thread hung, and every response is one of
+the typed outcomes the endpoint already defines.
+
+Skipped on SQLite (no row locks) with a visible reason; the guard test fails when CI is set and
+the database is not PostgreSQL.
+"""
+
+from __future__ import annotations
+
+import itertools
+import os
+import threading
+import time
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from accounts import mfa, tokens
+from accounts.models import MfaCredential, RefreshTokenRecord, User
+from django.contrib.auth.tokens import default_token_generator
+from django.db import close_old_connections, connection
+from django.urls import reverse
+from django.utils import timezone
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
+from rest_framework.test import APIClient
+from tenants.models import Tenant
+
+from tests.auth_helpers import REFRESH_HEADER, bearer, login
+from tests.harness.world import PASSWORD
+from tests.membership_helpers import member
+from tests.mfa_helpers import code_for, enable_mfa
+
+IS_POSTGRES = connection.vendor == "postgresql"
+requires_postgres = pytest.mark.skipif(
+    not IS_POSTGRES,
+    reason="S2-20 needs PostgreSQL row locks (SELECT ... FOR NO KEY UPDATE); runs in CI.",
+)
+ITERATIONS = 30
+NEW_PASSWORD = "An0ther-Str0ng-Passw0rd!"  # noqa: S105
+
+_counter = itertools.count(1)
+
+
+def test_ci_runs_the_lock_order_races_on_postgres() -> None:
+    """The race tests are skipped on SQLite; CI must never silently fall back to it."""
+    if os.environ.get("CI"):
+        assert connection.vendor == "postgresql"
+
+
+def _ip() -> str:
+    n = next(_counter)
+    return f"10.{(n >> 16) & 255}.{(n >> 8) & 255}.{n & 255}"  # a fresh address: no throttle
+
+
+_tenant: list[Tenant] = []
+
+
+def _user() -> User:
+    """A fresh buyer (MFA not required by policy) in one tenant shared by the test."""
+    if not _tenant:
+        _tenant.append(Tenant.objects.create(name="Lock race", slug="lock-race"))
+    user = User.objects.create_user(f"lockrace{next(_counter)}@example.com", PASSWORD)
+    member(user, _tenant[0], "buyer")
+    return user
+
+
+@pytest.fixture(autouse=True)
+def _forget_tenant() -> Any:
+    _tenant.clear()  # the database is rebuilt after each test, so the tenant is gone
+    yield
+    _tenant.clear()
+
+
+def _session(user: User, *, proof: bool = False) -> tokens.TokenPair:
+    return tokens.issue_token_pair(user, mfa_verified_at=timezone.now() if proof else None)
+
+
+def _refresh(cookie: str) -> Any:
+    client = APIClient()
+    client.cookies["refresh_token"] = cookie
+    extra: dict[str, Any] = {**REFRESH_HEADER, "REMOTE_ADDR": _ip()}
+    return client.post(reverse("accounts:token-refresh"), **extra)
+
+
+def _race(*jobs: Callable[[], Any]) -> list[Any]:
+    """Run the jobs together on their own connections. An exception is returned, not raised."""
+    barrier = threading.Barrier(len(jobs))
+    results: list[Any] = [None] * len(jobs)
+    done = [False] * len(jobs)
+
+    def wrap(i: int, job: Callable[[], Any]) -> None:
+        try:
+            barrier.wait(10)
+            results[i] = job()
+            done[i] = True
+        except BaseException as exc:  # noqa: BLE001 - reported to the test
+            results[i] = exc
+            done[i] = True
+        finally:
+            close_old_connections()
+
+    threads = [threading.Thread(target=wrap, args=(i, j)) for i, j in enumerate(jobs)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=60)
+    assert all(done), "a thread is still running after 60 s: a hang or a lock that never ended"
+    return results
+
+
+def _no_raw_errors(results: list[Any]) -> None:
+    errors = [r for r in results if isinstance(r, BaseException)]
+    assert not errors, f"a raw error surfaced: {[repr(e) for e in errors]}"
+
+
+def _code(response: Any) -> str | None:
+    body = response.json()
+    return str(body["code"]) if isinstance(body, dict) and "code" in body else None
+
+
+@pytest.fixture
+def slow_insert(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the refresh's token row locks for a moment before it inserts the new record."""
+    real = tokens.issue_token_pair
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        time.sleep(0.15)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(tokens, "issue_token_pair", slow)
+
+
+def _begin(user: User) -> str:
+    return mfa.begin_enrolment(user).secret
+
+
+def _confirm(access: str, secret: str) -> Any:
+    client = bearer(access)
+    return client.post(
+        reverse("accounts:mfa-enroll-confirm"),
+        {"code": code_for(secret)},
+        format="json",
+        REMOTE_ADDR=_ip(),
+    )
+
+
+# The typed refusals of a refresh that enrolment or a password change just ended.
+ENROL_REFUSALS = {"token_revoked", "mfa_required_relogin"}
+
+
+def _check_refresh_after_enrol(response: Any) -> None:
+    if response.status_code != 200:
+        assert response.status_code == 401 and _code(response) in ENROL_REFUSALS, response.json()
+
+
+@requires_postgres
+def test_enrolment_confirm_versus_refresh(transactional_audit_db: None, slow_insert: None) -> None:
+    def once() -> None:
+        user = _user()
+        old = _session(user)  # a login that predates MFA
+        mine = _session(user)
+        secret = _begin(user)
+        results = _race(lambda: _confirm(mine.access, secret), lambda: _refresh(old.refresh))
+        _no_raw_errors(results)
+        confirmed, refreshed = results
+        assert confirmed.status_code == 200, confirmed.json()
+        _check_refresh_after_enrol(refreshed)
+        assert MfaCredential.objects.get(user=user).confirmed_at is not None
+        live = RefreshTokenRecord.objects.filter(user=user, revoked_at__isnull=True)
+        assert {r.family_id for r in live} == {mine.family_id}  # the old login did not survive
+
+    for _ in range(ITERATIONS):
+        once()
+
+
+@requires_postgres
+def test_enrolment_confirm_versus_refresh_versus_login(
+    transactional_audit_db: None, slow_insert: None
+) -> None:
+    def once() -> None:
+        user = _user()
+        old = _session(user)
+        mine = _session(user)
+        secret = _begin(user)
+        results = _race(
+            lambda: _confirm(mine.access, secret),
+            lambda: _refresh(old.refresh),
+            lambda: login(user.email, PASSWORD, REMOTE_ADDR=_ip()),
+        )
+        _no_raw_errors(results)
+        confirmed, refreshed, logged_in = results
+        assert confirmed.status_code == 200, confirmed.json()
+        _check_refresh_after_enrol(refreshed)
+        if logged_in.status_code != 200:  # the login ran after MFA was enabled: the 2nd step
+            assert logged_in.status_code == 401 and _code(logged_in) == "mfa_required"
+
+    for _ in range(ITERATIONS):
+        once()
+
+
+@requires_postgres
+def test_disable_versus_refresh(transactional_audit_db: None, slow_insert: None) -> None:
+    def once() -> None:
+        user = _user()
+        enable_mfa(user)
+        mine = _session(user, proof=True)  # fresh proof, so disable is allowed
+        other = _session(user, proof=True)
+        results = _race(
+            lambda: bearer(mine.access).post(
+                reverse("accounts:mfa-disable"), format="json", REMOTE_ADDR=_ip()
+            ),
+            lambda: _refresh(other.refresh),
+        )
+        _no_raw_errors(results)
+        disabled, refreshed = results
+        assert disabled.status_code == 200, disabled.json()
+        assert refreshed.status_code == 200, refreshed.json()
+        assert not MfaCredential.objects.filter(user=user).exists()
+        assert not RefreshTokenRecord.objects.filter(
+            user=user, revoked_at__isnull=True, mfa_verified_at__isnull=False
+        ).exists()  # the stamps were cleared on every live record, including the rotated-in one
+
+    for _ in range(ITERATIONS):
+        once()
+
+
+@requires_postgres
+def test_password_change_versus_refresh(transactional_audit_db: None, slow_insert: None) -> None:
+    def once() -> None:
+        user = _user()
+        mine = _session(user)
+        other = _session(user)
+        results = _race(
+            lambda: bearer(mine.access).post(
+                reverse("accounts:password-change"),
+                {"current_password": PASSWORD, "new_password": NEW_PASSWORD},
+                format="json",
+                REMOTE_ADDR=_ip(),
+            ),
+            lambda: _refresh(other.refresh),
+        )
+        _no_raw_errors(results)
+        changed, refreshed = results
+        assert changed.status_code == 200, changed.json()
+        if refreshed.status_code != 200:
+            # Existing typed outcomes for a login ended by the password change.
+            assert refreshed.status_code == 401
+            assert _code(refreshed) in {"token_invalid", "token_reuse_detected"}
+        live = RefreshTokenRecord.objects.filter(user=user, revoked_at__isnull=True)
+        assert live.count() == 1  # only the login the change itself issued
+
+    for _ in range(ITERATIONS):
+        once()
+
+
+@requires_postgres
+def test_password_reset_confirm_versus_refresh(
+    transactional_audit_db: None, slow_insert: None
+) -> None:
+    def once() -> None:
+        user = _user()
+        other = _session(user)
+        uid = urlsafe_base64_encode(force_bytes(user.pk))
+        token = default_token_generator.make_token(user)
+        results = _race(
+            lambda: APIClient().post(
+                reverse("accounts:password-reset-confirm"),
+                {"uid": uid, "token": token, "new_password": NEW_PASSWORD},
+                format="json",
+                REMOTE_ADDR=_ip(),
+            ),
+            lambda: _refresh(other.refresh),
+        )
+        _no_raw_errors(results)
+        reset, refreshed = results
+        assert reset.status_code == 200, reset.json()
+        if refreshed.status_code != 200:
+            assert refreshed.status_code == 401
+            assert _code(refreshed) in {"token_invalid", "token_reuse_detected"}
+        assert not RefreshTokenRecord.objects.filter(user=user, revoked_at__isnull=True).exists()
+
+    for _ in range(ITERATIONS):
+        once()

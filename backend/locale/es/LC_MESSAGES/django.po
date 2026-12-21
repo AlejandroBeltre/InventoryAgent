@@ -100,3 +100,6 @@ msgstr "Se necesita tu contraseña para iniciar esta configuración."
 
 msgid "Two-factor authentication is required. Sign in again."
 msgstr "Se requiere la verificación en dos pasos. Inicia sesión de nuevo."
+
+msgid "This session was ended. Sign in again."
+msgstr "Esta sesión se cerró. Inicia sesión de nuevo."
