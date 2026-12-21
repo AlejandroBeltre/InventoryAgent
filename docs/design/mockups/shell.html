@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>App shell</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var t = A.t, view = 'page';
+  var VIEWS = ['page', 'not_found', 'server_error'];
+  function views() {
+    return '<nav class="mockviews" aria-label="' + t('mock.view') + '"><strong>' + t('mock.view') + ':</strong>' + VIEWS.map(function (v) { return '<button type="button" class="btn btn-sm' + (v === view ? ' btn-primary' : '') + '" data-act="view" data-v="' + v + '" aria-pressed="' + (v === view) + '">' + v + '</button>'; }).join('') + '<a href="login.html#no_membership">no_active_tenant</a> <a href="login.html#token_expired">token_expired</a></nav>';
+  }
+  function render(c) {
+    if (view === 'not_found') return '<h1>' + t('state.not_found_title') + '</h1>' + A.banner('info', '', t('state.not_found_body'), { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'not_found' }) + '</span></p><p><a href="items.html">' + t('nav.items') + '</a></p>' });
+    if (view === 'server_error') return '<h1>' + t('state.server_error_title') + '</h1>' + A.banner('danger', '', t('state.server_error_body'), { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'server_error' }) + '</span> <span class="code">' + t('common.request_id', { id: 'req_8f3a21c9' }) + '</span></p><p>' + A.btn(t('common.retry'), { act: 'retry' }) + '</p>' });
+    return '<h1>' + t('nav.items') + '</h1><p>' + t('mock.same_pattern') + '</p>' + A.readonlyNotice() +
+      '<h2>' + t('lang.' + A.S.lang) + '</h2><p>' + A.num(1234567.891) + ' \u00B7 ' + A.money(1234.5) + ' \u00B7 ' + A.date('2026-12-20') + '</p><p class="hint">' + t('mock.proposed') + ': currency DOP</p>';
+  }
+  A.init({ titleKey: 'app.name', nav: 'items', views: views, render: render, onAct: function (a, el) { if (a === 'view') { view = el.dataset.v; A.rerender('main'); } } });
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status components</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var t = A.t;
+  function render() {
+    var rows = [0, 1, 2, 3, 4].map(function (n) { return '<tr><td>' + n + '</td><td>' + A.tierBadge({ tier: n }) + '</td><td>' + t('badge.tier_help.' + n) + '</td></tr>'; }).join('');
+    return '<h1>' + t('field.tier') + '</h1><div class="tablewrap" tabindex="0" role="region" aria-label="' + t('field.tier') + '"><table><tbody>' + rows +
+      '<tr><td>\u2014</td><td>' + A.tierBadge({ tier: 2, stale: true, lastData: '2026-10-02', demotedFrom: 3 }) + '</td><td>' + t('badge.stale_help', { date: A.date('2026-10-02') }) + '</td></tr>' +
+      '<tr><td>\u2014</td><td>' + A.badge('neutral', t('badge.not_evaluated')) + '</td><td>' + t('common.proposed_field') + '</td></tr>' +
+      '<tr><td>\u2014</td><td>' + A.badge('danger', t('badge.failed')) + '</td><td>' + t('import.status.failed') + '</td></tr></tbody></table></div>' +
+      '<h2 style="margin-top:24px">' + t('badge.insufficient') + '</h2>' + A.banner('danger', t('badge.insufficient'), t('badge.insufficient_help'), { role: 'status' }) +
+      A.banner('warning', t('banner.stale_title', { count: 2 }), t('banner.stale_body'), { role: 'status' }) + A.banner('warning', t('banner.demotion_title', { count: 2 }), t('banner.demotion_body'), { role: 'status' }) +
+      A.banner('danger', t('banner.failed_job_title'), t('banner.failed_job_body', { file: 'compras_q4.csv' }), { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'job_failed' }) + '</span></p>' }) +
+      A.banner('success', t('import.result_ok'), '', { role: 'status' }) + A.banner('info', '', t('common.read_only_notice', { role: t('role.viewer') }), { role: 'status' }) +
+      '<h2>' + t('common.actions') + '</h2><div class="actions">' + A.btn(t('common.save'), { kind: 'primary' }) + A.btn(t('common.cancel')) + A.btn(t('items.deactivate'), { kind: 'danger', icon: 'block' }) + A.btn(t('common.clear_filters'), { icon: 'filter_alt_off' }) + A.iconBtn('edit', t('common.edit')) + A.iconBtn('block', t('items.deactivate')) + A.iconBtn('check_circle', t('items.reactivate')) + A.iconBtn('visibility', t('common.view')) + A.pill('success', t('common.active')) + A.pill('neutral', t('common.inactive')) + A.btn(t('common.retry'), { act: 'toast' }) + A.btn(t('common.save'), { disabled: true }) + '</div>';
+  }
+  A.init({ titleKey: 'field.tier', nav: '', render: render, onAct: function (a) { if (a === 'toast') A.toast('common.saved'); } });
+}());
+</script>
+</body>
+</html>
