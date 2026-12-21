@@ -77,8 +77,23 @@ REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "accounts.errors.api_exception_handler",
     # JSON only: no form or multipart bodies, so a cross-site HTML form cannot POST to the API
     # without a CORS preflight.
-    "DEFAULT_PARSER_CLASSES": ["rest_framework.parsers.JSONParser"],
+    "DEFAULT_PARSER_CLASSES": ["accounts.parsers.StrictJSONParser"],
 }
+
+# ---- JSON request body hardening (S2-19). Validated at startup, in every environment. ------
+# The size cap is checked before the body is read; the depth cap before json.loads runs.
+try:
+    JSON_BODY_MAX_BYTES = int(os.environ.get("JSON_BODY_MAX_BYTES", str(1024 * 1024)))
+    JSON_MAX_DEPTH = int(os.environ.get("JSON_MAX_DEPTH", "32"))
+except ValueError as _exc:
+    raise RuntimeError("JSON_BODY_MAX_BYTES and JSON_MAX_DEPTH must be integers") from _exc
+if not 1 <= JSON_BODY_MAX_BYTES <= 16 * 1024 * 1024:
+    raise RuntimeError("JSON_BODY_MAX_BYTES must be an integer between 1 and 16777216")
+if not 1 <= JSON_MAX_DEPTH <= 100:
+    raise RuntimeError("JSON_MAX_DEPTH must be an integer between 1 and 100")
+# Django's own cap (applies to request.body and form parsing) follows the JSON cap, so the two
+# can never disagree.
+DATA_UPLOAD_MAX_MEMORY_SIZE = JSON_BODY_MAX_BYTES
 
 # ---- JWT (S2-01). Every value is a proposed default, not a decision: see the PR. ----------
 JWT_ACCESS_SECONDS = 10 * 60

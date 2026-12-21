@@ -62,6 +62,19 @@ msgstr "We received a request to reset your password. Open this link to choose a
 msgid "This password reset link is not valid or has expired."
 msgstr "This password reset link is not valid or has expired."
 
+
+msgid "The request body is not valid JSON."
+msgstr "The request body is not valid JSON."
+
+msgid "The request body is malformed."
+msgstr "The request body is malformed."
+
+msgid "The request body is nested too deeply."
+msgstr "The request body is nested too deeply."
+
+msgid "The request body is too large."
+msgstr "The request body is too large."
+
 msgid "The filter %(param)s must be true or false."
 msgstr "The filter %(param)s must be true or false."
 

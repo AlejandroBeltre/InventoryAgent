@@ -29,7 +29,7 @@ from typing import Any
 
 import pytest
 from accounts import mfa, tokens
-from accounts.models import MfaCredential, RefreshTokenRecord, User
+from accounts.models import MfaChallenge, MfaCredential, MfaRecoveryCode, RefreshTokenRecord, User
 from django.contrib.auth.tokens import default_token_generator
 from django.db import close_old_connections, connection
 from django.urls import reverse
@@ -292,6 +292,127 @@ def test_password_reset_confirm_versus_refresh(
             assert refreshed.status_code == 401
             assert _code(refreshed) in {"token_invalid", "token_reuse_detected"}
         assert not RefreshTokenRecord.objects.filter(user=user, revoked_at__isnull=True).exists()
+
+    for _ in range(ITERATIONS):
+        once()
+
+
+# ---- S2-20 review F1: the second login step (mfa/verify) versus the MFA writers -------------
+# `mfa/verify` used to lock the credential or recovery rows and only then update the user row
+# (`last_login`), the opposite of `mfa.disable` and `regenerate_recovery_codes`.
+
+
+def _verify(user: User, code: str) -> Any:
+    challenge, _seconds = mfa.issue_challenge(user, MfaChallenge.VERIFY)
+    return APIClient().post(
+        reverse("accounts:mfa-verify"),
+        {"challenge": challenge, "code": code},
+        format="json",
+        REMOTE_ADDR=_ip(),
+    )
+
+
+@pytest.fixture
+def code_checked(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Set once `check_code` has locked the credential or recovery rows; the verify then
+    pauses 0.2 s, so a writer that starts at that moment must take the user row meanwhile."""
+    event = threading.Event()
+    real = mfa.check_code
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        result = real(*args, **kwargs)
+        event.set()
+        time.sleep(0.2)
+        return result
+
+    monkeypatch.setattr(mfa, "check_code", slow)
+    return event
+
+
+def _after(event: threading.Event, job: Callable[[], Any]) -> Callable[[], Any]:
+    def run() -> Any:
+        assert event.wait(10), "the verify never reached its code check"
+        return job()
+
+    return run
+
+
+def _verify_outcome(response: Any) -> None:
+    if response.status_code != 200:
+        assert response.status_code == 401 and _code(response) == "invalid_mfa_code", (
+            response.json()
+        )
+
+
+@requires_postgres
+def test_disable_versus_verify_with_a_totp_code(
+    transactional_audit_db: None, code_checked: threading.Event
+) -> None:
+    def once() -> None:
+        code_checked.clear()
+        user = _user()
+        secret = enable_mfa(user)
+        mine = _session(user, proof=True)
+        results = _race(
+            _after(
+                code_checked,
+                lambda: bearer(mine.access).post(
+                    reverse("accounts:mfa-disable"), format="json", REMOTE_ADDR=_ip()
+                ),
+            ),
+            lambda: _verify(user, code_for(secret)),
+        )
+        _no_raw_errors(results)
+        disabled, verified = results
+        assert disabled.status_code == 200, disabled.json()
+        _verify_outcome(verified)
+        assert not MfaCredential.objects.filter(user=user).exists()
+
+    for _ in range(ITERATIONS):
+        once()
+
+
+@requires_postgres
+def test_regenerate_versus_verify_with_a_recovery_code(
+    transactional_audit_db: None, code_checked: threading.Event
+) -> None:
+    def once() -> None:
+        code_checked.clear()
+        user = _user()
+        enable_mfa(user)
+        old_codes = mfa.regenerate_recovery_codes(user)
+        mine = _session(user, proof=True)
+        results = _race(
+            _after(
+                code_checked,
+                lambda: bearer(mine.access).post(
+                    reverse("accounts:mfa-recovery-regenerate"), format="json", REMOTE_ADDR=_ip()
+                ),
+            ),
+            lambda: _verify(user, old_codes[0]),
+        )
+        _no_raw_errors(results)
+        regenerated, verified = results
+        assert regenerated.status_code == 200, regenerated.json()
+        _verify_outcome(verified)
+        assert MfaRecoveryCode.objects.filter(user=user).count() == 10
+
+    for _ in range(ITERATIONS):
+        once()
+
+
+@requires_postgres
+def test_verify_versus_verify_of_the_same_code_has_one_winner(
+    transactional_audit_db: None, slow_insert: None
+) -> None:
+    def once() -> None:
+        user = _user()
+        secret = enable_mfa(user)
+        code = code_for(secret)
+        results = _race(lambda: _verify(user, code), lambda: _verify(user, code))
+        _no_raw_errors(results)
+        assert sorted(r.status_code for r in results) == [200, 401], [r.json() for r in results]
+        _verify_outcome(next(r for r in results if r.status_code != 200))
 
     for _ in range(ITERATIONS):
         once()
