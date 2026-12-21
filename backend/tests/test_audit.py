@@ -29,6 +29,7 @@ from audit.services import (
     record_updated,
     snapshot,
 )
+from cryptography.fernet import Fernet
 from django.apps import apps
 from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ImproperlyConfigured
@@ -702,6 +703,7 @@ PROD_ENV = {
     "FRONTEND_BASE_URL": "https://app.example.test",
     "AUTH_ALLOWED_ORIGINS": "https://app.example.test",
     "AUTH_TRUSTED_PROXY_COUNT": "1",
+    "MFA_ENCRYPTION_KEY": Fernet.generate_key().decode(),  # a key in the repo would be public
 }
 
 

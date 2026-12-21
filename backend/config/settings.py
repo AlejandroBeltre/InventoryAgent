@@ -1,4 +1,5 @@
 import os
+import re
 from pathlib import Path
 
 import dj_database_url
@@ -152,6 +153,11 @@ AUTH_THROTTLES = {
     "reset_ip": {"limit": 10, "window": 60 * 60},
     "reset_account": {"limit": 3, "window": 60 * 60},
     "confirm_ip": {"limit": 20, "window": 60 * 60},
+    # S2-02. Wrong MFA codes ALSO count against `login_account` (one lockout per account for
+    # every guessable secret); these two are the per-IP cap and the password re-check that
+    # starts an enrolment from a logged-in session.
+    "mfa_ip": {"limit": 20, "window": 15 * 60},
+    "mfa_password": {"limit": 5, "window": 15 * 60},
 }
 # How many trusted proxies sit in front of the app (0: use REMOTE_ADDR). REQUIRED when
 # DJANGO_DEBUG is off (no default: a wrong value silently breaks every per-IP limit); the human
@@ -164,8 +170,95 @@ if _PROXY_COUNT is None:
 if not _PROXY_COUNT.isdigit():
     raise RuntimeError("AUTH_TRUSTED_PROXY_COUNT must be a non-negative integer")
 AUTH_TRUSTED_PROXY_COUNT = int(_PROXY_COUNT)
-# Extension point after the password check (MFA, S2-02): dotted paths of hook(request, user).
-AUTH_POST_PASSWORD_HOOKS: list[str] = []
+# Extension point after the password check: dotted paths of hook(request, user). S2-02 puts
+# the MFA decision here; a hook that stops the login raises accounts.errors.AuthApiError.
+AUTH_POST_PASSWORD_HOOKS: list[str] = ["accounts.mfa.post_password_hook"]
+
+# ---- MFA (S2-02). Every value is a proposed default, not a decision: see the PR. ----------
+MFA_ISSUER = os.environ.get("MFA_ISSUER", "Inventory Engine")  # shown in the authenticator app
+MFA_CHALLENGE_SECONDS = 5 * 60  # life of the token issued between password and second factor
+MFA_STEP_UP_MAX_AGE_MINUTES = 5  # how recent an MFA proof must be (1 to 60) for step_up_required
+MFA_RECOVERY_CODE_COUNT = 10
+MFA_ENCRYPTION_KEY_ID = os.environ.get("MFA_ENCRYPTION_KEY_ID", "m1")
+MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")  # a Fernet key (url-safe base64)
+# Decrypt-only keys for rotation: MFA_PREVIOUS_ENCRYPTION_KEYS="m0:<fernet key>,...".
+MFA_PREVIOUS_ENCRYPTION_KEYS: dict[str, str] = {}
+for _pair in os.environ.get("MFA_PREVIOUS_ENCRYPTION_KEYS", "").split(","):
+    if not _pair:
+        continue
+    _kid, _sep, _key = _pair.partition(":")
+    if not _sep or not _kid or not _key:
+        raise RuntimeError("MFA_PREVIOUS_ENCRYPTION_KEYS must look like 'kid:key,kid:key'")
+    MFA_PREVIOUS_ENCRYPTION_KEYS[_kid] = _key
+
+
+# Keys that are public (in this repository) and must NEVER be accepted with DEBUG off. The
+# development key is derived from one constant; the test keys are listed by name. A test pins
+# that every Fernet-shaped literal in tests/ is in this set (review F1).
+MFA_DEV_ENCRYPTION_KEY = "BwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyAhIiMkJSY="  # noqa: S105
+MFA_PUBLIC_TEST_KEYS = frozenset(
+    {
+        "fsPmMu9mPc_V7SE_9SknIYIp9z3MWRfiQZUcR-891cM=",
+        "qrPXrK1Xv1geG21EKKFoLXBX6yf1oiARBzEz88AnOIg=",
+        "_nvVYcwTlXkl-MKkdOkiSc4UYTDPAy1rO58-ylk5XgM=",
+    }
+)
+MFA_PUBLIC_KEYS = MFA_PUBLIC_TEST_KEYS | {MFA_DEV_ENCRYPTION_KEY}
+_MFA_KEY_ID_PATTERN = r"[A-Za-z0-9_-]{1,32}"  # the column is 32 characters
+
+
+def _bad_fernet_key(key: str) -> bool:
+    """True unless `key` is url-safe base64 of exactly 32 bytes that look random.
+
+    Refused: any public key of this repository, an arithmetic byte sequence (counting up or
+    down, constant), a repeated block, fewer than 12 distinct byte values. A heuristic cannot
+    prove randomness: generate the key with the command in the runbook.
+    """
+    import base64
+    import binascii
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]{43}=", key):
+        return True
+    try:
+        raw = base64.urlsafe_b64decode(key.encode("ascii"))
+    except (binascii.Error, UnicodeError, ValueError):
+        return True
+    if key in MFA_PUBLIC_KEYS or len(raw) != 32 or len(set(raw)) < 12:
+        return True
+    steps = {(raw[i + 1] - raw[i]) % 256 for i in range(31)}
+    if len(steps) == 1:  # constant, counting up or counting down
+        return True
+    return any(raw == raw[:n] * (32 // n) for n in (1, 2, 4, 8, 16))
+
+
+if not re.fullmatch(_MFA_KEY_ID_PATTERN, MFA_ENCRYPTION_KEY_ID) or not all(
+    re.fullmatch(_MFA_KEY_ID_PATTERN, k) for k in MFA_PREVIOUS_ENCRYPTION_KEYS
+):
+    raise RuntimeError("MFA key ids must be 1 to 32 characters of letters, digits, '_' or '-'")
+if not 0 < MFA_STEP_UP_MAX_AGE_MINUTES <= 60:
+    raise RuntimeError("MFA_STEP_UP_MAX_AGE_MINUTES must be greater than 0 and at most 60")
+
+if DEBUG and not MFA_ENCRYPTION_KEY:
+    # A fixed, public development key: secrets sealed with it protect nothing.
+    MFA_ENCRYPTION_KEY = MFA_DEV_ENCRYPTION_KEY
+if not DEBUG:
+    if _bad_fernet_key(MFA_ENCRYPTION_KEY):
+        raise RuntimeError(
+            "MFA_ENCRYPTION_KEY must be set to a random Fernet key (32 random bytes, url-safe "
+            "base64) when DJANGO_DEBUG is not 1"
+        )
+    if any(_bad_fernet_key(k) for k in MFA_PREVIOUS_ENCRYPTION_KEYS.values()):
+        raise RuntimeError(
+            "every MFA_PREVIOUS_ENCRYPTION_KEYS key must be a random Fernet key as well"
+        )
+    if MFA_ENCRYPTION_KEY in (SECRET_KEY, JWT_SIGNING_KEY):
+        raise RuntimeError(
+            "MFA_ENCRYPTION_KEY must differ from DJANGO_SECRET_KEY and JWT_SIGNING_KEY"
+        )
+    if MFA_ENCRYPTION_KEY_ID in MFA_PREVIOUS_ENCRYPTION_KEYS or MFA_ENCRYPTION_KEY in (
+        MFA_PREVIOUS_ENCRYPTION_KEYS.values()
+    ):
+        raise RuntimeError("MFA_PREVIOUS_ENCRYPTION_KEYS must not repeat the active key or its id")
 
 # Password reset: the link works once (Django's token is bound to the password hash) and
 # expires after this many seconds. The email goes through Django's EMAIL_BACKEND; the
@@ -217,6 +310,9 @@ TENANT_EXEMPT_MODELS = [
     "accounts.User",
     "accounts.AuthThrottle",
     "accounts.RefreshTokenRecord",
+    "accounts.MfaCredential",
+    "accounts.MfaRecoveryCode",
+    "accounts.MfaChallenge",
     "audit.PlatformAuditEvent",
 ]
 

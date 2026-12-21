@@ -13,12 +13,16 @@ from typing import Any
 import pytest
 from accounts.emails import InvalidEmailAddress, clean_email_address, normalize_email_address
 from accounts.models import User
+from cryptography.fernet import Fernet
 from django.conf import settings
 
 from tests.i18n_tools import BACKEND, LOCALE_DIR, compile_mo, parse_po, placeholders
 
 GOOD_KEY = "Zq8vN2mXk4Rt7Yb1Hs6Lw9Pd3Fc5Gj0A"
 OLD_KEY = "Qw3rTy7uIo9pAs2dFg5hJk8lZx1cVb4N"
+# Generated on every run: a key written in the repository is public (startup refuses it).
+GOOD_FERNET_KEY = Fernet.generate_key().decode()
+OLD_FERNET_KEY = Fernet.generate_key().decode()
 PROD = {
     "DJANGO_DEBUG": "0",
     "DJANGO_SECRET_KEY": "s" * 40,
@@ -26,11 +30,14 @@ PROD = {
     "FRONTEND_BASE_URL": "https://app.example.test",
     "AUTH_ALLOWED_ORIGINS": "https://app.example.test",
     "AUTH_TRUSTED_PROXY_COUNT": "1",
+    "MFA_ENCRYPTION_KEY": GOOD_FERNET_KEY,
 }
 
 
 def settings_run(env: Mapping[str, str | None], expr: str) -> subprocess.CompletedProcess[str]:
-    merged = {k: v for k, v in os.environ.items() if not k.startswith(("JWT_", "FRONTEND_"))}
+    merged = {
+        k: v for k, v in os.environ.items() if not k.startswith(("JWT_", "FRONTEND_", "MFA_"))
+    }
     for key, value in env.items():
         if value is None:
             merged.pop(key, None)
