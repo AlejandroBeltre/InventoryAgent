@@ -10,6 +10,10 @@
 
 ## Implementation notes
 
+- Icons: self-host Material Symbols Outlined (Apache-2.0) and flag it as a new dependency and licence in the PR (rule 6); do not load Google Fonts at runtime. Use the icon table in `components.md` and keep the text alternatives.
+- No delete UI anywhere for history data (decision Q14). Do not build delete buttons, dialogs or endpoints calls; supplier parts use deactivate once `is_active` exists (api-needs N14).
+- One `--control-height` token for every control; test that a toolbar row's controls have equal computed heights.
+- Logo: build from the approved concept in `brand.html` as an inline SVG component; favicon from the symbol.
 - i18n: react-i18next with `keySeparator: false`, `nsSeparator: false`; ICU plurals need `i18next-icu` (flag the dependency and its licence in the PR, rule 6). Copy files are copied from `docs/design/copy/` into the frontend translation location; do not retype strings. No string literals in components (lint rule).
 - Formats: `Intl` helpers for number, money (tenant currency), date; locale `en-US` and `es-419` unless the owner decided otherwise. Imports and API use ISO dates.
 - Errors: map API `code` to `err.*`, `val.*`, `import.row.*`, `import.err.*`; show `common.error_code`; unknown codes show the server message and the code. Never swallow an error or render an empty list on failure.

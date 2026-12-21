@@ -73,11 +73,11 @@
       cols: function () { return [
         { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return itemName(r.itemId); } },
         { k: 'start', label: 'field.start_date', sort: true, html: function (r) { return A.date(r.start); } },
-        { k: 'end', label: 'field.end_date', sort: true, val: function (r) { return r.end || '9999'; }, html: function (r) { return r.end ? A.date(r.end) : A.badge('warning', t('stock.ongoing')); } }]; }
+        { k: 'end', label: 'field.end_date', sort: true, val: function (r) { return r.end || '9999'; }, html: function (r) { return r.end ? A.date(r.end) : A.pill('warning', t('stock.ongoing')); } }]; }
     }
   };
   function actionsCol(c, tab) {
-    return { k: 'act', html: function (r) { var nm = '<span class="sr-only"> ' + itemName(r.itemId) + '</span>'; return '<div class="rowactions">' + A.btn(t(c.canEdit ? 'common.edit' : 'common.view') + nm, { act: 'edit', sm: true, kind: 'quiet', data: ' data-id="' + r.id + '"' }) + (c.canEdit ? A.btn(t('common.delete') + nm, { act: 'del', sm: true, kind: 'quiet', write: true, data: ' data-id="' + r.id + '"' }) : '') + '</div>'; } };
+    return { k: 'act', html: function (r) { var ed = t(c.canEdit ? 'common.edit' : 'common.view'); return '<div class="rowactions">' + A.iconBtn(c.canEdit ? 'edit' : 'visibility', ed + ': ' + D.itemById(r.itemId).name, { act: 'edit', short: ed, data: ' data-id="' + r.id + '"' }) + '</div>'; } };
   }
   function overview(c) {
     var base = c.empty ? [] : D.items.filter(function (i) { return i.active; });
@@ -94,18 +94,18 @@
   }
   function listTab(c, tab) {
     var T = TABS[tab], base = c.empty ? [] : D[T.list];
-    if (!base.length) return A.empty(t('stock.empty_title'), c.canEdit ? t('stock.empty_body') : t('common.empty_read_only'), c.canEdit ? A.btn(t(T.newKey), { kind: 'primary', act: 'new', write: true }) : '');
-    return (c.canEdit ? '<p>' + A.btn(t(T.newKey), { kind: 'primary', act: 'new', write: true }) + '</p>' : '') + A.table({ id: tab, label: t('stock.tab_' + (tab === 'counts' ? 'counts' : tab)), rows: base, cols: T.cols().concat([actionsCol(c, tab)]) });
+    if (!base.length) return A.empty(t('stock.empty_title'), c.canEdit ? t('stock.empty_body') : t('common.empty_read_only'), c.canEdit ? A.btn(t(T.newKey), { kind: 'primary', act: 'new', write: true, icon: 'add' }) : '');
+    return (c.canEdit ? '<p>' + A.btn(t(T.newKey), { kind: 'primary', act: 'new', write: true, icon: 'add' }) + '</p>' : '') + A.table({ id: tab, label: t('stock.tab_' + (tab === 'counts' ? 'counts' : tab)), rows: base, cols: T.cols().concat([actionsCol(c, tab)]) });
   }
   function form(c) {
     var T = TABS[L.tab];
-    return '<p class="crumb">' + A.btn('\u2190 ' + t('common.back'), { act: 'back', kind: 'quiet', sm: true }) + '</p><h1>' + t(editId ? T.editKey : T.newKey) + '</h1>' + A.readonlyNotice() + A.locationNote() +
+    return '<p class="crumb">' + A.btn(t('common.back'), { act: 'back', kind: 'quiet', icon: 'arrow_back' }) + '</p><h1>' + t(editId ? T.editKey : T.newKey) + '</h1>' + A.readonlyNotice() + A.locationNote() +
       '<form data-form="stock" novalidate>' + A.formBlock(T.fields(), L.form) + (c.canEdit ? '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'back' }) + '</div>' : '') + '</form>';
   }
   function render(c) {
     if (view === 'form') return form(c);
     var tab = L.tab;
-    return '<div class="pagehead"><h1>' + t('stock.title') + '</h1></div>' + A.readonlyNotice() + A.locationNote() +
+    return '<div class="pagehead"><h1>' + t('stock.title') + '</h1></div>' + A.readonlyNotice() + A.locationNote() + (tab === 'overview' ? '' : A.supportNote()) +
       A.tabs([['overview', 'stock.tab_overview'], ['counts', 'stock.tab_counts'], ['adjustments', 'stock.tab_adjustments'], ['stockouts', 'stock.tab_stockouts']], tab, t('stock.title')) +
       '<div role="tabpanel" aria-labelledby="tab-' + tab + '" tabindex="0">' + (tab === 'overview' ? overview(c) : listTab(c, tab)) + '</div>';
   }
@@ -119,7 +119,6 @@
       var id = +el.dataset.id, T = TABS[L.tab];
       if (a === 'new') open(null); else if (a === 'edit') open(id);
       else if (a === 'back') { var go = function () { view = 'list'; A.resetForm(); A.rerender('main'); }; if (L.dirty && c.canEdit) A.confirm(t('dialog.unsaved_title'), t('dialog.unsaved_body'), t('dialog.discard'), go, true, t('dialog.keep_editing')); else go(); }
-      else if (a === 'del') A.confirm(t('history.delete_title'), t('history.delete_body'), t('common.delete'), function () { D[T.list] = D[T.list].filter(function (x) { return x.id !== id; }); A.toast('toast.deleted'); A.rerender('main'); }, true);
     },
     onSubmit: function () {
       var T = TABS[L.tab];

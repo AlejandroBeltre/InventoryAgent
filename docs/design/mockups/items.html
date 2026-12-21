@@ -42,25 +42,25 @@
   }
   function list(c) {
     var base = c.empty ? [] : D.items, q = (L.filters.q || '').toLowerCase(), st = L.filters.status || '';
-    var head = '<div class="pagehead"><h1>' + t('items.title') + '</h1>' + (c.canEdit ? A.btn(t('items.new'), { kind: 'primary', act: 'new', write: true }) : '') + '</div>' + A.readonlyNotice();
+    var head = '<div class="pagehead"><h1>' + t('items.title') + '</h1>' + (c.canEdit ? A.btn(t('items.new'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) : '') + '</div>' + A.readonlyNotice();
     if (!base.length) {
       return head + A.empty(t('items.empty_title'), c.canEdit ? t('items.empty_body') : t('common.empty_read_only'),
-        c.canEdit ? A.btn(t('items.new'), { kind: 'primary', act: 'new', write: true }) + ' <a class="btn" href="import.html">' + t('items.empty_cta_import') + '</a>' : '');
+        c.canEdit ? A.btn(t('items.new'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) + ' <a class="btn" href="import.html">' + A.icon('upload_file') + t('items.empty_cta_import') + '</a>' : '');
     }
     var rows = base.filter(function (i) { return (!q || (i.sku + ' ' + i.name).toLowerCase().indexOf(q) >= 0) && (!st || (st === 'active') === i.active); });
-    var tb = '<div class="toolbar">' + A.search('q', 'items.search_placeholder') + A.filterSelect('status', 'common.filter_status', [['active', t('common.active')], ['inactive', t('common.inactive')]]) + (L.filters.q || L.filters.status ? A.btn(t('common.clear_filters'), { act: 'clear', sm: true }) : '') + '</div>';
+    var tb = '<div class="toolbar">' + A.search('q', 'items.search_placeholder') + A.filterSelect('status', 'common.filter_status', [['active', t('common.active')], ['inactive', t('common.inactive')]]) + (L.filters.q || L.filters.status ? A.clearBtn() : '') + '</div>';
     var tbl = rows.length ? A.table({
       id: 'items', label: t('items.title'), rows: rows, cols: [
         { k: 'sku', label: 'field.sku', sort: true, html: function (r) { return '<span class="mono">' + A.esc(r.sku) + '</span>'; } },
         { k: 'name', label: 'field.name', sort: true },
         { k: 'uom', label: 'field.uom' },
         { k: 'pack', label: 'field.pack_size', sort: true, num: true },
-        { k: 'active', label: 'field.status', sort: true, val: function (r) { return r.active ? 0 : 1; }, html: function (r) { return r.active ? A.badge('success', t('common.active')) : A.badge('neutral', t('common.inactive')).replace('undefined', ''); } },
+        { k: 'active', label: 'field.status', sort: true, val: function (r) { return r.active ? 0 : 1; }, html: function (r) { return r.active ? A.pill('success', t('common.active')) : A.pill('neutral', t('common.inactive')); } },
         { k: 'tier', label: 'field.tier', sort: true, html: function (r) { return A.tierBadge(r); } },
         { k: 'act', html: function (r) {
-          var nm = '<span class="sr-only"> ' + A.esc(r.name) + '</span>';
-          return '<div class="rowactions">' + A.btn(t(c.canEdit ? 'common.edit' : 'common.view') + nm, { act: 'edit', sm: true, kind: 'quiet', data: ' data-id="' + r.id + '"' }) +
-            (c.canEdit ? A.btn(t(r.active ? 'items.deactivate' : 'items.reactivate') + nm, { act: r.active ? 'deact' : 'react', sm: true, kind: 'quiet', write: true, data: ' data-id="' + r.id + '"' }) : '') + '</div>';
+          var ed = t(c.canEdit ? 'common.edit' : 'common.view'), da = t(r.active ? 'items.deactivate' : 'items.reactivate');
+          return '<div class="rowactions">' + A.iconBtn(c.canEdit ? 'edit' : 'visibility', ed + ': ' + r.name, { act: 'edit', short: ed, data: ' data-id="' + r.id + '"' }) +
+            (c.canEdit ? A.iconBtn(r.active ? 'block' : 'check_circle', da + ': ' + r.name, { act: r.active ? 'deact' : 'react', short: da, write: true, data: ' data-id="' + r.id + '"' }) : '') + '</div>';
         } }
       ]
     }) + '<p class="hint">' + t('common.proposed_field') + ' (' + t('field.tier') + ')</p>' : '<p role="status">' + t('common.no_results') + '</p>';
@@ -68,14 +68,14 @@
   }
   function partsSection(c) {
     var ps = D.parts.filter(function (p) { return p.itemId === editId; });
-    var out = '<h2 style="margin-top:32px">' + t('items.parts_title') + '</h2>' + (partsErr ? A.banner('danger', t('err.in_use'), '', { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'in_use' }) + '</span></p>' }) : '');
+    var out = '<h2 style="margin-top:32px">' + t('items.parts_title') + '</h2>';
     if (!ps.length) out += '<p class="muted">' + t('items.parts_empty') + '</p>';
-    else out += '<div class="tablewrap" tabindex="0" role="region" aria-label="' + t('items.parts_title') + '"><table><thead><tr><th scope="col">' + t('field.supplier') + '</th><th scope="col" class="num">' + t('field.moq') + '</th><th scope="col" class="num">' + t('field.pack_size') + '</th><th scope="col" class="num">' + t('field.lead_time') + '</th><th scope="col" class="num">' + t('field.unit_cost') + '</th><th scope="col"><span class="sr-only">' + t('common.actions') + '</span></th></tr></thead><tbody>' +
-      ps.map(function (p) { var s = D.supplierById(p.supplierId).name; return '<tr><td>' + A.esc(s) + '</td><td class="num">' + A.num(p.moq) + '</td><td class="num">' + A.num(p.pack) + '</td><td class="num">' + A.num(p.lead) + '</td><td class="num">' + A.money(p.cost) + '</td><td>' + (c.canEdit ? '<div class="rowactions">' + A.btn(t('common.edit') + '<span class="sr-only"> ' + A.esc(s) + '</span>', { act: 'part-edit', sm: true, kind: 'quiet', data: ' data-id="' + p.id + '"' }) + A.btn(t('common.delete') + '<span class="sr-only"> ' + A.esc(s) + '</span>', { act: 'part-del', sm: true, kind: 'quiet', write: true, data: ' data-id="' + p.id + '"' }) + '</div>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
-    return out + (c.canEdit ? '<p>' + A.btn(t('parts.add'), { act: 'part-new', write: true }) + '</p>' : '');
+    else out += '<div class="tablewrap" tabindex="0" role="region" aria-label="' + t('items.parts_title') + '"><table><thead><tr><th scope="col">' + t('field.supplier') + '</th><th scope="col" class="num">' + t('field.moq') + '</th><th scope="col" class="num">' + t('field.pack_size') + '</th><th scope="col" class="num">' + t('field.lead_time') + '</th><th scope="col" class="num">' + t('field.unit_cost') + '</th><th scope="col">' + t('field.status') + '</th><th scope="col"><span class="sr-only">' + t('common.actions') + '</span></th></tr></thead><tbody>' +
+      ps.map(function (p) { var s = D.supplierById(p.supplierId).name, ed = t(c.canEdit ? 'common.edit' : 'common.view'), da = t(p.active === false ? 'items.reactivate' : 'items.deactivate'); return '<tr><td>' + A.esc(s) + '</td><td class="num">' + A.num(p.moq) + '</td><td class="num">' + A.num(p.pack) + '</td><td class="num">' + A.num(p.lead) + '</td><td class="num">' + A.money(p.cost) + '</td><td>' + (p.active === false ? A.pill('neutral', t('common.inactive')) : A.pill('success', t('common.active'))) + '</td><td><div class="rowactions">' + (c.canEdit ? A.iconBtn('edit', ed + ': ' + s, { act: 'part-edit', short: ed, data: ' data-id="' + p.id + '"' }) : '') + (c.canEdit ? A.iconBtn(p.active === false ? 'check_circle' : 'block', da + ': ' + s, { act: 'part-toggle', short: da, write: true, data: ' data-id="' + p.id + '"' }) : '') + '</div></td></tr>'; }).join('') + '</tbody></table></div>';
+    return out + (c.canEdit ? '<p>' + A.btn(t('parts.add'), { act: 'part-new', write: true, icon: 'add' }) + '</p>' : '');
   }
   function form(c) {
-    return '<p class="crumb">' + A.btn('\u2190 ' + t('common.back'), { act: 'back', kind: 'quiet', sm: true }) + '</p><h1>' + t(editId ? 'items.edit_title' : 'items.new_title') + '</h1>' + A.readonlyNotice() +
+    return '<p class="crumb">' + A.btn(t('common.back'), { act: 'back', kind: 'quiet', icon: 'arrow_back' }) + '</p><h1>' + t(editId ? 'items.edit_title' : 'items.new_title') + '</h1>' + A.readonlyNotice() +
       '<form data-form="item" novalidate>' + A.formBlock(itemFields(), L.form) + (c.canEdit ? '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'back' }) + '</div>' : '') + '</form>' + (editId ? partsSection(c) : '');
   }
   function render(c) { return view === 'form' ? form(c) : list(c); }
@@ -108,8 +108,10 @@
         var keep = { form: L.form, dirty: L.dirty };
         A.resetForm(p ? { p_supplier: String(p.supplierId), p_moq: String(p.moq), p_pack: String(p.pack), p_lead: String(p.lead), p_cost: String(p.cost) } : { p_moq: '1', p_pack: '1' });
         L.form = Object.assign({}, keep.form, L.form); partDialog();
-      } else if (a === 'part-del') {
-        A.confirm(t('parts.delete_title'), t('parts.delete_body'), t('common.delete'), function () { partsErr = id === 1 ? 'in_use' : null; if (id !== 1) { D.parts = D.parts.filter(function (x) { return x.id !== id; }); A.toast('toast.deleted'); } A.rerender('main'); }, true);
+      } else if (a === 'part-toggle') {
+        var pp = D.parts.filter(function (x) { return x.id === id; })[0];
+        if (pp.active === false) { pp.active = true; A.toast('toast.reactivated'); A.rerender('main'); }
+        else A.confirm(t('parts.deactivate_title'), t('parts.deactivate_body'), t('items.deactivate'), function () { pp.active = false; A.toast('toast.deactivated'); A.rerender('main'); }, true);
       }
     },
     onSubmit: function (form) {

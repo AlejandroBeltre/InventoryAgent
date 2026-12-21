@@ -2,12 +2,16 @@
 
 Status: **proposal, not approved.** Nothing here is built. The owner approves each screen in `docs/design/APPROVALS.md` (the owner register, maintained by the orchestrator and the owner, not by design). Per CLAUDE.md no frontend work, including `frontend/src/theme/`, starts on a screen until its row there is Approved, and an approval is only the human's own message or their approval on the design PR.
 
+**Revision 2 (2026-12-21)** applies the owner's feedback: new logo concepts and palette (ink-slate, cobalt, brass accent), Material Symbols icons, one control height, wider search, no deletes in the UI (decided Q14), mockup navigation and persistent review controls, centered sign-in. The acronym used earlier is gone everywhere; the working name stays "Motor de Decisiones de Inventario" / "Inventory Decision Engine" until you choose a brand name (Q12b, open). Units of measure and pack size are untouched and pending your decision (Q17).
+
+**External resource note:** the mockups load the icon font Material Symbols (Outlined) from Google Fonts. This is the one owner-approved exception to "no external resources", so open them with internet access; if the font cannot load they fall back to text labels. The real app must **self-host** the font (Apache-2.0; frontend-dev adds it later as a flagged dependency per rule 6). Icons always have text alternatives.
+
 Scope: S2-01 (auth screens), S2-02 (MFA placeholder only), S2-07 (app shell, i18n), S2-08 (data screens), S2-09 (import wizard), plus reusable tier and INSUFFICIENT_DATA status components (FR-G2 style) for later.
 
 ## How to review (about 30 minutes)
 
-1. Open `mockups/index.html` by double-clicking. No server, no internet needed.
-2. On every page use the dark strip at the top: language (EN/ES), light/dark, role, state, density. Everything on the page changes for real.
+1. Open `mockups/index.html` by double-clicking. No server needed. Internet is only needed for the icon font; without it icons fall back to text.
+2. On every page use the dark strip with the brass underline at the top: language (EN/ES), light/dark, role, state, density, plus links to the mockup index and the brand page. Everything on the page changes for real, and your choices persist as you click from page to page. Every button and link that has a destination navigates (sign in goes to Items; the nav, account menu and Back buttons work).
 3. Walk the checklist below. Write decisions in the PR or against `open-questions.md`.
 4. The mockups are static: forms validate in the browser but nothing is saved.
 
@@ -28,7 +32,7 @@ Scope: S2-01 (auth screens), S2-02 (MFA placeholder only), S2-07 (app shell, i18
 
 ## Design principles
 
-1. **Calm.** Warm paper background, one deep-teal accent, no gradients, no glass, no decorative shadows. Cards are bordered, not floating.
+1. **Calm.** Cool grey-slate neutrals, one cobalt accent, a brass touch only in the logo and nav marker, no gradients, no glass, no decorative shadows. Cards are bordered, not floating.
 2. **Dense where data is dense.** Tables are the product. Tabular numerals, comfortable default with compact option.
 3. **Loud failure (NFR-1, rule 3).** INSUFFICIENT_DATA, failed jobs, stale data, tier demotions and load errors are never hidden, never shown as an empty list, and always carry text, icon and (for errors) a machine-readable code.
 4. **Nothing is silently corrected.** The import review step says so on screen. Forms show server errors per field and in a summary.
@@ -45,8 +49,8 @@ Source: `backend/accounts/roles.py`. Data screens need VIEW to read and EDIT_DAT
 | Login, reset, change password | yes | yes | yes | yes |
 | No-active-organisation | any user without active membership | | | |
 | Items, suppliers, supplier parts (list, detail) | read, create, edit, deactivate | read, create, edit, deactivate | read | read |
-| Sales, purchases | read, create, edit, delete | read, create, edit, delete | read | read |
-| Stock: overview, counts, adjustments, stockouts | read, create, edit, delete | read, create, edit, delete | read | read |
+| Sales, purchases | read, create, edit (no delete, Q14) | read, create, edit (no delete) | read | read |
+| Stock: overview, counts, adjustments, stockouts | read, create, edit (no delete) | read, create, edit (no delete) | read | read |
 | Import wizard and recent imports | yes | yes | forbidden (403 page) | forbidden (403 page) |
 | MFA step | provisional (S2-02: required for approvers, optional for all if tenant setting) | | | |
 
@@ -58,7 +62,7 @@ The elevated-approver flag changes nothing on these screens.
 Login ── Forgot password ── Reset confirm (link in email)
    └─ (S2-02) Verification code
    └─ No active organisation (logout, change password still available)
-App shell  [top bar: wordmark, organisation name, EN|ES, user menu]
+App shell  [top bar: logo and name, organisation name, EN|ES, user menu]
  └ sidebar "Data": Items | Suppliers | Sales | Purchases | Stock | Import*
      Items ── Item form ── Supplier part dialog
      Suppliers ── Supplier form (lists items sold)
@@ -76,8 +80,11 @@ Later sections (review queue, settings, users, audit log) are omitted for now (o
 Tick each; note what to change.
 
 **A. Look and feel (any page)**
-- [ ] Palette (teal on warm paper), type, density. Light and dark. Decide Q11, Q12.
-- [ ] Wordmark placeholder and app name.
+- [ ] Logo (`mockups/brand.html`, three concepts, concept A recommended): pick one; it then appears in every header, the login card and the favicon. Decide Q12, Q12b (brand name, open).
+- [ ] Palette (cobalt on cool slate, brass accent), type, density. Light and dark. Decide Q11.
+- [ ] Icons: edit, deactivate, reactivate, eye, filter, search. Are they clear? Do the icon-only row buttons look right in both languages?
+- [ ] Heights: in every toolbar the search, selects, date fields and "Clear filters" are the same height; search is wide and the placeholder is not cut.
+- [ ] App name stays the working name; the logo wordmark uses it and is one key to replace.
 - [ ] Switch language: is every string Spanish, natural, and consistently "usted" (Q1)?
 
 **B. Login, reset, no organisation (`mockups/login.html`)**
@@ -90,7 +97,7 @@ Tick each; note what to change.
 
 **D. Items (`mockups/items.html`) and Purchases (`mockups/purchases.html`)**
 - [ ] Look at: search, sort, filters, pagination, empty state, form errors (try empty SKU, pack size 0, received before ordered), deactivate confirmation, supplier part dialog, read-only view as viewer, tier badge column.
-- [ ] Decide: Q4 hidden vs disabled, Q5 who edits, Q14 deletion, default-location note.
+- [ ] Decide: Q4 hidden vs disabled, Q5 who edits, Q14 (decided: no deletes, "contact support" note), default-location note. Open the Status column: text-only pills (Active, Inactive, Pending, Received). Units and pack size are intentionally unchanged (Q17 pending).
 
 **E. Stock (`mockups/stock.html`)**
 - [ ] Look at: overview with tier and stale badges, counts (negative blocked), adjustments (zero blocked, reason required), stockouts (ongoing).

@@ -3,12 +3,13 @@
 (function () {
   'use strict';
   var COPY = window.COPY, LOC = { en: 'en-US', es: 'es-419' }, CURRENCY = 'DOP', TENANT = 'Distribuidora Costa Norte', USER = 'maria.perez@costanorte.example';
-  function ls(k, d) { try { return localStorage.getItem('ide.' + k) || d; } catch (e) { return d; } }
-  function lsSet(k, v) { try { localStorage.setItem('ide.' + k, v); } catch (e) { /* ignore */ } }
+  /* Review-bar choices persist across pages via window.P (copy.js): window.name plus localStorage. */
+  function ls(k, d) { return window.P.get(k, d); }
+  function lsSet(k, v) { window.P.set(k, v); }
   var S = {
     lang: ls('lang', (navigator.language || 'en').slice(0, 2) === 'es' ? 'es' : 'en'),
     theme: ls('theme', window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'),
-    role: ls('role', 'admin'), state: 'default', density: ls('density', 'comfortable')
+    role: ls('role', 'admin'), state: ls('state', 'default'), density: ls('density', 'comfortable'), logo: ls('logo', 'a')
   };
   var L = { form: {}, errors: {}, filters: {}, sort: null, page: 0, pageSize: 5, dirty: false, formError: null };
   var O = null, D = null, A = { S: S, L: L, data: window.DATA };
@@ -36,13 +37,23 @@
   A.ctx = ctx;
 
   /* ---------- small html helpers ---------- */
-  var ICON = { danger: '\u2715', warning: '\u25B2', success: '\u2713', info: '\u2139', neutral: '\u2022' };
+  /* Material Symbols (Outlined). Owner-approved external font for the mockups; the real app self-hosts it. Icons are decorative (aria-hidden);
+     the text alternative is always an aria-label, visible text or a visually hidden label. If the font fails to load, html.no-icons hides them. */
+  var ICON = { danger: 'error', warning: 'warning', success: 'check_circle', info: 'info', neutral: 'circle' };
+  function icon(name) { return '<span class="mi" aria-hidden="true">' + name + '</span>'; }
+  A.icon = icon;
+  A.iconBtn = function (name, label, o) {
+    o = o || {}; var dis = o.disabled || (o.write && S.state === 'offline');
+    return '<button type="' + (o.type || 'button') + '" class="btn btn-icon ' + (o.kind ? 'btn-' + o.kind : 'btn-quiet') + '" title="' + esc(label) + '" aria-label="' + esc(label) + '"' + (o.pressed != null ? ' aria-pressed="' + o.pressed + '"' : '') +
+      (o.act ? ' data-act="' + o.act + '"' : '') + (o.id ? ' id="' + o.id + '"' : '') + (dis ? ' aria-disabled="true"' : '') + (o.data || '') + '>' + icon(name) + '<span class="ibt" aria-hidden="true">' + esc(o.short || label) + '</span></button>';
+  };
+  A.pill = function (kind, text) { return '<span class="badge badge-' + kind + '">' + text + '</span>'; };
   A.banner = function (kind, title, body, o) {
     o = o || {};
-    return '<div class="banner banner-' + kind + '"' + (o.id ? ' id="' + o.id + '" tabindex="-1"' : '') + ' role="' + (o.role || (kind === 'danger' ? 'alert' : 'status')) + '"><span class="ico" aria-hidden="true">' + ICON[kind] + '</span><div>' +
+    return '<div class="banner banner-' + kind + '"' + (o.id ? ' id="' + o.id + '" tabindex="-1"' : '') + ' role="' + (o.role || (kind === 'danger' ? 'alert' : 'status')) + '">' + icon(ICON[kind]).replace('class="mi"', 'class="mi ico"') + '<div>' +
       (title ? '<h3>' + title + '</h3>' : '') + (body ? '<p>' + body + '</p>' : '') + (o.extra || '') + '</div></div>';
   };
-  A.badge = function (kind, text, help) { return '<span class="badge badge-' + kind + '"' + (help ? ' title="' + esc(help) + '"' : '') + '><span aria-hidden="true">' + ICON[kind] + '</span>' + text + '</span>'; };
+  A.badge = function (kind, text, help) { return '<span class="badge badge-' + kind + '"' + (help ? ' title="' + esc(help) + '"' : '') + '>' + icon(ICON[kind]) + text + '</span>'; };
   A.tierBadge = function (it) {
     var out = '', tr = it.tier;
     if (tr === 0) out = A.badge('danger', t('badge.insufficient'), t('badge.insufficient_help')) + '<span class="sr-only"> INSUFFICIENT_DATA</span>';
@@ -54,8 +65,8 @@
   };
   A.btn = function (label, o) {
     o = o || {}; var dis = o.disabled || (o.write && S.state === 'offline');
-    return '<button type="' + (o.type || 'button') + '" class="btn ' + (o.kind ? 'btn-' + o.kind : '') + (o.sm ? ' btn-sm' : '') + '"' + (o.act ? ' data-act="' + o.act + '"' : '') + (o.id ? ' id="' + o.id + '"' : '') +
-      (dis ? ' aria-disabled="true"' : '') + (o.data || '') + '>' + label + '</button>';
+    return '<button type="' + (o.type || 'button') + '" class="btn ' + (o.kind ? 'btn-' + o.kind : '') + '"' + (o.act ? ' data-act="' + o.act + '"' : '') + (o.id ? ' id="' + o.id + '"' : '') +
+      (dis ? ' aria-disabled="true"' : '') + (o.data || '') + '>' + (o.icon ? icon(o.icon) : '') + label + '</button>';
   };
   A.skeleton = function () { return '<div aria-busy="true"><p class="sr-only" role="status">' + t('state.loading') + '</p><div aria-hidden="true">' + '<div class="skel" style="width:30%"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel" style="width:70%"></div></div></div>'; };
   A.empty = function (title, body, actions) { return '<div class="empty"><h2>' + title + '</h2><p>' + body + '</p>' + (actions || '') + '</div>'; };
@@ -141,16 +152,18 @@
       var th = '<th scope="col"' + (c.num ? ' class="num"' : '');
       if (c.sort) {
         var on = L.sort && L.sort.id === o.id && L.sort.k === c.k;
-        return th + ' aria-sort="' + (on ? (L.sort.dir === 'asc' ? 'ascending' : 'descending') : 'none') + '"><button type="button" data-act="sort" data-id="' + o.id + '" data-k="' + c.k + '">' + t(c.label) + '<span aria-hidden="true">' + (on ? (L.sort.dir === 'asc' ? '\u25B2' : '\u25BC') : '\u21C5') + '</span></button></th>';
+        return th + ' aria-sort="' + (on ? (L.sort.dir === 'asc' ? 'ascending' : 'descending') : 'none') + '"><button type="button" data-act="sort" data-id="' + o.id + '" data-k="' + c.k + '">' + t(c.label) + icon(on ? (L.sort.dir === 'asc' ? 'arrow_upward' : 'arrow_downward') : 'swap_vert') + '</button></th>';
       }
       return th + '>' + (c.label ? t(c.label) : '<span class="sr-only">' + t('common.actions') + '</span>') + '</th>';
     }).join('');
     var body = view.map(function (r) { return '<tr>' + o.cols.map(function (c) { return '<td' + (c.num ? ' class="num"' : '') + '>' + (c.html ? c.html(r) : esc(r[c.k])) + '</td>'; }).join('') + '</tr>'; }).join('');
     return '<p role="status" class="muted" id="count">' + t('common.results', { count: total }) + '</p><div class="tablewrap" tabindex="0" role="region" aria-label="' + esc(o.label) + '"><table><caption class="sr-only">' + esc(o.label) + '</caption><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>' +
-      '<div class="pager"><label>' + t('common.rows_per_page') + ' <select class="input" data-pagesize style="width:auto" id="pagesize">' + [5, 10, 25].map(function (n) { return '<option' + (n === L.pageSize ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
-      '<span>' + t('common.page_of', { page: L.page + 1, pages: pages }) + '</span><span>' + A.btn(t('common.previous'), { act: 'page', data: ' data-n="' + (L.page - 1) + '"', disabled: L.page === 0, sm: true }) + ' ' + A.btn(t('common.next'), { act: 'page', data: ' data-n="' + (L.page + 1) + '"', disabled: L.page >= pages - 1, sm: true }) + '</span></div>';
+      '<div class="pager"><label>' + t('common.rows_per_page') + ' <select class="input autow" data-pagesize id="pagesize">' + [5, 10, 25].map(function (n) { return '<option' + (n === L.pageSize ? ' selected' : '') + '>' + n + '</option>'; }).join('') + '</select></label>' +
+      '<span>' + t('common.page_of', { page: L.page + 1, pages: pages }) + '</span><span>' + A.btn(t('common.previous'), { act: 'page', icon: 'chevron_left', data: ' data-n="' + (L.page - 1) + '"', disabled: L.page === 0 }) + ' ' + A.btn(t('common.next') + icon('chevron_right'), { act: 'page', data: ' data-n="' + (L.page + 1) + '"', disabled: L.page >= pages - 1 }) + '</span></div>';
   };
-  A.search = function (name, ph) { return '<div class="field"><label for="flt-' + name + '">' + t('common.search') + '</label><input class="input" type="search" id="flt-' + name + '" data-filter="' + name + '" value="' + esc(L.filters[name] || '') + '" placeholder="' + esc(t(ph)) + '"></div>'; };
+  A.search = function (name, ph) { return '<div class="field grow"><label for="flt-' + name + '">' + t('common.search') + '</label><div class="searchbox">' + icon('search') + '<input class="input" type="search" id="flt-' + name + '" data-filter="' + name + '" value="' + esc(L.filters[name] || '') + '" placeholder="' + esc(t(ph)) + '"></div></div>'; };
+  A.clearBtn = function () { return '<div class="field">' + A.btn(t('common.clear_filters'), { act: 'clear', icon: 'filter_alt_off' }) + '</div>'; };
+  A.supportNote = function () { return '<p class="hint">' + t('common.deletion_policy') + ' <a href="mailto:support@example.com">' + t('common.contact_support') + '</a></p>'; };
   A.filterSelect = function (name, label, opts) { return '<div class="field"><label for="flt-' + name + '">' + t(label) + '</label><select class="input" id="flt-' + name + '" data-filter="' + name + '"><option value="">' + t('common.all') + '</option>' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (L.filters[name] === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></div>'; };
   A.tabs = function (tabs, cur, label) {
     return '<div class="tabs" role="tablist" aria-label="' + esc(label) + '">' + tabs.map(function (x) { return '<button type="button" role="tab" id="tab-' + x[0] + '" aria-selected="' + (x[0] === cur) + '" tabindex="' + (x[0] === cur ? 0 : -1) + '" data-act="tab" data-tab="' + x[0] + '">' + t(x[1]) + '</button>'; }).join('') + '</div>';
@@ -178,27 +191,57 @@
   };
 
   /* ---------- rendering ---------- */
-  var NAV = [['items', 'nav.items', 'items.html'], ['suppliers', 'nav.suppliers', 'other.html#suppliers'], ['sales', 'nav.sales', 'other.html#sales'], ['purchases', 'nav.purchases', 'purchases.html'], ['stock', 'nav.stock', 'stock.html'], ['import', 'nav.import', 'import.html', true]];
+  var NAV = [['items', 'nav.items', 'items.html', false, 'inventory_2'], ['suppliers', 'nav.suppliers', 'other.html#suppliers', false, 'local_shipping'], ['sales', 'nav.sales', 'other.html#sales', false, 'point_of_sale'], ['purchases', 'nav.purchases', 'purchases.html', false, 'shopping_cart'], ['stock', 'nav.stock', 'stock.html', false, 'warehouse'], ['import', 'nav.import', 'import.html', true, 'upload_file']];
+
+  /* ---------- logo concepts (inline SVG, system fonts only). a is recommended. ---------- */
+  var BRAND = {
+    shapes: {
+      a: function (c) { return '<rect x="4" y="4.5" width="24" height="8" rx="2.2" style="fill:' + c.accent + '"/><rect x="4" y="15" width="24" height="5.5" rx="2.2" style="fill:' + c.ink + '"/><rect x="4" y="23" width="24" height="5.5" rx="2.2" style="fill:' + c.ink + '"/>'; },
+      b: function (c) { return '<rect x="2" y="2" width="28" height="28" rx="7" style="fill:' + c.primary + '"/><polyline points="7,22 13,15 18,19 24,10" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" style="stroke:' + c.onPrimary + '"/><circle cx="24.5" cy="9.5" r="3.4" stroke-width="1.6" style="fill:' + c.accent + ';stroke:' + c.onPrimary + '"/>'; },
+      c: function (c) { return '<path d="M16 2.5 29.5 16 16 29.5 2.5 16Z" fill="none" stroke-width="3" stroke-linejoin="round" style="stroke:' + c.ink + '"/><rect x="11.5" y="11.5" width="9" height="9" rx="2" transform="rotate(45 16 16)" style="fill:' + c.accent + '"/>'; }
+    },
+    names: { a: 'Stack', b: 'Trend', c: 'Node' },
+    colors: function (o) {
+      o = o || {}; var mono = o.mono, ink = o.ink || 'var(--text)';
+      return { ink: ink, accent: mono ? ink : (o.accent || 'var(--brass)'), primary: mono ? ink : (o.primary || 'var(--primary)'), onPrimary: mono ? (o.bg || 'var(--surface)') : (o.onPrimary || 'var(--on-primary)') };
+    },
+    symbol: function (k, o) {
+      o = o || {}; var s = o.size || 28;
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="' + s + '" height="' + s + '" aria-hidden="true" focusable="false">' + BRAND.shapes[k](BRAND.colors(o)) + '</svg>';
+    },
+    lockup: function (k, name, o) {
+      o = o || {}; var c = BRAND.colors(o), w = Math.round(52 + name.length * 9.6);
+      return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' 40" width="' + w + '" height="40" role="img" aria-label="' + esc(name) + '"><g transform="translate(4 4) scale(0.9)">' + BRAND.shapes[k](c) + '</g><text x="44" y="26" style="font:600 16px system-ui,\'Segoe UI\',Roboto,Arial,sans-serif;fill:' + c.ink + '">' + esc(name) + '</text></svg>';
+    },
+    favicon: function (k) { var c = { ink: '#121722', accent: '#A8781F', primary: '#2547C0', onPrimary: '#FFFFFF' }; return 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">' + BRAND.shapes[k](c) + '</svg>'); }
+  };
+  A.brand = BRAND;
+  function brandMark() { return '<span class="brandmark">' + BRAND.symbol(S.logo, { size: 30 }) + '<span class="wm">' + t('app.name') + '</span></span>'; }
+  A.brandMark = brandMark;
   var STATES = ['default', 'loading', 'empty', 'error', 'forbidden', 'offline', 'session_expired'];
   function sel(id, key, opts, cur, extra) {
     return '<label>' + t(key) + ' <select id="' + id + '" data-mb="' + id.slice(3) + '"' + (extra || '') + '>' + opts.map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === cur ? ' selected' : '') + (o[2] ? ' lang="' + o[2] + '"' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
   }
   function mockbar() {
-    return '<div class="mockbar" role="region" aria-label="' + t('mock.bar_label') + '"><strong>' + t('mock.bar_label') + '</strong><a href="index.html">' + t('mock.index') + '</a>' +
+    return '<div class="mockbar" role="region" aria-label="' + t('mock.bar_label') + '"><strong>' + t('mock.bar_label') + '</strong><a class="mockindex" href="index.html">' + t('mock.index') + '</a><a class="mockindex" href="brand.html">' + t('mock.brand') + '</a>' +
       sel('mb-lang', 'mock.language', [['en', 'English', 'en'], ['es', 'Español', 'es']], S.lang) + sel('mb-theme', 'mock.theme', [['light', t('mock.light')], ['dark', t('mock.dark')]], S.theme) +
       sel('mb-role', 'mock.role', ['admin', 'buyer', 'approver', 'viewer'].map(function (r) { return [r, t('role.' + r)]; }), S.role) +
       sel('mb-state', 'mock.state', (O.states || STATES).map(function (s) { return [s, t('mock.state.' + s)]; }), S.state) +
       sel('mb-density', 'mock.density', [['comfortable', t('mock.comfortable')], ['compact', t('mock.compact')]], S.density) + '</div>';
   }
+  function langSwitch() {
+    return '<div class="seg" role="group" aria-label="' + t('user.language') + '">' + icon('language') + '<button type="button" lang="en" data-act="lang" data-v="en" aria-pressed="' + (S.lang === 'en') + '" aria-label="English" title="English">EN</button><button type="button" lang="es" data-act="lang" data-v="es" aria-pressed="' + (S.lang === 'es') + '" aria-label="Espa\u00F1ol" title="Espa\u00F1ol">ES</button></div>';
+  }
+  A.langSwitch = langSwitch;
   function shellHtml() {
-    var nav = NAV.filter(function (n) { return !n[3] || canEdit(); }).map(function (n) { return '<a href="' + n[2] + '"' + (n[0] === O.nav ? ' aria-current="page"' : '') + '>' + t(n[1]) + '</a>'; }).join('');
-    return '<div class="shell"><header class="topbar"><button type="button" class="btn btn-sm menubtn" data-act="navtoggle" id="navbtn" aria-expanded="false" aria-controls="sidebar">' + t('a11y.menu_open') + '</button>' +
-      '<a class="brand" href="items.html" style="text-decoration:none;color:inherit"><span class="logo" aria-hidden="true">IDE</span><span>' + t('app.name') + '</span></a>' +
+    var nav = NAV.filter(function (n) { return !n[3] || canEdit(); }).map(function (n) { return '<a href="' + n[2] + '"' + (n[0] === O.nav ? ' aria-current="page"' : '') + '>' + icon(n[4]) + t(n[1]) + '</a>'; }).join('');
+    return '<div class="shell"><header class="topbar"><button type="button" class="btn menubtn" data-act="navtoggle" id="navbtn" aria-expanded="false" aria-controls="sidebar" aria-label="' + t('a11y.menu_open') + '" title="' + t('a11y.menu_open') + '">' + icon('menu') + '<span class="ibt" aria-hidden="true">' + t('a11y.menu_open') + '</span></button>' +
+      '<a class="brand" href="items.html">' + brandMark() + '</a>' +
       '<span class="tenant"><span class="sr-only">' + t('shell.organisation') + ': </span>' + TENANT + '</span><span class="spacer"></span>' +
-      '<div class="seg" role="group" aria-label="' + t('user.language') + '"><button type="button" lang="en" data-act="lang" data-v="en" aria-pressed="' + (S.lang === 'en') + '" aria-label="English">EN</button><button type="button" lang="es" data-act="lang" data-v="es" aria-pressed="' + (S.lang === 'es') + '" aria-label="Español">ES</button></div>' +
-      '<div class="menuwrap"><button type="button" class="btn btn-sm" id="usermenu" aria-haspopup="menu" aria-expanded="false" aria-controls="umenu" data-act="usermenu">' + t('user.menu') + ' \u25BE</button>' +
+      langSwitch() +
+      '<div class="menuwrap"><button type="button" class="btn" id="usermenu" aria-haspopup="menu" aria-expanded="false" aria-controls="umenu" data-act="usermenu" title="' + t('user.menu') + '">' + icon('account_circle') + '<span class="menulbl">' + t('user.menu') + '</span>' + icon('expand_more') + '</button>' +
       '<div class="menu" id="umenu" role="menu" hidden><div class="who" role="presentation">' + t('user.signed_in_as', { email: USER }) + '<br>' + t('role.' + S.role) + '</div>' +
-      '<button type="button" role="menuitem" data-act="go" data-href="login.html#changepw">' + t('user.change_password') + '</button><button type="button" role="menuitem" data-act="go" data-href="login.html#logged_out">' + t('user.logout') + '</button></div></div></header>' +
+      '<button type="button" role="menuitem" data-act="go" data-href="login.html#changepw">' + icon('password') + t('user.change_password') + '</button><button type="button" role="menuitem" data-act="go" data-href="login.html#logged_out">' + icon('logout') + t('user.logout') + '</button></div></div></header>' +
       '<nav class="sidebar" id="sidebar" aria-label="' + t('a11y.main_nav') + '"><h2>' + t('nav.group_data') + '</h2>' + nav + '</nav><main id="main" tabindex="-1"></main></div>';
   }
   function mainHtml() {
@@ -281,7 +324,7 @@
   });
   document.addEventListener('change', function (e) {
     var el = e.target;
-    if (el.dataset.mb) { var k = el.dataset.mb; S[k] = el.value; if (k !== 'state') lsSet(k, el.value); if (k === 'state' && el.value !== 'session_expired') { /* keep form values */ } render('mb-' + k); }
+    if (el.dataset.mb) { var k = el.dataset.mb; S[k] = el.value; lsSet(k, el.value); render('mb-' + k); }
     if (el.hasAttribute('data-pagesize')) { L.pageSize = +el.value; L.page = 0; render('pagesize'); }
   });
   document.addEventListener('submit', function (e) {
@@ -291,8 +334,25 @@
   });
   window.addEventListener('online', function () { A.toast('state.back_online'); });
 
+  /* The ONE external resource (owner-approved for the mockups): Material Symbols from Google Fonts. Falls back to text labels. */
+  function loadIcons() {
+    var h = document.documentElement, l = document.createElement('link');
+    l.rel = 'stylesheet'; l.href = 'https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200';
+    var failed = false;
+    l.onerror = function () { failed = true; h.classList.add('no-icons'); };
+    document.head.appendChild(l);
+    var check = function () { try { if (failed || !document.fonts.check('20px "Material Symbols Outlined"')) h.classList.add('no-icons'); else h.classList.remove('no-icons'); } catch (e) { h.classList.add('no-icons'); } };
+    h.classList.add('no-icons');
+    l.onload = function () { try { document.fonts.load('20px "Material Symbols Outlined"').then(check, check); } catch (e) { /* ignore */ } };
+    try { document.fonts.load('20px "Material Symbols Outlined"').then(check, check); } catch (e) { /* stays in text mode */ }
+    setTimeout(check, 3000);
+  }
   A.init = function (o) {
-    O = o; L.tab = o.tab; var sc = document.createElement('div');
+    O = o; L.tab = o.tab;
+    if ((o.states || STATES).indexOf(S.state) < 0) S.state = 'default';
+    if (!/^[abc]$/.test(S.logo)) S.logo = 'a';
+    loadIcons();
+    var ic = document.querySelector('link[rel="icon"]') || document.createElement('link'); ic.rel = 'icon'; ic.href = BRAND.favicon(S.logo); document.head.appendChild(ic);
     document.body.innerHTML = '<div id="mock"></div><div id="app"></div><div id="toasts" role="status" aria-live="polite"></div>';
     if (o.init) o.init(L, S);
     render();

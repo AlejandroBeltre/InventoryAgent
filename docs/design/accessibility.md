@@ -2,9 +2,13 @@
 
 Target: WCAG 2.2 level AA. Thresholds: normal text 4.5:1; large text (18.66px bold or 24px regular and up) and UI component boundaries or state indicators 3:1.
 
+Revision 2 (2026-12-21): new palette (ink-slate neutrals, cobalt primary, brass logo accent). Every number below is recomputed for the new colours.
+
 ## How the ratios were produced (read this)
 
-I have no shell and no browser. Every ratio below was calculated by hand from the sRGB relative-luminance formula (linearise each channel, L = 0.2126 R + 0.7152 G + 0.0722 B, ratio = (L1 + 0.05) / (L2 + 0.05)). Values are rounded to two decimals and may be off by about 0.02 from a tool. Every pair has a large margin over its threshold except where noted, so a rounding error cannot flip a pass into a fail. **frontend-dev must add a script test that recomputes this table from `tokens.json` and fails below threshold** (see handoff-checklist.md). The owner should also spot-check with any contrast checker.
+I have no shell and no browser. Every ratio was calculated by hand from the sRGB relative-luminance formula (linearise each channel, L = 0.2126 R + 0.7152 G + 0.0722 B, ratio = (L1 + 0.05) / (L2 + 0.05)). Values are rounded to two decimals and may differ from a tool by about 0.02. Every pair has a large margin over its threshold except where noted, so rounding cannot flip a pass into a fail. **frontend-dev must add a script test that recomputes this table from `tokens.json` and fails below threshold** (handoff-checklist.md). Spot-check with any contrast checker.
+
+Relative luminance used (L): light bg 0.9210, surface 1.0000, surface-2 0.8463, text 0.00857, text-muted 0.0812, primary 0.0871, primary-hover 0.0526, primary-subtle 0.8006, border-strong 0.1616, danger 0.1098, danger-subtle 0.8681, warning 0.0917, warning-subtle 0.8853, success 0.1111, success-subtle 0.8582, brass 0.2187. Dark bg 0.00641, surface 0.01147, surface-2 0.02107, text 0.8298, text-muted 0.4423, primary 0.3486, primary-hover 0.5012, on-primary 0.00750, primary-subtle 0.02329, border-strong 0.2811, danger 0.4667, danger-subtle 0.02310, warning 0.5757, warning-subtle 0.02891, success 0.5340, success-subtle 0.02648, brass 0.4844.
 
 ## Text and component pairs actually used
 
@@ -12,99 +16,113 @@ Light theme
 
 | Foreground | Background | Use | Ratio | Needs | Result |
 |---|---|---|---|---|---|
-| text #1D1B16 | bg #FAF8F4 | body text | 16.22 | 4.5 | pass |
-| text #1D1B16 | surface #FFFFFF | cards, tables, inputs | 17.20 | 4.5 | pass |
-| text #1D1B16 | surface-2 #F2EFE8 | sidebar, table header | 14.98 | 4.5 | pass |
-| text-muted #5B574D | bg #FAF8F4 | hints, secondary text | 6.79 | 4.5 | pass |
-| text-muted #5B574D | surface #FFFFFF | hints in cards | 7.21 | 4.5 | pass |
-| text-muted #5B574D | surface-2 #F2EFE8 | hints in sidebar/header | 6.27 | 4.5 | pass |
-| text-muted #5B574D | primary-subtle #DCEEEF | hints on selected row | 6.01 | 4.5 | pass |
-| on-primary #FFFFFF | primary #0F5C63 | primary button | 7.69 | 4.5 | pass |
-| on-primary #FFFFFF | primary-hover #0B4A50 | primary button hover | 9.96 | 4.5 | pass |
-| primary #0F5C63 | bg #FAF8F4 | links, active nav text | 7.25 | 4.5 | pass |
-| primary #0F5C63 | surface #FFFFFF | links in cards | 7.69 | 4.5 | pass |
-| primary #0F5C63 | primary-subtle #DCEEEF | active nav item, info badge | 6.42 | 4.5 | pass |
-| text #1D1B16 | primary-subtle #DCEEEF | selected row text | 14.35 | 4.5 | pass |
-| danger #A3261D | surface #FFFFFF | error text, destructive text | 7.36 | 4.5 | pass |
-| danger #A3261D | bg #FAF8F4 | error text on page | 6.94 | 4.5 | pass |
-| danger #A3261D | danger-subtle #FBE9E6 | error banner, INSUFFICIENT_DATA badge | 6.27 | 4.5 | pass |
-| on-danger #FFFFFF | danger #A3261D | destructive button | 7.36 | 4.5 | pass |
-| text #1D1B16 | danger-subtle #FBE9E6 | banner body text | 14.66 | 4.5 | pass |
-| warning #7A4B00 | warning-subtle #FFF1CC | stale / low-confidence badge, warning banner | 6.60 | 4.5 | pass |
+| text #121722 | bg #F5F6F8 | body text | 16.58 | 4.5 | pass |
+| text #121722 | surface #FFFFFF | cards, tables, inputs | 17.93 | 4.5 | pass |
+| text #121722 | surface-2 #EBEDF2 | sidebar, table header | 15.30 | 4.5 | pass |
+| text-muted #475163 | bg #F5F6F8 | hints, secondary text | 7.40 | 4.5 | pass |
+| text-muted #475163 | surface #FFFFFF | hints in cards, search icon | 8.00 | 4.5 | pass |
+| text-muted #475163 | surface-2 #EBEDF2 | hints in sidebar/header, inactive pill | 6.83 | 4.5 | pass |
+| text-muted #475163 | primary-subtle #E1E7FA | hints on selected row | 6.48 | 4.5 | pass |
+| on-primary #FFFFFF | primary #2547C0 | primary button, pressed language button | 7.66 | 4.5 | pass |
+| on-primary #FFFFFF | primary-hover #1B3799 | primary button hover | 10.23 | 4.5 | pass |
+| primary #2547C0 | bg #F5F6F8 | links, active nav text | 7.08 | 4.5 | pass |
+| primary #2547C0 | surface #FFFFFF | links in cards | 7.66 | 4.5 | pass |
+| primary #2547C0 | surface-2 #EBEDF2 | links and icons in sidebar | 6.54 | 4.5 | pass |
+| primary #2547C0 | primary-subtle #E1E7FA | active nav item, info badge | 6.21 | 4.5 | pass |
+| text #121722 | primary-subtle #E1E7FA | selected row text | 14.52 | 4.5 | pass |
+| danger #B42318 | surface #FFFFFF | error text, destructive text | 6.57 | 4.5 | pass |
+| danger #B42318 | bg #F5F6F8 | error text on page | 6.08 | 4.5 | pass |
+| danger #B42318 | danger-subtle #FDECEA | error banner, INSUFFICIENT_DATA badge | 5.75 | 4.5 | pass |
+| on-danger #FFFFFF | danger #B42318 | destructive button | 6.57 | 4.5 | pass |
+| text #121722 | danger-subtle #FDECEA | banner body text | 15.68 | 4.5 | pass |
+| warning #7A4B00 | warning-subtle #FFF1CC | stale / pending / low-confidence pill, warning banner | 6.60 | 4.5 | pass |
 | warning #7A4B00 | surface #FFFFFF | warning text | 7.41 | 4.5 | pass |
-| warning #7A4B00 | bg #FAF8F4 | warning icon/border on page | 6.99 | 3 (UI) | pass |
+| warning #7A4B00 | bg #F5F6F8 | warning icon/border on page | 6.85 | 3 (UI) | pass |
 | success #1E6B3A | surface #FFFFFF | success text | 6.52 | 4.5 | pass |
-| success #1E6B3A | bg #FAF8F4 | success text on page | 6.14 | 4.5 | pass |
-| success #1E6B3A | success-subtle #E1F3E6 | success badge | 5.64 | 4.5 | pass |
-| inverse-text #FAF8F4 | inverse-bg #1D1B16 | toast | 16.22 | 4.5 | pass |
-| border-strong #7A7468 | surface #FFFFFF | input border | 4.64 | 3 | pass |
-| border-strong #7A7468 | bg #FAF8F4 | checkbox, button outline | 4.37 | 3 | pass |
-| border-strong #7A7468 | surface-2 #F2EFE8 | controls in sidebar/header | 4.04 | 3 | pass |
-| focus-ring #0F5C63 | bg #FAF8F4 | focus indicator | 7.25 | 3 | pass |
-| focus-ring #0F5C63 | surface-2 #F2EFE8 | focus indicator in sidebar | 6.70 | 3 | pass |
+| success #1E6B3A | bg #F5F6F8 | success text on page | 6.03 | 4.5 | pass |
+| success #1E6B3A | success-subtle #E1F3E6 | Active / Received pill, success banner | 5.64 | 4.5 | pass |
+| inverse-text #F5F6F8 | inverse-bg #121722 | toast | 16.58 | 4.5 | pass |
+| border-strong #687083 | surface #FFFFFF | input border | 4.96 | 3 | pass |
+| border-strong #687083 | bg #F5F6F8 | checkbox, button outline | 4.59 | 3 | pass |
+| border-strong #687083 | surface-2 #EBEDF2 | controls in sidebar/header | 4.24 | 3 | pass |
+| focus-ring #2547C0 | bg #F5F6F8 | focus indicator | 7.08 | 3 | pass |
+| focus-ring #2547C0 | surface-2 #EBEDF2 | focus indicator in sidebar | 6.54 | 3 | pass |
+| brass #A8781F | surface #FFFFFF | current-nav marker, logo accent (graphic) | 3.91 | 3 | pass |
+| brass #A8781F | bg #F5F6F8 | same on page | 3.61 | 3 | pass |
+| brass #A8781F | surface-2 #EBEDF2 | current-nav marker on sidebar | 3.34 | 3 | pass |
 
 Dark theme
 
 | Foreground | Background | Use | Ratio | Needs | Result |
 |---|---|---|---|---|---|
-| text #ECE9DF | bg #151613 | body text | 14.95 | 4.5 | pass |
-| text #ECE9DF | surface #1E1F1B | cards, tables | 13.64 | 4.5 | pass |
-| text #ECE9DF | surface-2 #292A25 | sidebar, table header | 11.90 | 4.5 | pass |
-| text-muted #B5B1A3 | bg #151613 | hints | 8.47 | 4.5 | pass |
-| text-muted #B5B1A3 | surface #1E1F1B | hints in cards | 7.72 | 4.5 | pass |
-| text-muted #B5B1A3 | surface-2 #292A25 | hints in sidebar | 6.74 | 4.5 | pass |
-| text-muted #B5B1A3 | primary-subtle #12373B | hints on selected row | 5.99 | 4.5 | pass |
-| on-primary #0A1F22 | primary #5FC3CC | primary button | 8.25 | 4.5 | pass |
-| on-primary #0A1F22 | primary-hover #86D3DA | primary button hover | 10.01 | 4.5 | pass |
-| primary #5FC3CC | bg #151613 | links, active nav text | 8.79 | 4.5 | pass |
-| primary #5FC3CC | surface #1E1F1B | links in cards | 8.02 | 4.5 | pass |
-| primary #5FC3CC | surface-2 #292A25 | links in sidebar | 6.99 | 4.5 | pass |
-| primary #5FC3CC | primary-subtle #12373B | active nav item, info badge | 6.22 | 4.5 | pass |
-| text #ECE9DF | primary-subtle #12373B | selected row text | 10.57 | 4.5 | pass |
-| danger #FF9B8F | bg #151613 | error text | 8.94 | 4.5 | pass |
-| danger #FF9B8F | surface #1E1F1B | error text in cards | 8.16 | 4.5 | pass |
+| text #E8EBF2 | bg #0F131A | body text | 15.60 | 4.5 | pass |
+| text #E8EBF2 | surface #171C25 | cards, tables | 14.31 | 4.5 | pass |
+| text #E8EBF2 | surface-2 #212836 | sidebar, table header | 12.38 | 4.5 | pass |
+| text-muted #A9B2C3 | bg #0F131A | hints | 8.73 | 4.5 | pass |
+| text-muted #A9B2C3 | surface #171C25 | hints in cards, search icon | 8.01 | 4.5 | pass |
+| text-muted #A9B2C3 | surface-2 #212836 | hints in sidebar, inactive pill | 6.93 | 4.5 | pass |
+| text-muted #A9B2C3 | primary-subtle #1B2850 | hints on selected row | 6.72 | 4.5 | pass |
+| on-primary #0B1330 | primary #7B9BFF | primary button, pressed language button | 6.93 | 4.5 | pass |
+| on-primary #0B1330 | primary-hover #A3BAFF | primary button hover | 9.59 | 4.5 | pass |
+| primary #7B9BFF | bg #0F131A | links, active nav text | 7.07 | 4.5 | pass |
+| primary #7B9BFF | surface #171C25 | links in cards | 6.48 | 4.5 | pass |
+| primary #7B9BFF | surface-2 #212836 | links and icons in sidebar | 5.61 | 4.5 | pass |
+| primary #7B9BFF | primary-subtle #1B2850 | active nav item, info badge | 5.44 | 4.5 | pass |
+| text #E8EBF2 | primary-subtle #1B2850 | selected row text | 12.00 | 4.5 | pass |
+| danger #FF9B8F | bg #0F131A | error text | 9.16 | 4.5 | pass |
+| danger #FF9B8F | surface #171C25 | error text in cards | 8.41 | 4.5 | pass |
 | danger #FF9B8F | danger-subtle #43201C | error banner, INSUFFICIENT_DATA badge | 7.07 | 4.5 | pass |
-| on-danger #0A1F22 | danger #FF9B8F | destructive button | 8.39 | 4.5 | pass |
-| text #ECE9DF | danger-subtle #43201C | banner body | 11.82 | 4.5 | pass |
-| warning #F2C14E | bg #151613 | warning text | 10.82 | 4.5 | pass |
-| warning #F2C14E | surface #1E1F1B | warning text in cards | 9.87 | 4.5 | pass |
-| warning #F2C14E | warning-subtle #3A2E10 | stale badge, warning banner | 7.93 | 4.5 | pass |
-| success #7FD39A | bg #151613 | success text | 10.10 | 4.5 | pass |
-| success #7FD39A | surface #1E1F1B | success text in cards | 9.22 | 4.5 | pass |
-| success #7FD39A | success-subtle #17331F | success badge | 7.64 | 4.5 | pass |
-| inverse-text #151613 | inverse-bg #ECE9DF | toast | 14.95 | 4.5 | pass |
-| border-strong #8A8677 | bg #151613 | input border | 4.98 | 3 | pass |
-| border-strong #8A8677 | surface #1E1F1B | input border in cards | 4.54 | 3 | pass |
-| border-strong #8A8677 | surface-2 #292A25 | controls in sidebar | 3.96 | 3 | pass |
-| focus-ring #5FC3CC | bg #151613 | focus indicator | 8.79 | 3 | pass |
-| focus-ring #5FC3CC | surface-2 #292A25 | focus indicator in sidebar | 6.99 | 3 | pass |
+| on-danger #0B1330 | danger #FF9B8F | destructive button | 8.99 | 4.5 | pass |
+| text #E8EBF2 | danger-subtle #43201C | banner body | 12.04 | 4.5 | pass |
+| warning #F2C14E | bg #0F131A | warning text | 11.09 | 4.5 | pass |
+| warning #F2C14E | surface #171C25 | warning text in cards | 10.18 | 4.5 | pass |
+| warning #F2C14E | warning-subtle #3A2E10 | stale / pending pill, warning banner | 7.93 | 4.5 | pass |
+| success #7FD39A | bg #0F131A | success text | 10.35 | 4.5 | pass |
+| success #7FD39A | surface #171C25 | success text in cards | 9.50 | 4.5 | pass |
+| success #7FD39A | success-subtle #17331F | Active / Received pill | 7.64 | 4.5 | pass |
+| inverse-text #0F131A | inverse-bg #E8EBF2 | toast | 15.60 | 4.5 | pass |
+| border-strong #8791A5 | bg #0F131A | input border | 5.87 | 3 | pass |
+| border-strong #8791A5 | surface #171C25 | input border in cards | 5.39 | 3 | pass |
+| border-strong #8791A5 | surface-2 #212836 | controls in sidebar | 4.66 | 3 | pass |
+| focus-ring #7B9BFF | bg #0F131A | focus indicator | 7.07 | 3 | pass |
+| focus-ring #7B9BFF | surface-2 #212836 | focus indicator in sidebar | 5.61 | 3 | pass |
+| brass #E0B25A | surface #171C25 | current-nav marker, logo accent (graphic) | 8.69 | 3 | pass |
+| brass #E0B25A | surface-2 #212836 | current-nav marker on sidebar | 7.52 | 3 | pass |
 
-Not held to a ratio, by WCAG rule: disabled controls (they use `text-muted` at reduced emphasis plus an explanatory text, never colour alone), the decorative `border` token (dividers; every control that needs a boundary uses `border-strong`), and the design-review bar in the mockups (not part of the app).
+Status colours stay distinguishable by hue (red, amber, green, and the primary blue for info) and never by colour alone: each carries a text label, and loud-failure badges and banners also carry an icon.
 
-Colour is never the only cue: every status badge carries a text label and an icon glyph; every error carries text, an icon and `aria-invalid`.
+Not held to a ratio, by WCAG rule: disabled controls (reduced emphasis plus an explanatory text), the decorative `border` token, the logo itself, and the design-review bar in the mockups (not part of the app).
+
+## Icons (Material Symbols Outlined)
+
+- Icons never carry meaning alone. Decorative glyphs are `aria-hidden`. Icon-only buttons have an `aria-label` and a `title` tooltip, both the localised action plus the record name ("Edit: Arroz selecto 5 lb"). Text buttons that also have an icon keep their visible text.
+- Toggle icon buttons (show password) use a constant `aria-label` plus `aria-pressed`; only the tooltip and glyph change.
+- Tooltips (`title`) are not keyboard reachable, so nothing essential lives only in a tooltip; the accessible name is the source of truth.
+- If the icon font cannot load, the mockups hide glyphs and show the text label instead. The real app self-hosts the font, so this is a fallback only.
+- Icon size 20px in a control at least 40px (34px compact) square; targets exceed the 24px minimum (2.5.8).
 
 ## Keyboard
 
 - Tab order follows visual order; no positive `tabindex`. First stop on every page is the skip link.
 - Focus ring: 3px solid `focus-ring`, 2px offset, on every focusable element in both themes. Never `outline: none` without a replacement.
-- Menus (user menu, row actions): Enter/Space/ArrowDown opens, arrows move, Esc closes and returns focus to the trigger, Tab closes.
-- Dialogs: focus moves in on open (to the first field, or to Cancel for destructive confirmations), Tab is trapped, Esc closes unless the dialog is the session-expired dialog, focus returns to the opener.
+- Menus (account menu): Enter/Space/Down opens, arrows move, Esc closes and returns focus to the trigger, Tab closes.
+- Dialogs: focus moves in on open (first field, or Cancel for destructive confirmations), Tab is trapped, Esc closes unless the dialog is session-expired, focus returns to the opener.
 - Tables: sortable headers are buttons inside `th` with `aria-sort`. Row actions are buttons, not click-on-row only.
-- Stepper (import): not clickable out of order; Back and Next buttons are the controls.
+- Tabs: arrows, Home, End. Stepper (import): not clickable out of order.
 
 ## Screen readers
 
-- One `h1` per page. Landmarks: `header`, `nav` (labelled), `main`, no unlabeled duplicates.
-- Errors: a summary with `role="alert"` on submit (focus moves to it), plus per-field messages linked with `aria-describedby`, and `aria-invalid="true"`. Field errors never rely on placeholder text.
-- Loading: `aria-busy="true"` on the region plus a visually hidden "Loading…" status. Skeletons are `aria-hidden`.
-- Toasts and banners that report results use `role="status"` (polite); failures use `role="alert"`. The session-expired dialog is `role="alertdialog"`.
-- Live import progress is a `role="progressbar"` with `aria-valuenow`, and updates are throttled so the live region is announced at most every 5 seconds.
-- Language: `<html lang>` follows the active language. Mixed-language strings (language names in the switcher) carry `lang`.
+- One `h1` per page. Landmarks: `header`, `nav` (labelled), `main`.
+- Errors: summary with `role="alert"` on submit (focus moves to it), per-field messages linked with `aria-describedby`, `aria-invalid="true"`.
+- Loading: `aria-busy="true"` plus a visually hidden status. Skeletons are `aria-hidden`.
+- Toasts and result banners use `role="status"`; failures use `role="alert"`. The session-expired dialog is `role="alertdialog"`.
+- Import progress is a `role="progressbar"` with `aria-valuenow`; the text announces phase changes, not every percent.
+- `<html lang>` follows the active language; language names in the switcher carry `lang`.
 
 ## Other
 
-- Targets: controls are 40px high (34px in compact density), above the 24px WCAG 2.2 floor (2.5.8). Dragging is never required: the file drop zone also has a button (2.5.7).
-- Help is in the same place on each page (3.2.6) and forms do not ask for the same data twice (3.3.7). Login does not block paste into password fields (3.3.8); show/hide password is provided.
-- Zoom to 200% and a 320px-wide text reflow must not lose content; tables scroll inside a labelled, focusable region on narrow windows.
+- One control height token (`--control-height`, 40px, 34px compact) for buttons, inputs, selects, date fields, icon buttons and the language switch, so rows of controls align.
+- Search fields are wide (about 380px preferred, up to 560px) and placeholders are short enough not to truncate in EN or ES at tablet width and above; below that the field takes the full row. Check in both languages.
+- Help is in the same place on each page (3.2.6); forms never ask for the same data twice (3.3.7); password fields allow paste (3.3.8).
+- Zoom to 200% and 320px text reflow must not lose content; tables scroll inside a labelled, focusable region.
 - `prefers-reduced-motion` removes transitions; nothing flashes.
-- Dark and light follow the OS by default; the choice is stored per user (see open-questions.md).

@@ -30,16 +30,16 @@
   }
   function list(c) {
     var base = c.empty ? [] : D.purchases, q = (L.filters.q || '').toLowerCase(), st = L.filters.status || '', f = L.filters.from || '', to = L.filters.to || '';
-    var head = '<div class="pagehead"><h1>' + t('purch.title') + '</h1>' + (c.canEdit ? A.btn(t('purch.new'), { kind: 'primary', act: 'new', write: true }) : '') + '</div>' + A.readonlyNotice() + A.locationNote();
-    if (!base.length) return head + A.empty(t('purch.empty_title'), c.canEdit ? t('purch.empty_body') : t('common.empty_read_only'), c.canEdit ? A.btn(t('purch.new'), { kind: 'primary', act: 'new', write: true }) + ' <a class="btn" href="import.html">' + t('nav.import') + '</a>' : '');
+    var head = '<div class="pagehead"><h1>' + t('purch.title') + '</h1>' + (c.canEdit ? A.btn(t('purch.new'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) : '') + '</div>' + A.readonlyNotice() + A.locationNote() + A.supportNote();
+    if (!base.length) return head + A.empty(t('purch.empty_title'), c.canEdit ? t('purch.empty_body') : t('common.empty_read_only'), c.canEdit ? A.btn(t('purch.new'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) + ' <a class="btn" href="import.html">' + A.icon('upload_file') + t('nav.import') + '</a>' : '');
     var rows = base.filter(function (r) {
       var i = D.itemById(r.itemId), s = D.supplierById(r.supplierId);
       return (!q || (i.sku + ' ' + i.name + ' ' + s.name).toLowerCase().indexOf(q) >= 0) && (!st || (st === 'received') === !!r.received) && (!f || r.ordered >= f) && (!to || r.ordered <= to);
     });
     var any = q || st || f || to;
-    var tb = '<div class="toolbar">' + A.search('q', 'purch.search_placeholder') + A.filterSelect('status', 'common.filter_status', [['open', t('purch.status_open')], ['received', t('purch.status_received')]]) +
+    var tb = '<div class="toolbar">' + A.search('q', 'purch.search_placeholder') + A.filterSelect('status', 'common.filter_status', [['pending', t('purch.status_pending')], ['received', t('purch.status_received')]]) +
       '<div class="field"><label for="flt-from">' + t('common.date_from') + '</label><input class="input" type="date" id="flt-from" data-filter="from" value="' + (f) + '"></div><div class="field"><label for="flt-to">' + t('common.date_to') + '</label><input class="input" type="date" id="flt-to" data-filter="to" value="' + (to) + '"></div>' +
-      (any ? A.btn(t('common.clear_filters'), { act: 'clear', sm: true }) : '') + '</div>';
+      (any ? A.clearBtn() : '') + '</div>';
     var tbl = rows.length ? A.table({
       id: 'purch', label: t('purch.title'), rows: rows, cols: [
         { k: 'ordered', label: 'field.ordered_date', sort: true, html: function (r) { return A.date(r.ordered); } },
@@ -48,14 +48,15 @@
         { k: 'qty', label: 'field.quantity', sort: true, num: true, html: function (r) { return A.num(r.qty); } },
         { k: 'cost', label: 'field.unit_cost', sort: true, num: true, html: function (r) { return A.money(r.cost); } },
         { k: 'total', label: 'field.total', num: true, html: function (r) { return A.money(r.qty * r.cost); } },
-        { k: 'received', label: 'field.received_date', sort: true, val: function (r) { return r.received || '9999'; }, html: function (r) { return r.received ? A.date(r.received) : A.badge('warning', t('purch.status_open')); } },
-        { k: 'act', html: function (r) { var nm = '<span class="sr-only"> ' + A.esc(D.itemById(r.itemId).name) + '</span>'; return '<div class="rowactions">' + A.btn(t(c.canEdit ? 'common.edit' : 'common.view') + nm, { act: 'edit', sm: true, kind: 'quiet', data: ' data-id="' + r.id + '"' }) + (c.canEdit ? A.btn(t('common.delete') + nm, { act: 'del', sm: true, kind: 'quiet', write: true, data: ' data-id="' + r.id + '"' }) : '') + '</div>'; } }
+        { k: 'received', label: 'field.received_date', sort: true, val: function (r) { return r.received || '9999'; }, html: function (r) { return r.received ? A.date(r.received) : '\u2014'; } },
+        { k: 'status', label: 'field.status', sort: true, val: function (r) { return r.received ? 1 : 0; }, html: function (r) { return r.received ? A.pill('success', t('purch.status_received')) : A.pill('warning', t('purch.status_pending')); } },
+        { k: 'act', html: function (r) { var ed = t(c.canEdit ? 'common.edit' : 'common.view'); return '<div class="rowactions">' + A.iconBtn(c.canEdit ? 'edit' : 'visibility', ed + ': ' + D.itemById(r.itemId).name, { act: 'edit', short: ed, data: ' data-id="' + r.id + '"' }) + '</div>'; } }
       ]
     }) : '<p role="status">' + t('common.no_results') + '</p>';
     return head + tb + tbl;
   }
   function form(c) {
-    return '<p class="crumb">' + A.btn('\u2190 ' + t('common.back'), { act: 'back', kind: 'quiet', sm: true }) + '</p><h1>' + t(editId ? 'purch.edit_title' : 'purch.new') + '</h1>' + A.readonlyNotice() + A.locationNote() +
+    return '<p class="crumb">' + A.btn(t('common.back'), { act: 'back', kind: 'quiet', icon: 'arrow_back' }) + '</p><h1>' + t(editId ? 'purch.edit_title' : 'purch.new') + '</h1>' + A.readonlyNotice() + A.locationNote() +
       '<form data-form="purch" novalidate>' + A.formBlock(fields(), L.form) + (c.canEdit ? '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'back' }) + '</div>' : '') + '</form>';
   }
   function open(id) {
@@ -70,7 +71,6 @@
       if (a === 'new') open(null); else if (a === 'edit') open(id);
       else if (a === 'clear') { L.filters = {}; A.rerender(); }
       else if (a === 'back') { var go = function () { view = 'list'; A.resetForm(); A.rerender('main'); }; if (L.dirty && c.canEdit) A.confirm(t('dialog.unsaved_title'), t('dialog.unsaved_body'), t('dialog.discard'), go, true, t('dialog.keep_editing')); else go(); }
-      else if (a === 'del') A.confirm(t('history.delete_title'), t('history.delete_body'), t('common.delete'), function () { D.purchases = D.purchases.filter(function (x) { return x.id !== id; }); A.toast('toast.deleted'); A.rerender('main'); }, true);
     },
     onSubmit: function () {
       A.submit(fields(), L.form, function () {

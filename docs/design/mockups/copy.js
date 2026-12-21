@@ -1,6 +1,18 @@
 /* Mirror of ../copy/en.json and ../copy/es.json so the mockups work from file:// (browsers block fetch of local JSON).
    Rule: every key here has the identical value in the JSON files. Keys suppliers.* and sales.* are not mirrored (no mockup screen).
    Keys starting with "mock." exist only here: they are labels for the review controls, not product copy. */
+/* Persistence for the review controls (language, theme, role, state, density, logo) so they survive page changes.
+   window.name survives navigation in a tab even on file://, where localStorage may be blocked. */
+window.P = (function () {
+  var m = {};
+  try { m = JSON.parse(window.name || '{}') || {}; } catch (e) { m = {}; }
+  if (typeof m !== 'object' || !m.__mk) m = { __mk: 1 };
+  function save() { try { window.name = JSON.stringify(m); } catch (e) { /* ignore */ } }
+  return {
+    get: function (k, d) { var v = m[k]; if (v == null) { try { v = localStorage.getItem('mk.' + k); } catch (e) { v = null; } } return v || d; },
+    set: function (k, v) { m[k] = v; save(); try { localStorage.setItem('mk.' + k, v); } catch (e) { /* ignore */ } }
+  };
+}());
 window.COPY = {
 en: {
   "app.name": "Inventory Decision Engine",
@@ -20,7 +32,8 @@ en: {
   "common.save": "Save",
   "common.saving": "Saving…",
   "common.cancel": "Cancel",
-  "common.delete": "Delete",
+  "common.deletion_policy": "To remove a record, contact support.",
+  "common.contact_support": "Contact support",
   "common.edit": "Edit",
   "common.view": "View",
   "common.search": "Search",
@@ -97,7 +110,6 @@ en: {
   "err.server_error": "Unexpected server error. Nothing was saved.",
   "err.network_error": "Could not reach the server. Check your connection and try again.",
   "err.validation_error": "Some fields are not valid. Review the fields marked below.",
-  "err.in_use": "This record is used by other records, so it cannot be deleted.",
   "err.password_incorrect": "Your current password is incorrect.",
   "err.reset_token_invalid": "This reset link is invalid or has expired. Request a new one.",
   "err.mfa_code_invalid": "The code is not valid. Check the code and try again.",
@@ -213,9 +225,6 @@ en: {
   "dialog.unsaved_body": "If you leave now, your changes will be lost.",
   "dialog.discard": "Discard changes",
   "dialog.keep_editing": "Keep editing",
-  "history.delete_title": "Delete this record?",
-  "history.delete_body": "Deleting history can change future forecasts. The deletion is recorded in the audit log and cannot be undone.",
-  "toast.deleted": "Deleted.",
   "toast.deactivated": "Deactivated.",
   "toast.reactivated": "Reactivated.",
   "toast.save_failed": "Could not save. Nothing was changed.",
@@ -236,16 +245,16 @@ en: {
   "parts.add": "Add supplier part",
   "parts.edit_title": "Edit supplier part",
   "parts.new_title": "New supplier part",
-  "parts.delete_title": "Remove this supplier part?",
-  "parts.delete_body": "It cannot be removed while purchases refer to it.",
+  "parts.deactivate_title": "Deactivate this supplier part?",
+  "parts.deactivate_body": "It stops being offered in new purchases. Existing purchases keep their history. You can reactivate it later.",
   "purch.title": "Purchases",
   "purch.new": "Record purchase",
   "purch.edit_title": "Edit purchase",
   "purch.empty_title": "No purchases yet",
   "purch.empty_body": "Purchases with ordered and received dates let the system measure real supplier lead times. Record one, or import them.",
-  "purch.status_open": "Open (not received)",
+  "purch.status_pending": "Pending",
   "purch.status_received": "Received",
-  "purch.search_placeholder": "Search by item or supplier",
+  "purch.search_placeholder": "Search item or supplier",
   "stock.title": "Stock",
   "stock.tab_overview": "Overview",
   "stock.tab_counts": "Counts",
@@ -392,6 +401,10 @@ en: {
   "mock.proposed": "proposed",
   "mock.signin_again": "Sign in again",
   "mock.simulate_save_error": "Saving fails in the Error state.",
+  "mock.brand": "Brand and logo", "mock.open_email": "Open the email (simulated)", "mock.logo": "Logo concept",
+  "mock.concept_a": "A. Stack (recommended)", "mock.concept_b": "B. Trend", "mock.concept_c": "C. Node",
+  "mock.on_light": "On light", "mock.on_dark": "On dark", "mock.mono_light": "Monochrome, light", "mock.mono_dark": "Monochrome, dark", "mock.sizes": "Small sizes (16, 24, 32, 48 px)",
+  "mock.in_app": "In the app header", "mock.in_login": "On the login card", "mock.why": "Why A: it stays legible at 16 px, has a one-colour version, and the layers read as stock without drawing a box or a chart.",
   "mock.scenario": "Scenario", "mock.use_sample": "Use a sample file", "mock.excel_note": "Excel download is not generated in the mockup.",
   "mock.same_pattern": "This screen follows the same pattern as Items and Purchases. It is specified in flows.md and its strings are in copy/en.json."
 },
@@ -413,7 +426,8 @@ es: {
   "common.save": "Guardar",
   "common.saving": "Guardando…",
   "common.cancel": "Cancelar",
-  "common.delete": "Eliminar",
+  "common.deletion_policy": "Para eliminar un registro, contacte a soporte.",
+  "common.contact_support": "Contactar soporte",
   "common.edit": "Editar",
   "common.view": "Ver",
   "common.search": "Buscar",
@@ -490,7 +504,6 @@ es: {
   "err.server_error": "Error inesperado del servidor. No se guardó nada.",
   "err.network_error": "No se pudo contactar al servidor. Revise su conexión e inténtelo de nuevo.",
   "err.validation_error": "Algunos campos no son válidos. Revise los campos marcados abajo.",
-  "err.in_use": "Este registro lo usan otros registros, por lo que no se puede eliminar.",
   "err.password_incorrect": "Su contraseña actual no es correcta.",
   "err.reset_token_invalid": "Este enlace de restablecimiento no es válido o ha expirado. Solicite uno nuevo.",
   "err.mfa_code_invalid": "El código no es válido. Revíselo e inténtelo de nuevo.",
@@ -606,9 +619,6 @@ es: {
   "dialog.unsaved_body": "Si sale ahora, perderá sus cambios.",
   "dialog.discard": "Descartar cambios",
   "dialog.keep_editing": "Seguir editando",
-  "history.delete_title": "¿Eliminar este registro?",
-  "history.delete_body": "Eliminar historial puede cambiar los pronósticos futuros. La eliminación queda registrada en la auditoría y no se puede deshacer.",
-  "toast.deleted": "Eliminado.",
   "toast.deactivated": "Desactivado.",
   "toast.reactivated": "Reactivado.",
   "toast.save_failed": "No se pudo guardar. No se cambió nada.",
@@ -629,16 +639,16 @@ es: {
   "parts.add": "Agregar parte del proveedor",
   "parts.edit_title": "Editar parte del proveedor",
   "parts.new_title": "Nueva parte del proveedor",
-  "parts.delete_title": "¿Quitar esta parte del proveedor?",
-  "parts.delete_body": "No se puede quitar mientras haya compras que la usen.",
+  "parts.deactivate_title": "¿Desactivar esta parte del proveedor?",
+  "parts.deactivate_body": "Dejará de ofrecerse en compras nuevas. Las compras existentes conservan su historial. Puede reactivarla después.",
   "purch.title": "Compras",
   "purch.new": "Registrar compra",
   "purch.edit_title": "Editar compra",
   "purch.empty_title": "Aún no hay compras",
   "purch.empty_body": "Las compras con fecha de pedido y de recepción permiten medir los plazos reales de los proveedores. Registre una, o impórtelas.",
-  "purch.status_open": "Abierta (sin recibir)",
+  "purch.status_pending": "Pendiente",
   "purch.status_received": "Recibida",
-  "purch.search_placeholder": "Buscar por artículo o proveedor",
+  "purch.search_placeholder": "Buscar artículo o proveedor",
   "stock.title": "Inventario",
   "stock.tab_overview": "Resumen",
   "stock.tab_counts": "Conteos",
@@ -785,6 +795,10 @@ es: {
   "mock.proposed": "propuesto",
   "mock.signin_again": "Iniciar sesión de nuevo",
   "mock.simulate_save_error": "Guardar falla en el estado Error.",
+  "mock.brand": "Marca y logo", "mock.open_email": "Abrir el correo (simulado)", "mock.logo": "Concepto de logo",
+  "mock.concept_a": "A. Capas (recomendado)", "mock.concept_b": "B. Tendencia", "mock.concept_c": "C. Nodo",
+  "mock.on_light": "Sobre claro", "mock.on_dark": "Sobre oscuro", "mock.mono_light": "Monocromo, claro", "mock.mono_dark": "Monocromo, oscuro", "mock.sizes": "Tamaños pequeños (16, 24, 32, 48 px)",
+  "mock.in_app": "En el encabezado de la app", "mock.in_login": "En la tarjeta de inicio de sesión", "mock.why": "Por qué A: se lee bien a 16 px, tiene versión de un solo color y las capas sugieren inventario sin dibujar una caja ni un gráfico.",
   "mock.scenario": "Escenario", "mock.use_sample": "Usar un archivo de muestra", "mock.excel_note": "La descarga de Excel no se genera en la maqueta.",
   "mock.same_pattern": "Esta pantalla sigue el mismo patrón que Artículos y Compras. Está especificada en flows.md y sus textos están en copy/es.json."
 }

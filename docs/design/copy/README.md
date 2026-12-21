@@ -14,6 +14,10 @@
 - **Dates, numbers, money** are never in strings; use `Intl` formatters. Dates typed in imports are always `YYYY-MM-DD` (Spanish copy says `AAAA-MM-DD`).
 - **No string is built by concatenation.** Whole sentences with placeholders, so word order can differ per language.
 
+## Revision 2 changes (2026-12-21)
+
+Removed (no deletes in the UI, Q14): `common.delete`, `history.delete_title`, `history.delete_body`, `toast.deleted`, `parts.delete_title`, `parts.delete_body`, `err.in_use`. Added: `common.deletion_policy`, `common.contact_support`, `parts.deactivate_title`, `parts.deactivate_body`. Renamed: `purch.status_open` is now `purch.status_pending` ("Pending" / "Pendiente"). Shortened: `purch.search_placeholder` ("Search item or supplier" / "Buscar artículo o proveedor"). The key set remains identical in both files.
+
 ## What is not here
 
 - Import template column headers (CSV/Excel). The backend (S2-05) owns them in Spanish and English; see api-needs.md N5.
