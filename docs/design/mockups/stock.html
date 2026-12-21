@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stock</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var D = A.data, t = A.t, L = A.L, view = 'list', editId = null;
+  function ro() { return !A.ctx().canEdit; }
+  function itemOpts() { return D.items.map(function (i) { return [i.id, i.sku + ' \u00B7 ' + i.name]; }); }
+  function itemName(id) { return A.esc(D.itemById(id).name); }
+  function sel(name, label, extra) { return Object.assign({ name: name, label: label, type: 'select', req: true, disabled: ro(), opts: itemOpts }, extra || {}); }
+  var TABS = {
+    counts: {
+      list: 'counts', newKey: 'stock.new_count', editKey: 'stock.count_edit_title',
+      fields: function () {
+        var d = ro();
+        return [sel('item', 'field.item'),
+          { name: 'date', label: 'field.as_of_date', type: 'date', req: true, disabled: d, check: function (v, s) { return D.counts.some(function (c) { return c.id !== editId && String(c.itemId) === String(v.item) && c.date === s; }) ? ['val.unique_count'] : null; } },
+          { name: 'onHand', label: 'field.on_hand', type: 'int', req: true, min: 0, minKey: 'val.stock_negative', hint: 'hint.on_hand', disabled: d },
+          { name: 'source', label: 'field.source', type: 'select', req: true, disabled: d, opts: function () { return [['count', t('source.count')], ['system', t('source.system')]]; } },
+          { name: 'stockout', label: 'field.is_stockout', type: 'checkbox', hint: 'hint.is_stockout', disabled: d }];
+      },
+      defaults: function () { return { source: 'count' }; },
+      toForm: function (r) { return { item: String(r.itemId), date: r.date, onHand: String(r.onHand), source: r.source, stockout: r.stockout }; },
+      save: function (v, r) { r.itemId = +v.item; r.date = v.date; r.onHand = +v.onHand; r.source = v.source; r.stockout = !!v.stockout; },
+      cols: function () { return [
+        { k: 'date', label: 'field.as_of_date', sort: true, html: function (r) { return A.date(r.date); } },
+        { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return itemName(r.itemId); } },
+        { k: 'onHand', label: 'field.on_hand', sort: true, num: true, html: function (r) { return A.num(r.onHand); } },
+        { k: 'source', label: 'field.source', html: function (r) { return t('source.' + r.source); } },
+        { k: 'stockout', label: 'field.is_stockout', html: function (r) { return r.stockout ? A.badge('danger', t('field.is_stockout')) : ''; } }]; }
+    },
+    adjustments: {
+      list: 'adjustments', newKey: 'stock.new_adjustment', editKey: 'stock.adjustment_edit_title',
+      fields: function () {
+        var d = ro();
+        return [sel('item', 'field.item'),
+          { name: 'date', label: 'field.date', type: 'date', req: true, disabled: d },
+          { name: 'delta', label: 'field.delta', type: 'int', req: true, hint: 'hint.delta', disabled: d, check: function (v, s) { return Number(s) === 0 ? ['val.delta_zero'] : null; } },
+          { name: 'reason', label: 'field.reason', type: 'select', req: true, reqKey: 'val.reason_required', disabled: d, opts: function () { return ['damage', 'loss', 'found', 'correction', 'other'].map(function (r) { return [r, t('reason.' + r)]; }); } },
+          { name: 'note', label: 'field.note', type: 'textarea', max: 500, hint: 'hint.note', disabled: d }];
+      },
+      defaults: function () { return {}; },
+      toForm: function (r) { return { item: String(r.itemId), date: r.date, delta: String(r.delta), reason: r.reason, note: r.note }; },
+      save: function (v, r) { r.itemId = +v.item; r.date = v.date; r.delta = +v.delta; r.reason = v.reason; r.note = v.note || ''; },
+      cols: function () { return [
+        { k: 'date', label: 'field.date', sort: true, html: function (r) { return A.date(r.date); } },
+        { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return itemName(r.itemId); } },
+        { k: 'delta', label: 'field.delta', sort: true, num: true, html: function (r) { return A.num(r.delta, { signDisplay: 'exceptZero' }); } },
+        { k: 'reason', label: 'field.reason', html: function (r) { return t('reason.' + r.reason); } },
+        { k: 'note', label: 'field.note', html: function (r) { return A.esc(r.note); } }]; }
+    },
+    stockouts: {
+      list: 'stockouts', newKey: 'stock.new_stockout', editKey: 'stock.stockout_edit_title',
+      fields: function () {
+        var d = ro();
+        return [sel('item', 'field.item'),
+          { name: 'start', label: 'field.start_date', type: 'date', req: true, disabled: d, check: function (v, s) { return D.stockouts.some(function (c) { return c.id !== editId && String(c.itemId) === String(v.item) && c.start === s; }) ? ['val.unique_stockout_start'] : null; } },
+          { name: 'end', label: 'field.end_date', type: 'date', hint: 'hint.end_date', disabled: d, check: function (v, s) { return v.start && s < v.start ? ['val.end_before_start'] : null; } }];
+      },
+      defaults: function () { return {}; },
+      toForm: function (r) { return { item: String(r.itemId), start: r.start, end: r.end || '' }; },
+      save: function (v, r) { r.itemId = +v.item; r.start = v.start; r.end = v.end || null; },
+      cols: function () { return [
+        { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return itemName(r.itemId); } },
+        { k: 'start', label: 'field.start_date', sort: true, html: function (r) { return A.date(r.start); } },
+        { k: 'end', label: 'field.end_date', sort: true, val: function (r) { return r.end || '9999'; }, html: function (r) { return r.end ? A.date(r.end) : A.badge('warning', t('stock.ongoing')); } }]; }
+    }
+  };
+  function actionsCol(c, tab) {
+    return { k: 'act', html: function (r) { var nm = '<span class="sr-only"> ' + itemName(r.itemId) + '</span>'; return '<div class="rowactions">' + A.btn(t(c.canEdit ? 'common.edit' : 'common.view') + nm, { act: 'edit', sm: true, kind: 'quiet', data: ' data-id="' + r.id + '"' }) + (c.canEdit ? A.btn(t('common.delete') + nm, { act: 'del', sm: true, kind: 'quiet', write: true, data: ' data-id="' + r.id + '"' }) : '') + '</div>'; } };
+  }
+  function overview(c) {
+    var base = c.empty ? [] : D.items.filter(function (i) { return i.active; });
+    if (!base.length || (c.empty)) return A.empty(t('stock.empty_title'), c.canEdit ? t('stock.empty_body') : t('common.empty_read_only'), '');
+    var rows = base.map(function (i) { var cs = D.counts.filter(function (x) { return x.itemId === i.id; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })[0]; return { id: i.id, item: i, name: i.name, onHand: cs ? cs.onHand : null, date: cs ? cs.date : null, tier: i.tier }; });
+    var stale = base.filter(function (i) { return i.stale; }), dem = base.filter(function (i) { return i.demotedFrom != null; }), b = '';
+    if (stale.length) b += A.banner('warning', t('banner.stale_title', { count: stale.length }), t('banner.stale_body'), { role: 'status' });
+    if (dem.length) b += A.banner('warning', t('banner.demotion_title', { count: dem.length }), t('banner.demotion_body'), { role: 'status' });
+    return b + '<p class="hint">' + t('stock.overview_note') + '</p>' + A.table({ id: 'ov', label: t('stock.tab_overview'), rows: rows, cols: [
+      { k: 'name', label: 'field.item', sort: true, html: function (r) { return '<span class="mono">' + A.esc(r.item.sku) + '</span> ' + A.esc(r.name); } },
+      { k: 'onHand', label: 'stock.latest_count', sort: true, num: true, val: function (r) { return r.onHand == null ? -1 : r.onHand; }, html: function (r) { return r.onHand == null ? '<span class="muted">' + t('stock.no_count') + '</span>' : A.num(r.onHand); } },
+      { k: 'date', label: 'field.as_of_date', sort: true, val: function (r) { return r.date || ''; }, html: function (r) { return A.date(r.date); } },
+      { k: 'tier', label: 'field.tier', sort: true, html: function (r) { return A.tierBadge(r.item); } }] });
+  }
+  function listTab(c, tab) {
+    var T = TABS[tab], base = c.empty ? [] : D[T.list];
+    if (!base.length) return A.empty(t('stock.empty_title'), c.canEdit ? t('stock.empty_body') : t('common.empty_read_only'), c.canEdit ? A.btn(t(T.newKey), { kind: 'primary', act: 'new', write: true }) : '');
+    return (c.canEdit ? '<p>' + A.btn(t(T.newKey), { kind: 'primary', act: 'new', write: true }) + '</p>' : '') + A.table({ id: tab, label: t('stock.tab_' + (tab === 'counts' ? 'counts' : tab)), rows: base, cols: T.cols().concat([actionsCol(c, tab)]) });
+  }
+  function form(c) {
+    var T = TABS[L.tab];
+    return '<p class="crumb">' + A.btn('\u2190 ' + t('common.back'), { act: 'back', kind: 'quiet', sm: true }) + '</p><h1>' + t(editId ? T.editKey : T.newKey) + '</h1>' + A.readonlyNotice() + A.locationNote() +
+      '<form data-form="stock" novalidate>' + A.formBlock(T.fields(), L.form) + (c.canEdit ? '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'back' }) + '</div>' : '') + '</form>';
+  }
+  function render(c) {
+    if (view === 'form') return form(c);
+    var tab = L.tab;
+    return '<div class="pagehead"><h1>' + t('stock.title') + '</h1></div>' + A.readonlyNotice() + A.locationNote() +
+      A.tabs([['overview', 'stock.tab_overview'], ['counts', 'stock.tab_counts'], ['adjustments', 'stock.tab_adjustments'], ['stockouts', 'stock.tab_stockouts']], tab, t('stock.title')) +
+      '<div role="tabpanel" aria-labelledby="tab-' + tab + '" tabindex="0">' + (tab === 'overview' ? overview(c) : listTab(c, tab)) + '</div>';
+  }
+  function open(id) {
+    editId = id; view = 'form'; var T = TABS[L.tab], r = id ? D[T.list].filter(function (x) { return x.id === id; })[0] : null;
+    A.resetForm(r ? T.toForm(r) : T.defaults()); A.rerender('main');
+  }
+  A.init({
+    titleKey: 'stock.title', nav: 'stock', tab: 'overview', render: render,
+    onAct: function (a, el, c) {
+      var id = +el.dataset.id, T = TABS[L.tab];
+      if (a === 'new') open(null); else if (a === 'edit') open(id);
+      else if (a === 'back') { var go = function () { view = 'list'; A.resetForm(); A.rerender('main'); }; if (L.dirty && c.canEdit) A.confirm(t('dialog.unsaved_title'), t('dialog.unsaved_body'), t('dialog.discard'), go, true, t('dialog.keep_editing')); else go(); }
+      else if (a === 'del') A.confirm(t('history.delete_title'), t('history.delete_body'), t('common.delete'), function () { D[T.list] = D[T.list].filter(function (x) { return x.id !== id; }); A.toast('toast.deleted'); A.rerender('main'); }, true);
+    },
+    onSubmit: function () {
+      var T = TABS[L.tab];
+      A.submit(T.fields(), L.form, function () {
+        var r = editId ? D[T.list].filter(function (x) { return x.id === editId; })[0] : { id: 100 + D[T.list].length };
+        T.save(L.form, r); if (!editId) D[T.list].push(r); view = 'list'; A.resetForm(); A.toast('common.saved'); A.rerender('main');
+      });
+    }
+  });
+}());
+</script>
+</body>
+</html>

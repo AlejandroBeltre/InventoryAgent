@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sprint 2 design mockups</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+<style>
+  body { max-width: 860px; margin: 0 auto; padding: 24px; }
+  .grid { display: grid; gap: 12px; list-style: none; padding: 0; }
+  .grid li { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 16px; }
+  .grid a { font-weight: 700; }
+  .bar { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="h">Sprint 2 design mockups</h1>
+  <p id="intro">Proposal for owner review, not approved. Static: nothing is saved. On every page use the dark strip at the top to switch language, theme, role, state and density. No internet needed.</p>
+  <div class="bar">
+    <label>Language <select id="l"><option value="en" lang="en">English</option><option value="es" lang="es">Espa&ntilde;ol</option></select></label>
+    <label>Theme <select id="th"><option value="light">Light / Claro</option><option value="dark">Dark / Oscuro</option></select></label>
+  </div>
+</header>
+<main>
+  <h2 id="h2">Screens</h2>
+  <ul class="grid" id="list"></ul>
+  <h2 id="h3">Review checklist</h2>
+  <p id="chk">See README.md in the parent folder, section "Review checklist for the owner", and open-questions.md for the decisions.</p>
+</main>
+<script>
+(function () {
+  var T = {
+    en: { h: 'Sprint 2 design mockups', intro: 'Proposal for owner review, not approved. Static: nothing is saved. On every page use the dark strip at the top to switch language, theme, role, state and density. No internet needed.', h2: 'Screens', h3: 'Review checklist', chk: 'See README.md in the parent folder, section "Review checklist for the owner", and open-questions.md for the decisions.',
+      items: [
+        ['login.html', 'Sign in, reset, no organisation', 'Use the buttons under the strip to open: wrong password, lockout, rate limit, session expired, reset request and confirm, no active organisation (3 reasons), MFA placeholder, change password, the reset email.'],
+        ['shell.html', 'App shell and global states', 'Navigation by role, organisation name, language switch, user menu, offline banner, 403, 404, 500 with code, load failed, session-expired dialog, number, money and date formats.'],
+        ['items.html', 'Items, supplier parts', 'List with search, sort, filters, pagination, tier and stale badges, empty state, create and edit form with every validation rule, supplier part dialog, deactivate confirmation, read-only for viewer and approver.'],
+        ['purchases.html', 'Purchases', 'Date rules (received not before ordered), part must match supplier and item, delete confirmation, filters by status and date.'],
+        ['stock.html', 'Stock: overview, counts, adjustments, stockouts', 'Overview with tier and data status, counts (never negative), adjustments (non-zero, signed, reason), stockouts (ongoing).'],
+        ['import.html', 'Import wizard', 'Four steps, template download (real CSV), upload and progress, row-level error report with downloadable file, partial result, failed job, large-file progress. Scenario buttons change the outcome.'],
+        ['components.html', 'Status components', 'Tier 0 to 4, INSUFFICIENT_DATA, stale, demoted, failed, banners and buttons.'],
+        ['other.html', 'Suppliers and sales (stub)', 'Follow the same pattern as items and purchases; specified in flows.md.']
+      ] },
+    es: { h: 'Maquetas del diseño del Sprint 2', intro: 'Propuesta para revisión del propietario, no aprobada. Estática: no se guarda nada. En cada página use la franja oscura de arriba para cambiar idioma, tema, rol, estado y densidad. No necesita internet.', h2: 'Pantallas', h3: 'Lista de revisión', chk: 'Vea README.md en la carpeta superior, sección "Review checklist for the owner", y open-questions.md para las decisiones.',
+      items: [
+        ['login.html', 'Inicio de sesión, restablecer, sin organización', 'Use los botones bajo la franja para abrir: contraseña incorrecta, bloqueo, límite de solicitudes, sesión expirada, solicitud y confirmación de restablecimiento, sin organización activa (3 motivos), paso MFA provisional, cambiar contraseña y el correo de restablecimiento.'],
+        ['shell.html', 'Estructura de la app y estados globales', 'Navegación por rol, nombre de la organización, cambio de idioma, menú de usuario, aviso sin conexión, 403, 404, 500 con código, carga fallida, diálogo de sesión expirada, formatos de número, dinero y fecha.'],
+        ['items.html', 'Artículos, partes del proveedor', 'Lista con búsqueda, orden, filtros, paginación, insignias de nivel y datos desactualizados, estado vacío, formulario con todas las reglas de validación, diálogo de parte del proveedor, confirmación de desactivar, solo lectura para lector y aprobador.'],
+        ['purchases.html', 'Compras', 'Reglas de fechas (recepción no anterior al pedido), la parte debe coincidir con proveedor y artículo, confirmación de eliminar, filtros por estado y fecha.'],
+        ['stock.html', 'Inventario: resumen, conteos, ajustes, quiebres', 'Resumen con nivel y estado de los datos, conteos (nunca negativos), ajustes (distintos de cero, con signo y motivo), quiebres (en curso).'],
+        ['import.html', 'Asistente de importación', 'Cuatro pasos, descarga de plantilla (CSV real), subida y progreso, informe de errores por fila con archivo descargable, resultado parcial, trabajo fallido, progreso de archivo grande. Los botones de escenario cambian el resultado.'],
+        ['components.html', 'Componentes de estado', 'Nivel 0 a 4, DATOS INSUFICIENTES, desactualizado, bajó de nivel, fallido, avisos y botones.'],
+        ['other.html', 'Proveedores y ventas (esbozo)', 'Siguen el mismo patrón que artículos y compras; especificadas en flows.md.']
+      ] }
+  };
+  function get(k, d) { try { return localStorage.getItem('ide.' + k) || d; } catch (e) { return d; } }
+  function set(k, v) { try { localStorage.setItem('ide.' + k, v); } catch (e) { /* ignore */ } }
+  var lang = get('lang', (navigator.language || 'en').slice(0, 2) === 'es' ? 'es' : 'en'), theme = get('theme', window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+  function paint() {
+    var c = T[lang]; document.documentElement.lang = lang; document.documentElement.setAttribute('data-theme', theme);
+    ['h', 'intro', 'h2', 'h3', 'chk'].forEach(function (id) { document.getElementById(id).textContent = c[id]; });
+    document.getElementById('list').innerHTML = c.items.map(function (i) { return '<li><a href="' + i[0] + '">' + i[1] + '</a><p class="muted" style="margin:4px 0 0">' + i[2] + '</p></li>'; }).join('');
+    document.getElementById('l').value = lang; document.getElementById('th').value = theme; document.title = c.h;
+  }
+  document.getElementById('l').addEventListener('change', function (e) { lang = e.target.value; set('lang', lang); paint(); });
+  document.getElementById('th').addEventListener('change', function (e) { theme = e.target.value; set('theme', theme); paint(); });
+  paint();
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,26 @@
+# Copy
+
+`en.json` and `es.json` hold every user-facing string for the Sprint 2 screens, emails and error messages. The two files have the same keys in the same order. A frontend test must fail if a key exists in one and not the other, or if a `t()` call uses a key that is not in both (S2-07 Done-when).
+
+## Conventions
+
+- **Flat keys**, dot-separated: `area.name`. Configure i18next with `keySeparator: false` and `nsSeparator: false`.
+- **Areas**: `app`, `a11y`, `common`, `role`, `nav`, `shell`, `user`, `lang`, `state` (global states), `err` (error codes), `auth`, `pw`, `tenant`, `mfa`, `email`, `field`, `hint`, `val` (validation), `dialog`, `history`, `toast`, `items`, `parts`, `suppliers`, `sales`, `purch`, `stock`, `source`, `reason`, `import`, `badge`, `banner`.
+- **Error codes**: `err.<code>` where `<code>` is the machine-readable code the API returns (proposed in api-needs.md): `login_failed`, `account_locked`, `rate_limited`, `token_expired`, `no_active_tenant`, `forbidden`, `not_found`, `server_error`, `network_error`, `validation_error`, `in_use`, `password_incorrect`, `reset_token_invalid`, `mfa_code_invalid`. Field validation codes map to `val.<code>`. Import row codes map to `import.row.<code>`; file-level import errors to `import.err.<code>`; job statuses to `import.status.<status>`. The UI always shows the code too (`common.error_code`). If the API sends a code with no key, show the server message verbatim and the code, and log it (never hide it).
+- **Placeholders**: `{name}`. **Plurals**: ICU `{count, plural, one {# item} other {# items}}`, using only `one` and `other` and no nested placeholders inside plural branches. Needs an ICU plugin for react-i18next (`i18next-icu`, MIT, uses `intl-messageformat`, BSD-3-Clause). Flag both in the PR per rule 6; licences to be verified by the PR author.
+- **Spanish**: neutral Latin American, **usted** throughout (decision Q1 in open-questions.md). Imperatives in the usted form ("Ingrese", "Revise"), "su" for possessives, no voseo, no "vosotros". "Artículo" for item, "Inventario" for stock, "quiebre de stock" for stockout, "Nivel" for tier, "Parte del proveedor" for supplier part. Sentence case for buttons and titles. Spanish runs about 25 percent longer than English; do not set fixed widths.
+- **Tone**: plain, specific, no blame. Every error says what happened and what to do. Never "oops". Failure messages that mean "nothing was saved" say so.
+- **Language names** in the switcher are never translated (`lang.en` is "English" in both files, `lang.es` is "Español").
+- **Dates, numbers, money** are never in strings; use `Intl` formatters. Dates typed in imports are always `YYYY-MM-DD` (Spanish copy says `AAAA-MM-DD`).
+- **No string is built by concatenation.** Whole sentences with placeholders, so word order can differ per language.
+
+## What is not here
+
+- Import template column headers (CSV/Excel). The backend (S2-05) owns them in Spanish and English; see api-needs.md N5.
+- Strings for suppliers and sales exist (`suppliers.*`, `sales.*`) but have no mockup screen yet.
+- PDFs: none in Sprint 2.
+- `mock.*` keys exist only in `mockups/copy.js` for the review controls; they are not product copy.
+
+## The mockups mirror
+
+Browsers block loading local JSON from `file://`, so `mockups/copy.js` holds the same strings as a script. Rule: every key in `copy.js` (except `mock.*`, and not including `suppliers.*` and `sales.*`) has the identical value as in the JSON files. The designer keeps them in sync by hand; frontend-dev does not use `copy.js`.

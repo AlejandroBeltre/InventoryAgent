@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Items</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var D = A.data, t = A.t, L = A.L, S = A.S, view = 'list', editId = null, partId = null, partsErr = null;
+  function ro() { return !A.ctx().canEdit; }
+  function itemFields() {
+    var d = ro();
+    return [
+      { name: 'sku', label: 'field.sku', type: 'text', req: true, max: 100, disabled: d, check: function (v, s) { return D.items.some(function (i) { return i.sku.toLowerCase() === s.toLowerCase() && i.id !== editId; }) ? ['val.unique_sku'] : null; } },
+      { name: 'name', label: 'field.name', type: 'text', req: true, max: 200, disabled: d },
+      { name: 'uom', label: 'field.uom', type: 'text', req: true, max: 20, disabled: d },
+      { name: 'pack_size', label: 'field.pack_size', type: 'int', req: true, min: 1, hint: 'hint.pack_size', disabled: d },
+      { name: 'is_active', label: 'field.is_active', type: 'checkbox', disabled: d }
+    ];
+  }
+  function partFields() {
+    return [
+      { name: 'p_supplier', label: 'field.supplier', type: 'select', req: true, opts: function () { return D.suppliers.map(function (s) { return [s.id, s.name]; }); }, check: function (v, s) { return D.parts.some(function (p) { return p.itemId === editId && String(p.supplierId) === s && p.id !== partId; }) ? ['val.unique_supplier_part'] : null; } },
+      { name: 'p_moq', label: 'field.moq', type: 'int', req: true, min: 1, hint: 'hint.moq' },
+      { name: 'p_pack', label: 'field.pack_size', type: 'int', req: true, min: 1, hint: 'hint.pack_size' },
+      { name: 'p_lead', label: 'field.lead_time', type: 'int', req: true, min: 0, hint: 'hint.lead_time' },
+      { name: 'p_cost', label: 'field.unit_cost', type: 'decimal', req: true, min: 0, hint: 'hint.unit_cost' }
+    ];
+  }
+  function banners(items) {
+    var stale = items.filter(function (i) { return i.stale; }), dem = items.filter(function (i) { return i.demotedFrom != null; }), out = '';
+    if (stale.length) out += A.banner('warning', t('banner.stale_title', { count: stale.length }), t('banner.stale_body'), { role: 'status' });
+    if (dem.length) out += A.banner('warning', t('banner.demotion_title', { count: dem.length }), t('banner.demotion_body'), { role: 'status' });
+    return out;
+  }
+  function list(c) {
+    var base = c.empty ? [] : D.items, q = (L.filters.q || '').toLowerCase(), st = L.filters.status || '';
+    var head = '<div class="pagehead"><h1>' + t('items.title') + '</h1>' + (c.canEdit ? A.btn(t('items.new'), { kind: 'primary', act: 'new', write: true }) : '') + '</div>' + A.readonlyNotice();
+    if (!base.length) {
+      return head + A.empty(t('items.empty_title'), c.canEdit ? t('items.empty_body') : t('common.empty_read_only'),
+        c.canEdit ? A.btn(t('items.new'), { kind: 'primary', act: 'new', write: true }) + ' <a class="btn" href="import.html">' + t('items.empty_cta_import') + '</a>' : '');
+    }
+    var rows = base.filter(function (i) { return (!q || (i.sku + ' ' + i.name).toLowerCase().indexOf(q) >= 0) && (!st || (st === 'active') === i.active); });
+    var tb = '<div class="toolbar">' + A.search('q', 'items.search_placeholder') + A.filterSelect('status', 'common.filter_status', [['active', t('common.active')], ['inactive', t('common.inactive')]]) + (L.filters.q || L.filters.status ? A.btn(t('common.clear_filters'), { act: 'clear', sm: true }) : '') + '</div>';
+    var tbl = rows.length ? A.table({
+      id: 'items', label: t('items.title'), rows: rows, cols: [
+        { k: 'sku', label: 'field.sku', sort: true, html: function (r) { return '<span class="mono">' + A.esc(r.sku) + '</span>'; } },
+        { k: 'name', label: 'field.name', sort: true },
+        { k: 'uom', label: 'field.uom' },
+        { k: 'pack', label: 'field.pack_size', sort: true, num: true },
+        { k: 'active', label: 'field.status', sort: true, val: function (r) { return r.active ? 0 : 1; }, html: function (r) { return r.active ? A.badge('success', t('common.active')) : A.badge('neutral', t('common.inactive')).replace('undefined', ''); } },
+        { k: 'tier', label: 'field.tier', sort: true, html: function (r) { return A.tierBadge(r); } },
+        { k: 'act', html: function (r) {
+          var nm = '<span class="sr-only"> ' + A.esc(r.name) + '</span>';
+          return '<div class="rowactions">' + A.btn(t(c.canEdit ? 'common.edit' : 'common.view') + nm, { act: 'edit', sm: true, kind: 'quiet', data: ' data-id="' + r.id + '"' }) +
+            (c.canEdit ? A.btn(t(r.active ? 'items.deactivate' : 'items.reactivate') + nm, { act: r.active ? 'deact' : 'react', sm: true, kind: 'quiet', write: true, data: ' data-id="' + r.id + '"' }) : '') + '</div>';
+        } }
+      ]
+    }) + '<p class="hint">' + t('common.proposed_field') + ' (' + t('field.tier') + ')</p>' : '<p role="status">' + t('common.no_results') + '</p>';
+    return head + banners(base) + tb + tbl;
+  }
+  function partsSection(c) {
+    var ps = D.parts.filter(function (p) { return p.itemId === editId; });
+    var out = '<h2 style="margin-top:32px">' + t('items.parts_title') + '</h2>' + (partsErr ? A.banner('danger', t('err.in_use'), '', { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'in_use' }) + '</span></p>' }) : '');
+    if (!ps.length) out += '<p class="muted">' + t('items.parts_empty') + '</p>';
+    else out += '<div class="tablewrap" tabindex="0" role="region" aria-label="' + t('items.parts_title') + '"><table><thead><tr><th scope="col">' + t('field.supplier') + '</th><th scope="col" class="num">' + t('field.moq') + '</th><th scope="col" class="num">' + t('field.pack_size') + '</th><th scope="col" class="num">' + t('field.lead_time') + '</th><th scope="col" class="num">' + t('field.unit_cost') + '</th><th scope="col"><span class="sr-only">' + t('common.actions') + '</span></th></tr></thead><tbody>' +
+      ps.map(function (p) { var s = D.supplierById(p.supplierId).name; return '<tr><td>' + A.esc(s) + '</td><td class="num">' + A.num(p.moq) + '</td><td class="num">' + A.num(p.pack) + '</td><td class="num">' + A.num(p.lead) + '</td><td class="num">' + A.money(p.cost) + '</td><td>' + (c.canEdit ? '<div class="rowactions">' + A.btn(t('common.edit') + '<span class="sr-only"> ' + A.esc(s) + '</span>', { act: 'part-edit', sm: true, kind: 'quiet', data: ' data-id="' + p.id + '"' }) + A.btn(t('common.delete') + '<span class="sr-only"> ' + A.esc(s) + '</span>', { act: 'part-del', sm: true, kind: 'quiet', write: true, data: ' data-id="' + p.id + '"' }) + '</div>' : '') + '</td></tr>'; }).join('') + '</tbody></table></div>';
+    return out + (c.canEdit ? '<p>' + A.btn(t('parts.add'), { act: 'part-new', write: true }) + '</p>' : '');
+  }
+  function form(c) {
+    return '<p class="crumb">' + A.btn('\u2190 ' + t('common.back'), { act: 'back', kind: 'quiet', sm: true }) + '</p><h1>' + t(editId ? 'items.edit_title' : 'items.new_title') + '</h1>' + A.readonlyNotice() +
+      '<form data-form="item" novalidate>' + A.formBlock(itemFields(), L.form) + (c.canEdit ? '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'back' }) + '</div>' : '') + '</form>' + (editId ? partsSection(c) : '');
+  }
+  function render(c) { return view === 'form' ? form(c) : list(c); }
+  function partDialog() {
+    A.dialog(function () {
+      return '<h2 id="dlg-title">' + t(partId ? 'parts.edit_title' : 'parts.new_title') + '</h2><form data-form="part" novalidate>' + A.formBlock(partFields(), L.form) + '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'dlg-close' }) + '</div></form>';
+    });
+  }
+  function openForm(id) {
+    editId = id; view = 'form'; partsErr = null; var i = id ? D.itemById(id) : null;
+    A.resetForm(i ? { sku: i.sku, name: i.name, uom: i.uom, pack_size: String(i.pack), is_active: i.active } : { pack_size: '1', is_active: true });
+    A.rerender('main');
+  }
+  A.init({
+    titleKey: 'items.title', nav: 'items', render: render,
+    onAct: function (a, el, c) {
+      var id = +el.dataset.id;
+      if (a === 'new') openForm(null);
+      else if (a === 'edit') openForm(id);
+      else if (a === 'clear') { L.filters = {}; A.rerender(); }
+      else if (a === 'back') {
+        var go = function () { view = 'list'; A.resetForm(); A.rerender('main'); };
+        if (L.dirty && c.canEdit) A.confirm(t('dialog.unsaved_title'), t('dialog.unsaved_body'), t('dialog.discard'), go, true, t('dialog.keep_editing')); else go();
+      } else if (a === 'deact' || a === 'react') {
+        var it = D.itemById(id);
+        if (a === 'react') { it.active = true; A.toast('toast.reactivated'); A.rerender(); }
+        else A.confirm(t('items.deactivate_title', { name: A.esc(it.name) }), t('items.deactivate_body'), t('items.deactivate'), function () { it.active = false; A.toast('toast.deactivated'); A.rerender('main'); }, true);
+      } else if (a === 'part-new' || a === 'part-edit') {
+        partId = a === 'part-edit' ? id : null; var p = partId ? D.parts.filter(function (x) { return x.id === id; })[0] : null;
+        var keep = { form: L.form, dirty: L.dirty };
+        A.resetForm(p ? { p_supplier: String(p.supplierId), p_moq: String(p.moq), p_pack: String(p.pack), p_lead: String(p.lead), p_cost: String(p.cost) } : { p_moq: '1', p_pack: '1' });
+        L.form = Object.assign({}, keep.form, L.form); partDialog();
+      } else if (a === 'part-del') {
+        A.confirm(t('parts.delete_title'), t('parts.delete_body'), t('common.delete'), function () { partsErr = id === 1 ? 'in_use' : null; if (id !== 1) { D.parts = D.parts.filter(function (x) { return x.id !== id; }); A.toast('toast.deleted'); } A.rerender('main'); }, true);
+      }
+    },
+    onSubmit: function (form) {
+      if (form === 'item') {
+        A.submit(itemFields(), L.form, function () {
+          var v = L.form, rec = editId ? D.itemById(editId) : { id: 100 + D.items.length, tier: 0 };
+          rec.sku = v.sku.trim(); rec.name = v.name.trim(); rec.uom = v.uom.trim(); rec.pack = +v.pack_size; rec.active = !!v.is_active; if (!editId) D.items.push(rec);
+          view = 'list'; A.resetForm(); A.toast('common.saved'); A.rerender('main');
+        });
+      } else if (form === 'part') {
+        A.submit(partFields(), L.form, function () {
+          var v = L.form, rec = partId ? D.parts.filter(function (x) { return x.id === partId; })[0] : { id: 100 + D.parts.length, itemId: editId };
+          rec.supplierId = +v.p_supplier; rec.moq = +v.p_moq; rec.pack = +v.p_pack; rec.lead = +v.p_lead; rec.cost = +v.p_cost; if (!partId) D.parts.push(rec);
+          A.closeDialog(); A.toast('common.saved'); A.rerender('main');
+        });
+      }
+    },
+    onField: function () { /* dirty tracking only */ }
+  });
+}());
+</script>
+</body>
+</html>

@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var t = A.t, L = A.L, S = A.S;
+  var VIEWS = ['login', 'login_failed', 'account_locked', 'rate_limited', 'token_expired', 'logged_out', 'reset', 'reset_sent', 'reset_confirm', 'reset_token_invalid', 'no_membership', 'membership_inactive', 'tenant_inactive', 'mfa', 'mfa_invalid', 'changepw', 'email'];
+  var view = (location.hash || '#login').slice(1); if (VIEWS.indexOf(view) < 0) view = 'login';
+  var EMAIL = { name: 'email', label: 'auth.email', type: 'text', req: true, max: 254, check: function (v, s) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? null : ['val.email_invalid']; } };
+  var PW = { name: 'password', label: 'auth.password', type: 'text', req: true };
+  var NEWPW = { name: 'new', label: 'auth.new_password', type: 'text', req: true, hint: null, check: function (v, s) { if (s.length < 8) return ['val.password_too_short', { min: 8 }]; if (/^\d+$/.test(s)) return ['val.password_numeric']; if (/^(password|12345678|qwerty123)/i.test(s)) return ['val.password_too_common']; if (v.email && s.toLowerCase().indexOf(String(v.email).split('@')[0].toLowerCase()) === 0) return ['val.password_similar']; return null; } };
+  var CONF = { name: 'confirm', label: 'auth.confirm_password', type: 'text', req: true, check: function (v, s) { return s !== String(v.new || '') ? ['val.password_mismatch'] : null; } };
+  var CUR = { name: 'current', label: 'pw.current', type: 'text', req: true, check: function (v, s) { return s === 'wrong' ? ['err.password_incorrect'] : null; } };
+  var CODE = { name: 'code', label: 'mfa.code', type: 'text', req: true, check: function (v, s) { return /^\d{6}$/.test(s) ? null : ['err.mfa_code_invalid']; } };
+
+  function pwField(f, label) { // password input with show/hide button
+    var h = A.field(f, L.form).replace(' autocomplete="off"', '').replace('type="text"', 'type="password" autocomplete="' + (f.name === 'current' ? 'current-password' : f.name === 'password' ? 'current-password' : 'new-password') + '"');
+    return h.replace('</div>', '').replace(/(<input[^>]*>)/, '<div class="pwwrap">$1<button type="button" class="btn btn-sm" data-act="toggle-pw" data-id="f-' + f.name + '" aria-pressed="false">' + t('a11y.show_password') + '</button></div>') + '</div>';
+  }
+  function top() { return '<div class="authtop"><span class="brand"><span class="logo" aria-hidden="true">IDE</span>' + t('app.name') + '</span><span class="seg" role="group" aria-label="' + t('user.language') + '"><button type="button" lang="en" data-act="lang" data-v="en" aria-pressed="' + (S.lang === 'en') + '" aria-label="English">EN</button><button type="button" lang="es" data-act="lang" data-v="es" aria-pressed="' + (S.lang === 'es') + '" aria-label="Espa\u00F1ol">ES</button></span></div>'; }
+  function formBanner() {
+    if (S.state === 'error') return A.banner('danger', t('err.server_error'), '', { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'server_error' }) + '</span></p>' });
+    if (S.state === 'offline') return A.banner('warning', t('err.network_error'), '', { extra: '<p class="muted"><span class="code">' + t('common.error_code', { code: 'network_error' }) + '</span></p>' });
+    return '';
+  }
+  function codeLine(c) { return '<p class="muted"><span class="code">' + t('common.error_code', { code: c }) + '</span></p>'; }
+  function card(inner) { return '<div class="card authcard">' + top() + inner + '<p class="hint" style="margin-top:24px">' + t('mock.note_static') + '</p></div>'; }
+  function loginForm(banner) {
+    var busy = S.state === 'loading';
+    return '<h1>' + t('auth.login_title') + '</h1>' + banner + formBanner() + '<form data-form="login" novalidate>' + A.formBlock([EMAIL, PW], L.form).replace(/<p class="hint">[^<]*<\/p>/, '').replace(A.field(PW, L.form), pwField(PW)) +
+      '<div class="actions">' + A.btn(busy ? t('auth.signing_in') : t('auth.submit'), { kind: 'primary', type: 'submit', disabled: busy }) + '<a href="#reset" data-act="view" data-v="reset">' + t('auth.forgot') + '</a></div></form>';
+  }
+  function body() {
+    var v = view, out;
+    if (v === 'login') out = loginForm('');
+    else if (v === 'login_failed') out = loginForm(A.banner('danger', t('err.login_failed'), '', { extra: codeLine('login_failed') }));
+    else if (v === 'account_locked') out = loginForm(A.banner('danger', t('err.account_locked', { minutes: 15 }), '', { extra: codeLine('account_locked') }));
+    else if (v === 'rate_limited') out = loginForm(A.banner('warning', t('err.rate_limited', { seconds: 30 }), '', { role: 'alert', extra: codeLine('rate_limited') }));
+    else if (v === 'token_expired') out = loginForm(A.banner('info', t('auth.session_expired_notice'), '', { extra: codeLine('token_expired') }));
+    else if (v === 'logged_out') out = loginForm(A.banner('success', t('auth.logged_out_notice'), ''));
+    else if (v === 'reset') out = '<h1>' + t('auth.reset_title') + '</h1><p>' + t('auth.reset_intro') + '</p>' + formBanner() + '<form data-form="reset" novalidate>' + A.formBlock([EMAIL], L.form).replace(/<p class="hint">[^<]*<\/p>/, '') + '<div class="actions">' + A.btn(t('auth.reset_send'), { kind: 'primary', type: 'submit' }) + '<a href="#login" data-act="view" data-v="login">' + t('auth.back_to_login') + '</a></div></form>';
+    else if (v === 'reset_sent') out = '<h1>' + t('auth.reset_sent_title') + '</h1>' + A.banner('success', '', t('auth.reset_sent_body', { hours: 1 }), { role: 'status' }) + '<div class="actions"><a href="#login" data-act="view" data-v="login">' + t('auth.back_to_login') + '</a> <a href="#email" data-act="view" data-v="email">' + t('email.reset.subject') + ' (email)</a></div>';
+    else if (v === 'reset_confirm' || v === 'reset_token_invalid') {
+      out = '<h1>' + t('auth.reset_confirm_title') + '</h1>' + (v === 'reset_token_invalid' ? A.banner('danger', t('err.reset_token_invalid'), '', { extra: codeLine('reset_token_invalid') + '<p><a href="#reset" data-act="view" data-v="reset">' + t('auth.reset_send') + '</a></p>' }) : '') + formBanner() +
+        '<form data-form="confirm" novalidate>' + A.formBlock([NEWPW, CONF], L.form).replace(/<p class="hint">[^<]*<\/p>/, '<p class="hint">' + t('auth.password_hint', { min: 8 }) + '</p>').replace(A.field(NEWPW, L.form), pwField(NEWPW)).replace(A.field(CONF, L.form), pwField(CONF)) +
+        '<div class="actions">' + A.btn(t('auth.reset_confirm_submit'), { kind: 'primary', type: 'submit', disabled: v === 'reset_token_invalid' }) + '</div></form>';
+    } else if (v === 'no_membership' || v === 'membership_inactive' || v === 'tenant_inactive') {
+      out = '<h1>' + t('tenant.none_title') + '</h1>' + A.banner('warning', t('tenant.reason.' + v), t('tenant.none_body'), { role: 'status', extra: codeLine('no_active_tenant') }) +
+        '<div class="actions">' + A.btn(t('user.change_password'), { act: 'view', data: ' data-v="changepw"' }) + A.btn(t('user.logout'), { act: 'view', data: ' data-v="logged_out"' }) + '</div>';
+    } else if (v === 'mfa' || v === 'mfa_invalid') {
+      out = '<h1>' + t('mfa.title') + '</h1><p class="banner banner-info" style="display:block">PROVISIONAL (S2-02): ' + t('mfa.body') + '</p>' + (v === 'mfa_invalid' ? A.banner('danger', t('err.mfa_code_invalid'), '', { extra: codeLine('mfa_code_invalid') }) : '') +
+        '<form data-form="mfa" novalidate>' + A.field(CODE, L.form).replace('inputmode="text"', '') + '<div class="actions">' + A.btn(t('mfa.verify'), { kind: 'primary', type: 'submit' }) + '<a href="#mfa" data-act="view" data-v="mfa">' + t('mfa.use_recovery') + '</a></div></form>';
+    } else if (v === 'changepw') {
+      out = '<h1>' + t('pw.title') + '</h1>' + formBanner() + '<form data-form="changepw" novalidate>' + A.formBlock([CUR, NEWPW, CONF], L.form).replace(/<p class="hint">[^<]*<\/p>/, '<p class="hint">' + t('auth.password_hint', { min: 8 }) + '</p>').replace(A.field(CUR, L.form), pwField(CUR)).replace(A.field(NEWPW, L.form), pwField(NEWPW)).replace(A.field(CONF, L.form), pwField(CONF)) +
+        '<div class="actions">' + A.btn(t('pw.submit'), { kind: 'primary', type: 'submit' }) + '<a href="items.html">' + t('common.cancel') + '</a></div></form>' + (L.done ? A.banner('success', t('pw.done'), '') : '');
+    } else if (v === 'email') {
+      return '<div class="card authcard" style="max-width:560px"><p class="muted">Subject: <strong>' + t('email.reset.subject') + '</strong></p><hr>' +
+        '<p>' + t('email.reset.greeting') + '</p><p>' + t('email.reset.body', { hours: 1 }) + '</p><p>' + A.btn(t('email.reset.cta'), { kind: 'primary' }) + '</p><p class="muted">' + t('email.reset.fallback') + '<br><span class="mono">https://app.example/reset/uid/token</span></p><p>' + t('email.reset.ignore') + '</p><p class="hint">' + t('email.reset.footer', { app: t('app.name') }) + '</p><p><a href="#reset_sent" data-act="view" data-v="reset_sent">' + t('common.back') + '</a></p></div>';
+    }
+    return card(out);
+  }
+  function views() {
+    return '<nav class="mockviews" aria-label="' + t('mock.view') + '"><strong>' + t('mock.view') + ':</strong>' + VIEWS.map(function (v) { return '<button type="button" class="btn btn-sm' + (v === view ? ' btn-primary' : '') + '" data-act="view" data-v="' + v + '" aria-pressed="' + (v === view) + '">' + v + '</button>'; }).join('') + '</nav>';
+  }
+  A.init({
+    titleKey: 'auth.login_title', shell: false, raw: true, nav: '', states: ['default', 'loading', 'error', 'offline', 'session_expired'],
+    views: views, render: body,
+    onAct: function (act, el) {
+      if (act === 'view') { view = el.dataset.v; A.resetForm(); location.hash = view; A.rerender('main'); }
+      if (act === 'toggle-pw') { var i = document.getElementById(el.dataset.id), show = i.type === 'password'; i.type = show ? 'text' : 'password'; el.setAttribute('aria-pressed', show); el.textContent = t(show ? 'a11y.hide_password' : 'a11y.show_password'); }
+    },
+    onSubmit: function (form) {
+      var map = { login: [EMAIL, PW], reset: [EMAIL], confirm: [NEWPW, CONF], changepw: [CUR, NEWPW, CONF], mfa: [CODE] };
+      var fields = map[form];
+      if (form === 'mfa') { var e = A.validate(fields, L.form); if (e.code) { view = 'mfa_invalid'; L.errors = {}; A.rerender('f-code'); return; } }
+      A.submit(fields, L.form, function () {
+        if (form === 'login') location.href = 'items.html';
+        else if (form === 'reset') { view = 'reset_sent'; A.resetForm(); A.rerender('main'); }
+        else if (form === 'confirm') { view = 'login'; A.resetForm(); A.rerender('main'); A.toast('auth.reset_done'); }
+        else if (form === 'changepw') { L.done = true; A.resetForm(); A.rerender('main'); A.toast('pw.done'); }
+        else location.href = 'items.html';
+      });
+    }
+  });
+  window.addEventListener('hashchange', function () { var h = location.hash.slice(1); if (VIEWS.indexOf(h) >= 0 && h !== view) { view = h; A.resetForm(); A.rerender(); } });
+}());
+</script>
+</body>
+</html>
