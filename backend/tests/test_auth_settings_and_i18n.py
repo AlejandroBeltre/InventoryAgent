@@ -19,6 +19,8 @@ from tests.i18n_tools import BACKEND, LOCALE_DIR, compile_mo, parse_po, placehol
 
 GOOD_KEY = "Zq8vN2mXk4Rt7Yb1Hs6Lw9Pd3Fc5Gj0A"
 OLD_KEY = "Qw3rTy7uIo9pAs2dFg5hJk8lZx1cVb4N"
+GOOD_FERNET_KEY = "fsPmMu9mPc_V7SE_9SknIYIp9z3MWRfiQZUcR-891cM="
+OLD_FERNET_KEY = "qrPXrK1Xv1geG21EKKFoLXBX6yf1oiARBzEz88AnOIg="
 PROD = {
     "DJANGO_DEBUG": "0",
     "DJANGO_SECRET_KEY": "s" * 40,
@@ -26,11 +28,14 @@ PROD = {
     "FRONTEND_BASE_URL": "https://app.example.test",
     "AUTH_ALLOWED_ORIGINS": "https://app.example.test",
     "AUTH_TRUSTED_PROXY_COUNT": "1",
+    "MFA_ENCRYPTION_KEY": GOOD_FERNET_KEY,
 }
 
 
 def settings_run(env: Mapping[str, str | None], expr: str) -> subprocess.CompletedProcess[str]:
-    merged = {k: v for k, v in os.environ.items() if not k.startswith(("JWT_", "FRONTEND_"))}
+    merged = {
+        k: v for k, v in os.environ.items() if not k.startswith(("JWT_", "FRONTEND_", "MFA_"))
+    }
     for key, value in env.items():
         if value is None:
             merged.pop(key, None)

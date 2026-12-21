@@ -36,6 +36,9 @@ from .models import RefreshTokenRecord, User
 
 ACCESS = "access"
 REFRESH = "refresh"
+MFA_CHALLENGE = (
+    "mfa_challenge"  # S2-02: reaches only the MFA endpoints, never `authenticate_access`
+)
 _PURGE_BATCH = 100
 _PURGE_AFTER = timedelta(days=1)
 
@@ -108,6 +111,21 @@ def _decode(token: str, kind: str) -> jwt.Claims:
         raise TokenRejected("token_expired" if exc.code == "expired" else "token_invalid") from exc
 
 
+def encode_token(user_id: int, jti: str, kind: str, now: datetime, expires: datetime) -> str:
+    """Sign a token of `kind` with the fixed claim set (used by accounts.mfa for challenges)."""
+    return _encode(user_id, jti, kind, now, expires)
+
+
+def decode_token(token: str, kind: str) -> jwt.Claims:
+    """Verify a token of exactly `kind`; raises TokenRejected."""
+    return _decode(token, kind)
+
+
+def load_token_user(claims: jwt.Claims) -> User:
+    """The active user a verified token names, honouring the `token_valid_after` cut-off."""
+    return _load_user(claims)
+
+
 def _purge_old(now: datetime) -> None:
     ids = list(
         RefreshTokenRecord.objects.filter(expires_at__lt=now - _PURGE_AFTER).values_list(
@@ -119,7 +137,11 @@ def _purge_old(now: datetime) -> None:
 
 
 def issue_token_pair(
-    user: User, *, family_id: str | None = None, family_started_at: datetime | None = None
+    user: User,
+    *,
+    family_id: str | None = None,
+    family_started_at: datetime | None = None,
+    mfa_verified_at: datetime | None = None,
 ) -> TokenPair:
     """Create a record and sign an access and a refresh token for it.
 
@@ -146,6 +168,7 @@ def issue_token_pair(
         issued_at=now,
         expires_at=refresh_expires,
         family_started_at=started,
+        mfa_verified_at=mfa_verified_at,
     )
     _purge_old(now)
     return TokenPair(

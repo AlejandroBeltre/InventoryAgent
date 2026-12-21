@@ -37,7 +37,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from tenants.api import TenantAPIView
 
-from . import jwt, throttle, tokens
+from . import jwt, mfa, throttle, tokens
 from .audit_events import emit
 from .errors import error_response
 from .hooks import run_post_password_hooks
@@ -49,6 +49,7 @@ from .serializers import (
     PasswordResetConfirmSerializer,
     PasswordResetRequestSerializer,
 )
+from .step_up import ensure_step_up
 
 logger = logging.getLogger(__name__)
 
@@ -332,6 +333,11 @@ class PasswordChangeView(TenantAPIView):
         data.is_valid(raise_exception=True)
         user = request.user
         assert isinstance(user, User)  # noqa: S101
+        # S2-01 review for S2-02: a user with MFA must have proved it recently to change the
+        # password (before any password guess is allowed, so a stolen access token is not enough).
+        has_mfa = mfa.is_enabled(user)
+        if has_mfa:
+            ensure_step_up(request)
         lockout = int(settings.AUTH_LOCKOUT_SECONDS)
         identifier = str(user.pk)
         verdict = throttle.attempt("pwchange_account", identifier, lockout=lockout)
@@ -362,7 +368,10 @@ class PasswordChangeView(TenantAPIView):
             user.set_password(new_password)
             user.save(update_fields=["password"])
             tokens.invalidate_all_tokens(user, "password_changed")
-            pair = tokens.issue_token_pair(user)
+            # The new login keeps the MFA proof the caller just showed (it was fresh above).
+            pair = tokens.issue_token_pair(
+                user, mfa_verified_at=timezone.now() if has_mfa else None
+            )
             emit("auth.password_changed", user=user, actor=user)
         throttle.clear("pwchange_account", identifier)
         return token_response(pair)
