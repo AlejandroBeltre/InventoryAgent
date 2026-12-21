@@ -9,6 +9,7 @@ a new call site anywhere in the backend fails here before it can reach PostgreSQ
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -81,3 +82,113 @@ def test_lock_helper_exists(name: str) -> None:
     from accounts import locking
 
     assert callable(getattr(locking, name))
+
+
+# ---- S2-20 review F1 and F2 --------------------------------------------------------------
+
+# Every row lock in the backend, by file. A new `select_for_update` or raw `FOR UPDATE/SHARE`
+# must be added here in a reviewed change that also states where it sits in the lock order
+# (accounts/locking.py) and adds a race test.
+ALLOWED_ROW_LOCKS = {
+    "accounts/locking.py": 1,  # the user row, FOR NO KEY UPDATE
+    "accounts/mfa.py": 5,  # credential, recovery-code rows (rank 3)
+    "accounts/services.py": 3,  # membership rows (ordered by pk) and the tenant row
+    "accounts/tokens.py": 1,  # token rows (rank 2)
+    "catalog/views.py": 1,  # catalog item rows, of=("self",)
+}
+_RAW_LOCK = re.compile(r"\bFOR\s+(NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)\b")
+
+
+def _rel(path: Path) -> str:
+    return str(path.relative_to(BACKEND)).replace("\\", "/")
+
+
+def test_row_lock_allowlist() -> None:
+    found: dict[str, int] = {}
+    for path in _sources():
+        text = path.read_text(encoding="utf-8")
+        count = sum(
+            1
+            for node in ast.walk(ast.parse(text))
+            if isinstance(node, ast.Attribute) and node.attr == "select_for_update"
+        )
+        for node in ast.walk(ast.parse(text)):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and _RAW_LOCK.search(node.value)
+                and not _rel(path).startswith("accounts/locking.py")  # docstring prose
+            ):
+                count += 1
+        if count:
+            found[_rel(path)] = count
+    assert found == ALLOWED_ROW_LOCKS, (
+        "the set of row locks changed; review the lock order and update ALLOWED_ROW_LOCKS"
+    )
+
+
+def test_no_select_related_or_of_on_a_locked_queryset_outside_the_allowlist() -> None:
+    """`of=` / `select_related` on a locked queryset can lock the joined user row with a full
+    FOR UPDATE. The only `of=` is the catalog item lock, on itself."""
+    for path in _sources():
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "select_for_update"
+            ):
+                for kw in node.keywords:
+                    if kw.arg == "of":
+                        assert _rel(path) == "catalog/views.py" and ast.unparse(kw.value) == (
+                            "('self',)"
+                        ), f"{_rel(path)}:{node.lineno} locks joined tables"
+
+
+_RANK3_LOCKERS = {"select_for_update", "check_code"}
+
+
+def test_no_user_row_update_after_rank_3_locks_without_lock_user() -> None:
+    """Within one function: an UPDATE of the user row that follows a credential, recovery,
+    challenge or token row lock (or `check_code`) must be preceded by `lock_user`."""
+    bad: list[str] = []
+    for path in (BACKEND / "accounts").glob("*.py"):
+        if path.name == "locking.py":
+            continue
+        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if not isinstance(fn, ast.FunctionDef):
+                continue
+            lockers: list[int] = []
+            users: list[int] = []
+            updates: list[int] = []
+            for node in ast.walk(fn):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                    continue
+                name = node.func.attr
+                if name in _RANK3_LOCKERS:
+                    lockers.append(node.lineno)
+                elif name == "lock_user":
+                    users.append(node.lineno)
+                elif name == "update" and "User.objects" in ast.unparse(node.func.value):
+                    updates.append(node.lineno)
+            for line in updates:
+                first = min((x for x in lockers if x < line), default=None)
+                if first is not None and not any(u < first for u in users):
+                    bad.append(f"{_rel(path)}:{line} in {fn.name}")
+    assert not bad, f"user row UPDATE after rank 3 locks without lock_user first: {bad}"
+
+
+def test_the_f1_scanner_flags_the_old_verify_shape() -> None:
+    src = (
+        "def post(user):\n"
+        "    with atomic():\n"
+        "        result = mfa.check_code(user, code)\n"
+        "        User.objects.filter(pk=user.pk).update(last_login=now)\n"
+    )
+    fn = ast.parse(src).body[0]
+    assert isinstance(fn, ast.FunctionDef)
+    lines = {
+        n.func.attr: n.lineno
+        for n in ast.walk(fn)
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+    }
+    assert lines["check_code"] < lines["update"]

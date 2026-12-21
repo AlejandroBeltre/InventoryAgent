@@ -21,7 +21,15 @@ A plain UPDATE of a non-key column of the user (password, `token_valid_after`, `
 takes the same FOR NO KEY UPDATE lock implicitly, so password change, logout-everywhere and
 login already follow this order without calling `lock_user`.
 
-Rules for new code: never write `User.objects.select_for_update()` without `no_key=True`
+Rank 3 includes the MFA credential, recovery-code and challenge rows (`mfa.check_code` locks
+the first two). The trap is an UPDATE of the user row (`last_login`, ...) made AFTER such rows
+are locked: that takes the user lock late and cycles with `mfa.disable` and
+`regenerate_recovery_codes`, which lock the user first and then delete those rows (S2-20 review
+F1; `MfaVerifyView` therefore calls `lock_user` before `check_code`).
+
+Rules for new code: never UPDATE the user row after taking credential, recovery-code, challenge
+or token row locks without having called `lock_user` first (tests/test_lock_order.py flags it
+within one function); never write `User.objects.select_for_update()` without `no_key=True`
 (tests/test_lock_order.py pins this by parsing every module of accounts/); never lock a
 token row and then ask for the user row for update.
 """

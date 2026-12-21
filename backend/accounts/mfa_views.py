@@ -29,7 +29,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from tenants.api import TenantAPIView
 
-from . import jwt, mfa, throttle, tokens
+from . import jwt, locking, mfa, throttle, tokens
 from .audit_events import emit
 from .authentication import MfaEnrolAuthentication
 from .errors import error_response
@@ -142,6 +142,10 @@ class MfaVerifyView(TenantAPIView):
             return blocked
         try:
             with transaction.atomic():
+                # S2-20 F1: the user row first (accounts/locking.py), then the credential and
+                # recovery rows `check_code` locks, then the token insert and `last_login`.
+                if locking.lock_user(user.pk) is None:
+                    return _unavailable()
                 result = mfa.check_code(user, data.validated_data["code"])
                 if result.ok:
                     mfa.consume_challenge(challenge)
