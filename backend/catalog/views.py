@@ -6,8 +6,9 @@ Rules every view here follows:
   Querysets use the tenant-scoped default manager only.
 * Reads need Action.VIEW, writes need Action.EDIT_DATA (admin and buyer), through
   `accounts.permissions.require`.
-* Items and suppliers are never deleted: they are deactivated by an update (`is_active`). A
-  supplier part may be deleted unless a purchase refers to it (409, code `in_use`).
+* Items, suppliers and supplier parts are never deleted (owner policy 2026-12-21: soft deletes,
+  no hard deletes in the UI): they are deactivated by an update (`is_active`), so DELETE is 405.
+  Purchases keep referring to a deactivated part.
 * Every successful mutation records ONE audit event in the same transaction. A refusal (a
   validation error, a conflict, a permission) records nothing and writes nothing. An update that
   changes nothing writes no event, because nothing was mutated.
@@ -22,17 +23,17 @@ from typing import Any, ClassVar, cast
 
 from accounts.permissions import require
 from accounts.roles import Action
-from audit.services import record_created, record_deleted, record_updated, snapshot
+from audit.services import record_created, record_updated, snapshot
 from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Model, ProtectedError
 from django.utils.translation import gettext_lazy as _
 from rest_framework import status, viewsets
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.response import Response
+from rest_framework.views import APIView
 from tenants.api import TenantContextMixin
 
 from .api_errors import api_error
@@ -44,6 +45,7 @@ from .filters import (
     StrictSearchFilter,
     parse_bool_param,
     parse_id_param,
+    parse_unit_param,
 )
 from .models import Item, Location, Supplier, SupplierPart
 from .pagination import CatalogPagination
@@ -53,6 +55,7 @@ from .serializers import (
     SupplierPartSerializer,
     SupplierSerializer,
 )
+from .units import ALL_CODES, UNITS
 
 # Built once: `require()` creates a class, so doing it per request would make a new class each time.
 CAN_VIEW = require(Action.VIEW)
@@ -191,24 +194,6 @@ class UpdateMixin(CatalogViewSet):
         return self.update(request, *args, **kwargs)
 
 
-class DestroyMixin(CatalogViewSet):
-    def destroy(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        """Audited hard delete, refused with 409 `in_use` while a purchase refers to the row."""
-        with transaction.atomic():
-            obj: Model = self.get_object(for_update=True)
-            record_deleted(actor=cast(Any, request.user), obj=obj, exclude=AUDIT_EXCLUDE)
-            try:
-                obj.delete()
-            except ProtectedError:
-                # Leaving the atomic block by raising rolls the audit event back too.
-                raise api_error(
-                    "in_use",
-                    _("This object is used by other records and cannot be deleted."),
-                    status_code=status.HTTP_409_CONFLICT,
-                ) from None
-        return Response(status=status.HTTP_204_NO_CONTENT)
-
-
 class ItemViewSet(
     ListMixin,
     RetrieveMixin,
@@ -223,12 +208,14 @@ class ItemViewSet(
         "id": "id",
         "sku": "sku",
         "name": "name",
-        "unit_of_measure": "unit_of_measure",
-        "pack_size": "pack_size",
+        "stock_unit": "stock_unit",
         "is_active": "is_active",
     }
     default_ordering = ["sku"]
-    query_filters = {"is_active": QueryFilter("is_active", parse_bool_param)}
+    query_filters = {
+        "is_active": QueryFilter("is_active", parse_bool_param),
+        "stock_unit": QueryFilter("stock_unit", parse_unit_param),
+    }
 
     def get_queryset(self) -> Any:
         return Item.objects.all()
@@ -257,9 +244,8 @@ class SupplierPartViewSet(
     RetrieveMixin,
     CreateMixin,
     UpdateMixin,
-    DestroyMixin,
 ):
-    """Supplier parts. Deletable unless a purchase refers to the part (409 `in_use`)."""
+    """Supplier parts. No delete: deactivate with PATCH {"is_active": false}."""
 
     serializer_class = SupplierPartSerializer
     search_fields = ["item__sku", "item__name", "supplier__name"]
@@ -269,13 +255,16 @@ class SupplierPartViewSet(
         "item_sku": "item__sku",
         "moq": "moq",
         "pack_size": "pack_size",
+        "pack_unit": "pack_unit",
         "lead_time_days": "lead_time_days",
         "unit_cost": "unit_cost",
+        "is_active": "is_active",
     }
     default_ordering = ["item_sku", "supplier_name"]
     query_filters = {
         "supplier": QueryFilter("supplier_id", parse_id_param),
         "item": QueryFilter("item_id", parse_id_param),
+        "is_active": QueryFilter("is_active", parse_bool_param),
     }
 
     def get_queryset(self) -> Any:
@@ -292,3 +281,27 @@ class LocationViewSet(ListMixin):
 
     def get_queryset(self) -> Any:
         return Location.objects.all()
+
+
+class UnitListView(TenantContextMixin, APIView):
+    """The controlled list of units, in the request language (reference data, no tenant rows).
+
+    Needs a signed-in member with Action.VIEW like every catalog read, so it is not public. The
+    list is code, identical for every tenant, and is not paginated (it has a fixed, small size).
+    """
+
+    renderer_classes = [JSONRenderer]
+    permission_classes = [CAN_VIEW]
+
+    def get(self, request: Request) -> Response:
+        results = [
+            {
+                "code": code,
+                "kind": str(UNITS[code].kind),
+                "name": UNITS[code].name(1),
+                "name_plural": UNITS[code].name(2),
+                "abbreviation": UNITS[code].label_abbreviation(),
+            }
+            for code in ALL_CODES
+        ]
+        return Response({"results": results})

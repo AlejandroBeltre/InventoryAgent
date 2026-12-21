@@ -212,7 +212,14 @@ def gettext_literals(path: Path) -> list[str]:
             assert isinstance(arg, ast.Constant | ast.JoinedStr), (
                 f"{path.name}:{node.lineno} gettext needs a literal"
             )
-            if isinstance(arg, ast.Constant):
+            if node.func.id == "ngettext":
+                # A plural entry's catalogue key is "singular\0plural" (the .mo convention).
+                plural = node.args[1]
+                assert isinstance(arg, ast.Constant) and isinstance(plural, ast.Constant), (
+                    f"{path.name}:{node.lineno} ngettext needs two literals"
+                )
+                found.append(str(arg.value) + "\0" + str(plural.value))
+            elif isinstance(arg, ast.Constant):
                 found.append(str(arg.value))
     return found
 
