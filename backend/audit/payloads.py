@@ -46,6 +46,21 @@ PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     "auth.password_reset_email_failed": frozenset(),
     "auth.password_reset_completed": frozenset(),
     "auth.password_reset_rejected": frozenset({"reason"}),
+    # S2-02 MFA. Fixed vocabularies and counts only: never a secret, code or hash.
+    # `purpose`: verify | enroll. `method`: totp | recovery. `reason`: invalid_code |
+    # code_reused | invalid_password. `codes_issued` / `remaining` / `count`: integers.
+    "mfa.challenge_issued": frozenset({"purpose"}),
+    "mfa.enroll_started": frozenset(),
+    "mfa.enroll_confirmed": frozenset({"codes_issued"}),
+    "mfa.enroll_failed": frozenset({"reason"}),
+    "mfa.verify_succeeded": frozenset({"method"}),
+    "mfa.verify_failed": frozenset({"reason"}),
+    "mfa.recovery_code_used": frozenset({"remaining"}),
+    "mfa.recovery_codes_regenerated": frozenset({"codes_issued"}),
+    "mfa.disabled": frozenset(),
+    "mfa.step_up_succeeded": frozenset({"method"}),
+    "mfa.step_up_failed": frozenset({"reason"}),
+    "mfa.secrets_reencrypted": frozenset({"count"}),
 }
 
 # Event types exempt from the allowlist. EMPTY in production, always. It exists only so the
