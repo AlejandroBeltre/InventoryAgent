@@ -33,6 +33,18 @@ TENANT_ROUTED = frozenset(
         "auth.account_locked",
         "auth.logout",
         "auth.refresh_reuse_detected",
+        # S2-02: every MFA event about a user with an active tenant is visible to that tenant.
+        "mfa.challenge_issued",
+        "mfa.enroll_started",
+        "mfa.enroll_confirmed",
+        "mfa.enroll_failed",
+        "mfa.verify_succeeded",
+        "mfa.verify_failed",
+        "mfa.recovery_code_used",
+        "mfa.recovery_codes_regenerated",
+        "mfa.disabled",
+        "mfa.step_up_succeeded",
+        "mfa.step_up_failed",
     }
 )
 

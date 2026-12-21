@@ -29,6 +29,7 @@ from datetime import datetime, timedelta
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from . import jwt
@@ -36,6 +37,9 @@ from .models import RefreshTokenRecord, User
 
 ACCESS = "access"
 REFRESH = "refresh"
+MFA_CHALLENGE = (
+    "mfa_challenge"  # S2-02: reaches only the MFA endpoints, never `authenticate_access`
+)
 _PURGE_BATCH = 100
 _PURGE_AFTER = timedelta(days=1)
 
@@ -108,6 +112,21 @@ def _decode(token: str, kind: str) -> jwt.Claims:
         raise TokenRejected("token_expired" if exc.code == "expired" else "token_invalid") from exc
 
 
+def encode_token(user_id: int, jti: str, kind: str, now: datetime, expires: datetime) -> str:
+    """Sign a token of `kind` with the fixed claim set (used by accounts.mfa for challenges)."""
+    return _encode(user_id, jti, kind, now, expires)
+
+
+def decode_token(token: str, kind: str) -> jwt.Claims:
+    """Verify a token of exactly `kind`; raises TokenRejected."""
+    return _decode(token, kind)
+
+
+def load_token_user(claims: jwt.Claims) -> User:
+    """The active user a verified token names, honouring the `token_valid_after` cut-off."""
+    return _load_user(claims)
+
+
 def _purge_old(now: datetime) -> None:
     ids = list(
         RefreshTokenRecord.objects.filter(expires_at__lt=now - _PURGE_AFTER).values_list(
@@ -119,7 +138,11 @@ def _purge_old(now: datetime) -> None:
 
 
 def issue_token_pair(
-    user: User, *, family_id: str | None = None, family_started_at: datetime | None = None
+    user: User,
+    *,
+    family_id: str | None = None,
+    family_started_at: datetime | None = None,
+    mfa_verified_at: datetime | None = None,
 ) -> TokenPair:
     """Create a record and sign an access and a refresh token for it.
 
@@ -146,6 +169,7 @@ def issue_token_pair(
         issued_at=now,
         expires_at=refresh_expires,
         family_started_at=started,
+        mfa_verified_at=mfa_verified_at,
     )
     _purge_old(now)
     return TokenPair(
@@ -200,6 +224,17 @@ def revoke_all_for_user(user: User, reason: str) -> int:
         )
 
 
+def revoke_other_families(user: User, keep_family: str, reason: str) -> int:
+    """Revoke every live login of `user` except `keep_family` (enrolment ends other sessions)."""
+    with transaction.atomic():
+        _lock_rows(user_id=user.pk)
+        return (
+            RefreshTokenRecord.objects.filter(user_id=user.pk, revoked_at__isnull=True)
+            .exclude(family_id=keep_family)
+            .update(revoked_at=_now(), revoked_reason=reason)
+        )
+
+
 def invalidate_all_tokens(user: User, reason: str) -> None:
     """Cut off every token of `user`: set the cut-off time and revoke every family.
 
@@ -235,6 +270,16 @@ def rotate_refresh(token: str) -> tuple[User, TokenPair]:
     )
     if record.expires_at <= now or family_end <= now:
         raise TokenRejected("token_expired")
+    stamp = RefreshTokenRecord.objects.filter(
+        family_id=record.family_id, revoked_at__isnull=True
+    ).aggregate(latest=Max("mfa_verified_at"))["latest"]
+    from . import mfa  # local: accounts.mfa imports this module
+
+    if stamp is None and mfa.requires_mfa_proof(user):
+        # S2-02 review F2: this login never proved a second factor but one is needed now
+        # (enabled, or required by role or tenant policy since it started). Nothing is revoked:
+        # the client signs in again, which goes through the MFA step.
+        raise TokenRejected("mfa_required_relogin", user=user)
     with transaction.atomic():
         _lock_rows(family_id=record.family_id)  # serialises with logout and other refreshes
         won = RefreshTokenRecord.objects.filter(
@@ -242,7 +287,10 @@ def rotate_refresh(token: str) -> tuple[User, TokenPair]:
         ).update(rotated_at=now)
         pair = (
             issue_token_pair(
-                user, family_id=record.family_id, family_started_at=record.family_started_at
+                user,
+                family_id=record.family_id,
+                family_started_at=record.family_started_at,
+                mfa_verified_at=stamp,  # the proof travels with the family through rotation
             )
             if won == 1
             else None

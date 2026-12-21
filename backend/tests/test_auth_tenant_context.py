@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 from accounts.permissions import TenantRequired
+from accounts.step_up import FreshMfa
 from django.test import RequestFactory
 from django.urls import reverse
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -204,6 +205,14 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
         "accounts:logout": IsAuthenticated,
         "accounts:me": IsAuthenticated,
         "accounts:password-change": IsAuthenticated,
+        # S2-02: the MFA views. verify is public (challenge in the body); the rest need a
+        # tenant (the default permission) and the regenerate view adds the step-up check.
+        "accounts:mfa-verify": AllowAny,
+        "accounts:mfa-enroll-begin": TenantRequired,
+        "accounts:mfa-enroll-confirm": TenantRequired,
+        "accounts:mfa-status": TenantRequired,
+        "accounts:mfa-step-up": TenantRequired,
+        "accounts:mfa-disable": TenantRequired,
     }
     seen: dict[str, Any] = {}
     for route in enumerate_routes("config.urls"):
@@ -213,6 +222,8 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
         assert issubclass(view_class, TenantContextMixin), f"{route.name} lacks the tenant hook"
         assert route.name is not None
         seen[route.name] = view_class.permission_classes
+    regenerate = seen.pop("accounts:mfa-recovery-regenerate")
+    assert regenerate == [TenantRequired, FreshMfa]
     assert {k: v for k, v in seen.items()} == {k: [v] for k, v in expected.items()}
 
 

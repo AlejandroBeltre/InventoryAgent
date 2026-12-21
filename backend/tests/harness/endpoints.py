@@ -18,6 +18,7 @@ Example (S2-03 would add something like):
 
 from __future__ import annotations
 
+from accounts import mfa_views
 from accounts import views as auth_views
 
 from core.health import health
@@ -76,4 +77,49 @@ ALLOWLIST.allow(
     "accounts:password-reset-confirm",
     _NO_TENANT_DATA + "Public by design; authorised by a single-use emailed token.",
     view=auth_views.PasswordResetConfirmView,
+)
+
+# S2-02: the MFA endpoints. Like the S2-01 views they read and write no tenant-owned model (the
+# credential, recovery codes and challenges belong to the user, not to a tenant), so the generic
+# scenarios do not apply. They are covered by tests/test_mfa_api.py, which includes the
+# cross-tenant checks that make sense here: every endpoint acts on the caller's own user only
+# (no user or tenant id is accepted), a tenant admin or another tenant's user cannot read or
+# change someone else's MFA state, and the challenge token reaches no ordinary endpoint.
+_MFA = (
+    _NO_TENANT_DATA + "Acts only on the caller's own MFA state; covered by tests/test_mfa_api.py. "
+)
+ALLOWLIST.allow(
+    "accounts:mfa-verify",
+    _MFA + "Public by design: authorised by a single-use challenge plus a code; rate limited.",
+    view=mfa_views.MfaVerifyView,
+)
+ALLOWLIST.allow(
+    "accounts:mfa-enroll-begin",
+    _MFA + "Access token or enrolment challenge; the secret is sealed at rest.",
+    view=mfa_views.MfaEnrolBeginView,
+)
+ALLOWLIST.allow(
+    "accounts:mfa-enroll-confirm",
+    _MFA + "Access token or enrolment challenge; activates the caller's own MFA.",
+    view=mfa_views.MfaEnrolConfirmView,
+)
+ALLOWLIST.allow(
+    "accounts:mfa-status",
+    _MFA + "Read-only; returns the caller's own MFA state.",
+    view=mfa_views.MfaStatusView,
+)
+ALLOWLIST.allow(
+    "accounts:mfa-step-up",
+    _MFA + "Stamps the caller's own login with a fresh MFA proof.",
+    view=mfa_views.MfaStepUpView,
+)
+ALLOWLIST.allow(
+    "accounts:mfa-recovery-regenerate",
+    _MFA + "Replaces the caller's own recovery codes; needs a fresh MFA proof.",
+    view=mfa_views.MfaRecoveryCodesRegenerateView,
+)
+ALLOWLIST.allow(
+    "accounts:mfa-disable",
+    _MFA + "Turns off the caller's own MFA; needs a fresh MFA proof; refused where required.",
+    view=mfa_views.MfaDisableView,
 )
