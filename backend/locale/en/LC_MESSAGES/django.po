@@ -180,5 +180,52 @@ msgstr "Your password is required to start this setup."
 msgid "Two-factor authentication is required. Sign in again."
 msgstr "Two-factor authentication is required. Sign in again."
 
+msgid "A location is required: send a location id, or set use_default_location to true."
+msgstr "A location is required: send a location id, or set use_default_location to true."
+
+msgid "A stock count for this item, location and date already exists."
+msgstr "A stock count for this item, location and date already exists."
+
+msgid "A stockout period for this item, location and start date already exists."
+msgstr "A stockout period for this item, location and start date already exists."
+
+msgid "Choose one of the allowed values."
+msgstr "Choose one of the allowed values."
+
+msgid "Send either a location or use_default_location, not both."
+msgstr "Send either a location or use_default_location, not both."
+
+msgid "The change must not be zero."
+msgstr "The change must not be zero."
+
+msgid "The date must be between {min_date} and {max_date}."
+msgstr "The date must be between {min_date} and {max_date}."
+
+msgid "The end date cannot be before the start date."
+msgstr "The end date cannot be before the start date."
+
+msgid "The filter %(param)s must be a date in the format YYYY-MM-DD."
+msgstr "The filter %(param)s must be a date in the format YYYY-MM-DD."
+
+msgid "The filter %(param)s must be one of: %(choices)s."
+msgstr "The filter %(param)s must be one of: %(choices)s."
+
+msgid "The organisation has no default location."
+msgstr "The organisation has no default location."
+
+msgid "The received date cannot be before the ordered date."
+msgstr "The received date cannot be before the ordered date."
+
+msgid "The supplier part must belong to the selected supplier and item."
+msgstr "The supplier part must belong to the selected supplier and item."
+
+msgid "This field can only be used when creating a record."
+msgstr "This field can only be used when creating a record."
+
+msgid "Use a date in the format YYYY-MM-DD."
+msgstr "Use a date in the format YYYY-MM-DD."
+
+msgid "date_from cannot be later than date_to."
+msgstr "date_from cannot be later than date_to."
 msgid "This session was ended. Sign in again."
 msgstr "This session was ended. Sign in again."
