@@ -63,7 +63,18 @@ def test_the_secret_tripwire_still_runs_after_the_allowlist() -> None:
 
 def test_no_listed_key_looks_like_a_secret_or_personal_data() -> None:
     keys = {k for keys in PAYLOAD_KEYS.values() for k in keys}
-    assert keys == {"user_id", "reason", "lockout_seconds", "all_devices"}
+    # S2-02 added the MFA vocabulary: purpose, method, remaining, codes_issued, count.
+    assert keys == {
+        "user_id",
+        "reason",
+        "lockout_seconds",
+        "all_devices",
+        "purpose",
+        "method",
+        "remaining",
+        "codes_issued",
+        "count",
+    }
     assert [k for k in keys if _key_problem(k)] == []
     assert not any(word in k for k in keys for word in ("email", "name", "ip", "token"))
 
