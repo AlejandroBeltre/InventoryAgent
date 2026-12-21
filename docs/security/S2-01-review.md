@@ -229,3 +229,71 @@ Two parallel confirmations with the same valid token can both pass `check_token`
 ## Status of the PR
 
 BLOCKED until F1 is fixed and re-reviewed. After the fix, security can approve; the human then merges (Security-critical PR, line-by-line human review).
+
+---
+
+# Re-review of 1c04151 (fixes for F1, F2, F7, F8, F10, F11)
+
+- Reviewed: `09ad7ef..1c04151` plus the whole branch where it matters, 2026-12-20.
+- Method: scratch worktree of `origin/task/S2-01-login`, SQLite, `DJANGO_DEBUG=1`. PyJWT 2.15.1 was installed into a separate scratch directory (not into the project venv) to run the branch. Full suite on the branch: 1042 passed, 14 skipped. The throwaway attack test was deleted afterwards. Docker was not started (the daemon was not running), so the two-thread Postgres race tests were not executed by me; I read them and the locking code, and rely on the PR's report of a green Postgres run (1051 passed).
+
+## Verdict: APPROVED
+
+F1 is fixed and the move to PyJWT did not weaken any strict check. No new blocking finding. The items under "Required before first deploy" and "Human-only" remain open and are not merge blockers.
+
+## F1: re-ran the attacks against `GET /api/auth/me/`
+
+All of these now return 401, never 500 (control with a real token returns 200):
+
+- nested brackets header (3,000 bytes), non-ASCII body segment with the known kid, token over 4 KB, 4,000-character body segment, bad padding, one-character signature;
+- signed payloads with `exp = 10**400`, `NaN`, `Infinity`, `-Infinity`, a float `exp`, `exp = 2**41` (over the bound), negative `iat`, duplicate `sub` keys, an extra `role` claim;
+- alg `none`, `None`, `hs256`, HS384, HS512, RS256, an unsigned `none` token with empty signature;
+- headers with `jwk`, `jku`, `crit` plus `b64:false`; unknown kid; wrong key; tampered payload with the old signature; expired; wrong `aud`, wrong `iss`, `type=refresh` presented as access; a real refresh token presented as access;
+- a 400-case random mutation fuzz of valid and near-valid tokens: zero responses of 500 or above.
+
+## PyJWT migration: no strict check was lost
+
+Read `accounts/jwt.py` in full. Findings:
+
+- Algorithm pinning: the list given to PyJWT is the constant `["HS256"]` and the header `alg` is compared to `HS256` before PyJWT is called. PyJWT's own `crit` handling, `jwk` and `jku` handling is never reached because the header must be exactly `{alg, typ, kid}` first (tested above).
+- Signature before trust: the header is parsed (strict, 256-character cap) only to pick the key; `PyJWS.decode` verifies the HMAC (constant time inside PyJWT) and returns raw payload bytes; the payload is parsed only afterwards. The high-level `jwt.decode`/`decode_complete` convenience paths, which have their own claim handling, and any `verify_signature=False` or `get_unverified_header` path are not used (grep confirms only `PyJWS(...).encode/decode` and exception classes).
+- Strictness that PyJWT does not provide is kept in the wrapper: exact claim set, strings for string claims, integer-only bounded times (0 to 2^40), exact `iss`, `aud` and `type`, injected clock with leeway, duplicate-key and NaN/Infinity refusal, size caps on whole token, header and payload.
+- Every exception type from parsing is mapped to `TokenError("malformed")`. A misconfigured key that PyJWT refuses (for example a PEM-looking secret) also lands there (401), which is loud and safe.
+- Key rotation: unchanged (kid dictionary; previous keys verify only; encode uses the active key). Access versus refresh confusion: unchanged (`type` compared exactly; refresh token as access returned 401 above).
+- Non-canonical base64 signature (F12.1): PyJWT is the signature verifier now; no security impact either way because revocation is by jti.
+- Pin and licence: `PyJWT>=2.8,<3` in `backend/pyproject.toml`; the version installed here was 2.15.1; licence MIT (`License-Expression: MIT`); pure Python with no required dependencies on Python 3.12 (the `cryptography` extra is not requested). CI and the Dockerfile install from `pyproject.toml` (`pip install -e "backend[dev]"`, `pip install ".[dev]"`), so the dependency is installed in both. There is no lock file, so the exact version is not pinned; consider adding a lock or an upper-bound minor pin when the project adopts one (Low, infra/backend, recorded for the dependency scan task).
+
+## Other fixes
+
+| Finding | Result |
+|---|---|
+| F2 | `AUTH_TRUSTED_PROXY_COUNT` missing with DEBUG off stops startup; a negative or non-numeric value stops startup; 0 legal when set. Verified by running settings. Still needs the human value and a runbook (below). |
+| F7 | `abcdefghij` x4 refused; weak or malformed previous keys refused with a clear message; empty `AUTH_ALLOWED_ORIGINS` and non-https `FRONTEND_BASE_URL` refused. Verified by running settings. Remaining nit (Info): origin entries are not validated for shape (a stray `null` or wildcard text would be taken literally as an allowed origin string; `*` has no wildcard meaning, `null` would allow sandboxed-iframe origins). Reject entries that are not `https://host[:port]` when DEBUG is off, in a later pass. |
+| F8 | `_lock_rows` takes a row lock in a separate statement before the update in `revoke_family`, `revoke_all_for_user` and `rotate_refresh`, so a concurrent insert is seen. The reasoning is correct for PostgreSQL (and a no-op on SQLite, where writers are serialised). Not executed by me (no Docker); the two-thread test exists in `tests/test_auth_races.py` and the PR reports it green on Postgres. |
+| F10 | JSON-only parsers; Origin check on login, reset request and reset confirm; `me` has `Cache-Control: no-store`. Judgement on a request with no Origin being allowed: acceptable. A browser always sends Origin on cross-origin and same-origin POSTs, so only non-browser clients omit it; those carry no ambient cookie authority on these endpoints, login sets no cookie that a foreign page could exploit (SameSite=Strict), and the refresh endpoint also requires the custom header. The stricter option (refuse a missing Origin) would break curl, server-to-server and any future mobile client; it stays a human option, I do not require it. |
+| F11 | Reset confirm locks the user row and re-checks the token inside the transaction; Postgres race test exists. |
+| F6 (small part) | Completing a reset clears the login lock; confirmed in the diff and by a test in `test_auth_api.py`. |
+
+### Integer-second `iat`, `exp` and `token_valid_after`
+
+Judged: no exploitable gap. Both sides are floored to whole seconds and compared with `<`, so a token issued after the password change in the same second still passes (correct), and a token issued BEFORE the change in the same second is not rejected by the cut-off. That older token is still rejected because `invalidate_all_tokens` revokes every record of the user in the same transaction, and every access and refresh check requires a live record; the cut-off is the second control and now has one-second granularity. A token minted by a request that races a password change inside the same second and commits after the revoke could escape the revoke, but F8's row lock closes that on Postgres and the user must hold a valid session. The test that proves the cut-off alone now sets the cut-off two seconds ahead (needed for the granularity; it still proves the control works, not weakened). Info only.
+
+### Tests
+
+Compared the test diffs in the PR: removed lines are the old float clock (`NOW = 1_800_000_000.0` to an integer), the cut-off test (now `+2 s`, see above), the two previous-key examples that the new strength check correctly rejects (replaced with strong keys), and one claim-type parametrisation that was widened, not narrowed. `tests/test_audit.py` only gained the two new required production variables (otherwise startup would stop for that reason and the audit assertions would pass vacuously). No assertion was weakened; the new tests (fuzz, F1 reproducers, races, settings) add coverage.
+
+## Required before first deploy (not merge blockers)
+
+1. F2: the human sets `AUTH_TRUSTED_PROXY_COUNT` after confirming how Railway builds `X-Forwarded-For` (appends or replaces; whether the service is reachable without the proxy); infra writes the runbook line.
+2. F4: bound audit writes for failed logins for unknown emails (deferred by decision; unbounded immutable growth under a distributed attack or a wrong hop count).
+3. F5: send the reset email from a Celery task so known and unknown emails take the same synchronous work (deferred by decision; needs the email provider).
+4. F6 policy: lockout policy decision (keep, per account and IP, or progressive back-off). Account-lock denial of service remains until chosen.
+5. F3 (frontend single-flight refresh) and F9 (logout after access expiry) are to be written into S2-07; F3 is not a deploy blocker but a multi-tab user will be signed out until it exists.
+
+## Human-only items (unchanged)
+
+Production variables (names only in the repo): `JWT_SIGNING_KEY` (random, 32 or more characters, not repeating, different from `DJANGO_SECRET_KEY`), `JWT_SIGNING_KEY_ID`, `JWT_PREVIOUS_SIGNING_KEYS` during rotation, `FRONTEND_BASE_URL` (https), `AUTH_ALLOWED_ORIGINS` (exact origins), `AUTH_TRUSTED_PROXY_COUNT`, the email variables; `DJANGO_DEBUG` must not be 1 in production. Email provider; lockout policy; refresh-delivery choice (cookie needs SPA and API under one registrable domain); stricter missing-Origin rule (optional); whether CLI text is exempt from the bilingual rule; merge of this Security-critical PR after line-by-line human review.
+
+## Later tasks
+
+S2-02: correct password plus wrong second factor must lock the account, and password change must require a fresh MFA. S2-07: single-flight refresh, logout after expiry, access token in memory only. S6-01: SSO accounts still pass the post-password hook; reuse PyJWT behind the same seam for provider tokens only with a separate key-handling review (RS256 and JWKS are a different trust model from this HS256 wrapper and must not share its pinned algorithm list). Dependency scan task: add a lock file so PyJWT's exact version is recorded.
