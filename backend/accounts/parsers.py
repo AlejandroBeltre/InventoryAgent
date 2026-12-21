@@ -16,7 +16,15 @@ This parser never hands json.loads a body it has not measured first:
 
 Every failure is a ParseError subclass with a stable `code`, rendered as {"code","detail"} by
 accounts.errors.api_exception_handler: invalid_json, malformed, json_too_deep (400) and
-body_too_large (413). The response never echoes any part of the body. Not done on purpose:
+body_too_large (413). The response never echoes any part of the body.
+
+Deployment notes. Under gunicorn WSGI (the shipped server) Django treats a chunked or
+malformed-length request as an empty body, so the "read at most cap + 1 bytes" branch is
+effectively unreachable there (safe: an empty body reaches validation). Moving to ASGI would
+require a body limit at the server or proxy, because Django's ASGI handler buffers the whole
+body before the view runs.
+
+Not done on purpose:
 caps on keys per object or array length; the byte cap already bounds them (about 500k
 elements at the default), and the cap is the control that matters.
 """
@@ -33,9 +41,10 @@ from rest_framework import status
 from rest_framework.exceptions import ParseError
 from rest_framework.parsers import BaseParser
 
-# A whole string (escapes included, unrolled so matching is linear) or one structural
+# A whole string (escapes included; possessive quantifiers keep no backtracking state, so
+# memory stays constant and time linear, S2-19 F1) or one structural
 # character. A lone quote means an unterminated string.
-_TOKEN = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[\[\]{}"]', re.DOTALL)
+_TOKEN = re.compile(r'"[^"\\]*+(?:\\.[^"\\]*+)*+"|[\[\]{}"]', re.DOTALL)
 _CHARSET = re.compile(r"charset\s*=\s*\"?([^\s;\"]+)", re.IGNORECASE)
 
 
