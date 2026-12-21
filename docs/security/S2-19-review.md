@@ -108,3 +108,51 @@ Item 8, merge of main: the diff of the branch against origin/main adds exactly f
 ## Re-review
 
 Fix F1 (required) and F3 (recommended), decide F2, then ask for a re-review. F1 should take one regex edit plus a memory test.
+
+---
+
+# Re-review (head b3cb920: F1, F3, F4 fixes plus merge of main with the S2-03 catalog API)
+
+## Verdict: APPROVED (F1 closed; F2 stays a human decision; two Low advisories below do not block)
+
+Method: scratch worktree of origin/task/S2-19-json-hardening at b3cb920, Python 3.13.6 locally, SQLite. Full suite: 1640 passed, 28 skipped (includes the S2-02 MFA tests, S2-01 auth tests and the catalog tests). tests/test_json_hardening.py alone: 169 passed. Postgres not run (Docker not needed; the changes are parser-only and the builder reports 1664 passed on Postgres in CI).
+
+## F1 closed (regex memory amplification)
+
+Possessive regex at backend/accounts/parsers.py:47. My earlier escape-heavy bodies, tracemalloc peak and time:
+
+| Body | 1 MiB | 4 MiB | 16 MiB |
+|---|---|---|---|
+| escape-heavy valid string | 0.0 MB, 8 ms | 0.0 MB, 29 ms | 0.0 MB, 120 ms |
+| escape-heavy unterminated | 0.0 MB, 8 ms | 0.0 MB, 30 ms | 0.0 MB, 128 ms |
+| backslash pairs | 0.0 MB, 8 ms | 0.0 MB, 30 ms | 0.0 MB, 117 ms |
+| `\u0041` escapes | 0.0 MB, 8 ms | 0.0 MB, 28 ms | 0.0 MB, 109 ms |
+| trailing lone backslash | 0.0 MB, 4 ms | 0.0 MB, 13 ms | 0.0 MB, 50 ms |
+| backslashes with no quote | 0.0 MB, 13 ms | 0.0 MB, 52 ms | 0.0 MB, 243 ms |
+
+Before the fix the first row was 78, 299 and 1140 MB. All linear. Through the real parser with the cap raised to 16 MiB: escape-heavy 16 MiB body 213 ms.
+
+Semantics identical to the old tokenizer: the token streams (every matched string, bracket and lone quote) of old and new regex were compared on 1,000,000 random strings drawn from quotes, backslashes, brackets, `\"`, `\\`, `\u0041`, U+2028, NUL and letters (0 differences), and exhaustively on every string of length 0 to 8 over the alphabet `"`, `\`, `a`, `[`, `]` (0 differences). The builder's 20000-case scan-versus-json.loads fuzz also passes. Depth behaviour is therefore unchanged from the first review. Possessive quantifiers need Python 3.11 or later: pyproject has requires-python >=3.12, CI uses 3.12 (backend.yml) and the Dockerfile is python:3.12-slim. Supported.
+
+## F3 closed, with two contrived gaps (Low, advisory)
+
+parser_violations now checks class parser_classes, `vars(cls)`, callback.initkwargs, get_parsers overrides in the MRO, per-action `@action(parser_classes)` and any non-DRF callback, and the test requires the items, locations and login routes to be listed (catalog routes are covered). I tried to slip views past it with these mechanisms, all flagged: mixin supplying parser_classes, class property parser_classes, `@api_view` + `@parser_classes`, router-generated extra action with parser_classes, `as_view({...}, parser_classes=...)` actions mapping, view inside an included namespaced URLconf, lambda, functools.partial, csrf_exempt wrapped view. (A plain `@api_view` function is also flagged because `api_view` always sets parser_classes on its wrapper class: a conservative false positive, fine.)
+
+Not flagged, both require someone to write explicit bypass code and neither exists in the repo:
+- A1 (Low): a view that overrides `initialize_request` or `dispatch` to assign `request.parsers = [...]`. Suggested hardening: also refuse overrides of `initialize_request`, `dispatch` and `get_parsers` below APIView in the MRO, or let the PR template's security checklist cover it.
+- A2 (Low): a non-DRF function view is allowed by `__name__ == "health"` (test line 312), so a plain function named `health` registered at any URL would pass. Suggested hardening: allow-list by the exact callable (`core.health.health`) rather than by name.
+
+## F4 closed
+
+Chunked and malformed-length behaviour documented in the parser docstring.
+
+## Catalog and regression checks
+
+- The catalog hostile-body matrix (POST, PUT, PATCH, 16 reproducers on items, suppliers and supplier-parts, plus nested query and hostile GET body on the list routes) passes: no 5xx.
+- S2-01 login, refresh, reset and S2-02 MFA endpoints (all use `request.data`) pass unchanged in the full run.
+
+## Advisory on caps (for the human, with F2)
+
+F2 (CPU before throttle) is unchanged and remains the human decision listed in the PR. With memory fixed, the remaining cost is CPU per token: 1 MiB of `""` pairs costs about 0.3 s through the real parser at the default cap, and 16 MiB costs about 5.4 s. So if the human raises JSON_BODY_MAX_BYTES above a few MiB (for example for the catalog import), the per-request CPU grows linearly and the edge rate limit and body limit (I1, I2 in the first review) become more important. Memory is no longer a constraint on the cap. Per-view caps for the import remain a later, separately reviewed task (L1 to L3 unchanged).
+
+No new dependencies. No findings block merge.
