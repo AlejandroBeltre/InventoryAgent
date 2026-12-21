@@ -67,3 +67,31 @@ None new. Unchanged from S2-02: decisions F3 (forced enrolment on the password a
 - Follow-up to S2-20 (backend-dev, small): F1 with two race tests.
 - Account settings task: F5 (lock order for change-email).
 - Optional hardening of the lock-order test: F2.
+
+---
+
+# Re-review of the F1 and F2 fixes (commit `cebed96`, diff `1921806..cebed96`)
+
+Method: read the delta (`mfa_views.py`, `locking.py`, `test_lock_order.py`, `test_auth_lock_races.py`; the delta also contains the merge of S2-19, whose parser and tests are reviewed in `S2-19-review.md` and are out of scope here), re-ran the three new races at 60 iterations, ran my own matrix of eight race combinations with random pauses inside `check_code`, `lock_user`, `issue_token_pair` and `_lock_rows` (30 runs each, 240 races), mutated the fix, and tried to evade the new scanner. Postgres 16 on port 55475 and the scratch worktree are removed. No code was modified.
+
+## Verdict: APPROVED. F1 and F2 are closed (F2 with the limits below).
+
+## F1: closed
+
+- `MfaVerifyView` now calls `locking.lock_user` first in its transaction (`mfa_views.py:145-148`), so the order is user row, credential and recovery rows, token insert, `last_login`. The throttle gates (`_ip_gate`, `_account_gate`) still run before the transaction, so every attempt is still counted before the code is checked and atomically, exactly as before; the user lock is taken after counting, so it cannot refund or skip an attempt.
+- Races: the three new tests passed at 60 iterations each (disable versus verify with TOTP, regenerate versus verify with a recovery code, verify versus verify of one code with exactly one 200 and one 401 `invalid_mfa_code`). Mutation: removing the lock call makes both writer-versus-verify tests fail, and the new per-function scanner test fails too.
+- My matrix (random 0 to 0.06 s pauses before and after the four sensitive calls, writers starting at random offsets): disable+verify, regenerate+verify with a recovery code, step-up+disable, step-up with a recovery code+regenerate, password change+verify, verify (TOTP)+verify (recovery code), disable+verify+refresh, step-up+refresh+disable. 240 races: no deadlock, no 5xx, no raw exception; every outcome a typed 200, 400, 401 or 409.
+- Remaining inversions among verify, disable, regenerate, enrolment confirm, step-up, login hook, password change and reset, logout, refresh: none found. Enrolment confirm (both forms) and `disable`/`regenerate` take the user first; step-up takes credential then one token row and never updates the user row (disable takes credential then token rows, same direction); plain login holds no credential lock when it updates `last_login`; refresh takes token rows then only a child insert (FOR KEY SHARE, no conflict).
+- Outcome changes: a verify for a user deactivated between challenge resolution and the lock now returns the existing `token_invalid` 401 and issues no token (the attempt was already counted); unreachable otherwise because `resolve_challenge` already loads only active users. No enumeration change: still needs a signed, unexpired, unconsumed challenge, and wrong, reused and unknown-state codes keep one body. Contention: concurrent verifies of one account now queue on the user row instead of the credential row; they are bounded by the account and IP counters (5 and 20 per window), so no new denial of service.
+
+## F2: closed with limits (Low, accepted)
+
+`test_row_lock_allowlist` pins the number of `select_for_update` attributes and raw `FOR UPDATE/SHARE` strings per file (locking.py 1, mfa.py 5, services.py 3, tokens.py 1, catalog/views.py 1) and fails on any other file, so a new row lock cannot appear unreviewed; `of=` is only accepted as `("self",)` in `catalog/views.py`. This closes the evasions I listed (variable querysets, aliases, `_default_manager`, `self.model`, `select_related("user")`, raw SQL in strings): any of them still contains `select_for_update` or a `FOR ...` literal, so the count changes. Residual evasions: a lock taken by a new call in a file already in the list that keeps the file's count equal (replace one lock with another), SQL assembled from fragments (`"FOR " + "UPDATE"`), and `Model.objects.filter(...).update()` or `.save()` which take row locks implicitly and are not counted (the implicit user UPDATE lock is the design, documented).
+
+The per-function scanner is a tripwire, not proof. I tested it: it flags the old verify shape and a `lock_user` called after `check_code`. It does not flag: `user.save()` after `check_code`, an UPDATE hidden in a helper call (for example `invalidate_all_tokens`), `async def`, an alias other than `User.objects`, and a token-row lock through `_lock_rows` (only `select_for_update` and `check_code` count as lockers, although the message says token rows). A bare `lock_user(...)` call (imported by name, not `locking.lock_user`) is not recognised as the lock, which would cause a false positive, not a miss. The Postgres race tests are the control that matters, and they cover the paths that exist. Do not treat a green scanner as proof of lock order; recommended (not required): extend the locker list with `_lock_rows` and `revoke_*`, and recognise `ast.Name` calls.
+
+## Other
+
+- The review report is on the branch (`docs/security/S2-20-review.md`, a copy of the first version; this section is only in the main checkout and will arrive when the coordinator syncs).
+- No new human items. Unchanged: S2-02 decisions F3 (forced enrolment on the password), F4 (replace authenticator and admin reset), the production `MFA_ENCRYPTION_KEY` and backup, lockout policy.
+- Later tasks: F5 (change-email must follow the lock order) as before; scanner extension above is optional.
