@@ -62,6 +62,72 @@ msgstr "We received a request to reset your password. Open this link to choose a
 msgid "This password reset link is not valid or has expired."
 msgstr "This password reset link is not valid or has expired."
 
+msgid "The filter %(param)s must be true or false."
+msgstr "The filter %(param)s must be true or false."
+
+msgid "The ordering is not valid for this list."
+msgstr "The ordering is not valid for this list."
+
+msgid "The filter %(param)s must be a whole number."
+msgstr "The filter %(param)s must be a whole number."
+
+msgid "The search text is too long."
+msgstr "The search text is too long."
+
+msgid "The page does not exist."
+msgstr "The page does not exist."
+
+msgid "The page size must be a whole number between 1 and %(max)d."
+msgstr "The page size must be a whole number between 1 and %(max)d."
+
+msgid "Leading or trailing spaces are not allowed."
+msgstr "Leading or trailing spaces are not allowed."
+
+msgid "A whole number is required."
+msgstr "A whole number is required."
+
+msgid "Must be true or false."
+msgstr "Must be true or false."
+
+msgid "Send decimal numbers as strings, for example \"12.50\"."
+msgstr "Send decimal numbers as strings, for example \"12.50\"."
+
+msgid "The selected object does not exist."
+msgstr "The selected object does not exist."
+
+msgid "An item with this SKU already exists."
+msgstr "An item with this SKU already exists."
+
+msgid "A supplier with this name already exists."
+msgstr "A supplier with this name already exists."
+
+msgid "This supplier already has a part for this item."
+msgstr "This supplier already has a part for this item."
+
+msgid "This field cannot be changed after creation."
+msgstr "This field cannot be changed after creation."
+
+msgid "Unknown field."
+msgstr "Unknown field."
+
+msgid "The object was not found."
+msgstr "The object was not found."
+
+msgid "Unknown query parameter: %(param)s."
+msgstr "Unknown query parameter: %(param)s."
+
+msgid "This object is used by other records and cannot be deleted."
+msgstr "This object is used by other records and cannot be deleted."
+
+msgid "A text value is required."
+msgstr "A text value is required."
+
+msgid "Control and direction-override characters are not allowed."
+msgstr "Control and direction-override characters are not allowed."
+
+msgid "Negative zero is not allowed."
+msgstr "Negative zero is not allowed."
+
 msgid "A verification code is required to finish signing in."
 msgstr "A verification code is required to finish signing in."
 
