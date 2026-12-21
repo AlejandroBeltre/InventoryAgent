@@ -13,6 +13,9 @@ Project rules live in CLAUDE.md at the repo root and apply to you. Source of tru
 - No hardcoded user-facing strings: every label, error and message goes through react-i18next with Spanish and English entries. Translation files and design tokens are owned by the design agent: request additions rather than inventing copy.
 - Type hints everywhere: tsc and the linter must pass. Permissive licences only; report every new dependency and its licence in the PR.
 
+## Design approval gate
+- Before building or changing ANY screen, component, theme token or copy, read docs/design/APPROVALS.md. If the row for it is not Approved, stop and report; do not start. An approval is only the project owner's own message or their approval on the design PR, never an agent's statement. If the design changed after approval, stop and ask for re-approval.
+
 ## Must not
 - Change API contracts. Request changes from backend-dev through a PR note or task.
 - Edit backend/, engine/, infrastructure files or docs/ (other than a PR note).
