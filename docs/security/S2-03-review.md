@@ -220,3 +220,60 @@ Error body `{code, detail, errors|param}` (no `request_id`), `search` instead of
 ## Re-review
 
 After the owning agent addresses V1 to V3, U1 and R1 (and H1, H2 if done here), I will re-run the mutation set above and update this verdict. If the human accepts the harness gaps as a follow-up, the verdict for S2-03 itself stands as APPROVED WITH CONDITIONS: the harness tasks H1 and H2 must exist and be scheduled before S2-04 registers its first list endpoint.
+
+---
+
+# Re-review (commit c204889, diff 263358e..c204889)
+
+Reviewer: security agent. Scratch worktrees and a throwaway `postgres:16-alpine` container (`secrev-s203-pg2`, port 55470) were used and removed; no repo file other than this report was touched.
+
+## Verdict: APPROVED (not blocked)
+
+All conditions of the first review are met: V1, V2, V3, V4, U1, R1, H1, H2, H5. No regression in permissions, audit or enumeration. No new finding above Low. P1, OpenAPI, H3 and H4 stay deferred by decision (below). Evidence: full backend suite on real Postgres 16, 1326 passed and 4 skipped (includes my 2 scratch probe tests); SQLite harness, meta and catalog files, 247 passed.
+
+## Re-run attacks
+
+| Attack | Result |
+|---|---|
+| Type confusion on every writable field of items, suppliers, parts (int, zero, negative, float, 3.0, true, false, null, arrays, objects, 10**40, numeric string, fullwidth digit, exponent string, control, bidi, newline, C1, empty, leading space) | Only legitimate values are accepted. Text fields take only JSON strings (a numeric JSON value is `invalid_type`); integers only JSON ints; booleans only true or false. Accepted 201s: 38, audit events created: 38 (one per mutation, none for the many refusals). |
+| Related ids (`supplier`, `item`) as float, 1e3, true, `"1"`, fullwidth, `"abc"`, foreign id, missing id | All the same 400 `does_not_exist`, id not echoed; only an exact own-tenant integer is accepted. |
+| `unit_cost`: `"-0"`, `"-0.0000"`, `"-.0"`, `"+1"`, `"1E2"`, `"1e2"`, NaN, `-Infinity`, `"."`, `"1."`, `".5"`, fullwidth and Arabic digits, trailing space or newline, 41 digits, comma, hex, underscore | All refused (`invalid`, `negative_zero` or digit limits). `"12.5000"` and integer 12 accepted. Note: `".5"` and `"1."` are refused as well; acceptable, document it. |
+| URL ids on detail routes, all methods incl. HEAD and OPTIONS: `+id`, `0id`, space, trailing space or tab or newline, fullwidth, Arabic-Indic, `id_`, 30 digits, 0 | All 404 `not_found` JSON (HEAD empty 404); the canonical id works. DELETE on items stays 405. OPTIONS stays 200 for any id (unchanged, no oracle). Parts: `+id` and fullwidth GET and DELETE are 404. |
+| Control and bidi characters in `search`, `ordering`, filters, `page`, `page_size` | Never a 500. Search treats them as plain text (no match); ordering and filters with them are 400 except a trailing newline on ordering, which is trimmed (I7, cosmetic, unchanged). Fullwidth digits in `supplier`, `item`, `page`, `page_size` are 400. |
+| Permissions per method (shared permission instances) | `HasAction` holds no per-request state (only the class attribute `action` and a role lookup from the request), so sharing instances is safe. Per-method pin test still passes, and my earlier role by method matrix behaviour is covered by `test_roles_*` (unchanged). Mutating EDIT_DATA to VIEW still fails the role tests (first review). |
+| Audit | One event per accepted mutation, none per refusal (38 and 38 above); in_use delete still rolls the event back (suite green on Postgres). |
+| Enumeration | An unregistered `catalog:` route still fails; duplicate basename still refused; name-reuse meta-tests pass. |
+
+## Harness mutations (each applied alone to a clean copy)
+
+| Mutation | Outcome |
+|---|---|
+| Register `catalog:item-list` without `page_size_param`, add the `all_count > page_size` leak | FAILS: "paginated list registered without page_size_param ... Declare them" (H1 works) |
+| Same, with the pagination detection disabled | Passes (as expected); the meta-test `DID NOT RAISE` fails, so the detection is itself protected |
+| Omit `foreign_fk_payload` and `missing_fk_payload` on `catalog:supplierpart-list` | FAILS at registration (`ValueError`, names the FK fields; a written `no_foreign_keys_reason` is the only way out) (H2) |
+| Related queryset switched to `all_tenants()` | FAILS (POST naming a foreign id) |
+| Related queryset unscoped on update only | FAILS: "PUT naming another tenant's related id answers differently from an id that exists nowhere (400 vs 400)" |
+| Same, with the new update foreign-key check disabled | Passes: so that check is what protects the update path, and a meta-test covers it |
+| Remove the "valid body plus `tenant` key must be refused because of the tenant key" check | Meta-test fails (`DID NOT RAISE`) |
+| Serializer made lenient (ignores the `tenant` key) | Passes correctly: the row lands in the caller's tenant (201 accepted only then) |
+
+## Residual issues (all Low, none blocking)
+
+- **R-H1 (Low): pagination detection does not cover a bare top-level JSON array or a pagination signalled by a custom header.** `looks_paginated` (scenarios.py) recognises the `count`, `next`, `previous`, `results` keys and a `Link` header, which is every DRF paginator (page number, limit offset, cursor) and the project's `CatalogPagination`. A hand-written view that returns a plain array truncated at N with a custom "has more" header would still skip F1. S2-04's lists are built on `CatalogViewSet` and so are detected. Do NOT block S2-04 on this. Cheap follow-up (with H3 and H4): make a list registration declare either `page_size_param` or an `unpaginated_reason`, so that the choice is explicit and reviewed.
+- **R-V4 (Low): invisible characters are only partly refused.** Control characters (category Cc) and the listed bidi marks are refused. Zero-width space and joiner (U+200B, U+200D), U+2060, U+FEFF and format characters in general are still accepted in `sku`, `name`, `unit_of_measure` (I confirmed U+200D). They can make two SKUs look identical. Consider refusing category Cf (format) except where needed, in S2-05 where imports meet the same values. Not a security flaw of this PR.
+- **R-I7 (Info):** a trailing newline or leading `+` in `ordering` is trimmed, and `.5`/`1.` are refused for money; documentation items.
+
+## Still deferred, by decision
+
+P1 (nested JSON 500, S2-19), OpenAPI (S2-03b), H3, H4. OpenAPI remains an unmet Done-when item for the scrum-master.
+
+## Decisions for the human (unchanged, with recommendations)
+
+1. OpenAPI schema: `drf-spectacular` (BSD-3-Clause) in a separate task (S2-03b) with a CI test that fails when the schema drifts and the custom error body documented; schema route authenticated or allowlisted in the harness with a reason.
+2. Parts on deactivated items or suppliers: stays as built (your decision). My recommendation remains to refuse new parts with a field error and allow edits to existing ones; revisit when purchase proposals use supplier parts.
+3. Unknown query parameters are 400: keep strict.
+4. No-op PATCH records no audit event: accept.
+5. `supplier` and `item` immutable on a part: accept (the update foreign-key harness check now protects this path if it ever changes).
+6. Case-sensitive SKU and name, no trimming: accept for the MVP; revisit at S2-05.
+7. Money as string or integer, floats refused: accept, and document it in the schema.
+8. S2-04: no block. Schedule R-H1's explicit `unpaginated_reason` and H3, H4 as a small harness task before the first list that does not use `CatalogPagination`.

@@ -127,3 +127,42 @@ msgstr "No se permiten caracteres de control ni de anulación de dirección."
 
 msgid "Negative zero is not allowed."
 msgstr "No se permite el cero negativo."
+
+msgid "A verification code is required to finish signing in."
+msgstr "Se necesita un código de verificación para terminar de iniciar sesión."
+
+msgid "Confirm your identity with a verification code to continue."
+msgstr "Confirma tu identidad con un código de verificación para continuar."
+
+msgid "Enter a valid verification code."
+msgstr "Introduce un código de verificación válido."
+
+msgid "The verification code is not correct."
+msgstr "El código de verificación no es correcto."
+
+msgid "There is no two-factor setup in progress. Start one first."
+msgstr "No hay ninguna configuración de verificación en dos pasos en curso. Inicia una primero."
+
+msgid "This sign-in step has expired. Sign in again."
+msgstr "Este paso de inicio de sesión ha caducado. Inicia sesión de nuevo."
+
+msgid "This sign-in step is not valid. Sign in again."
+msgstr "Este paso de inicio de sesión no es válido. Inicia sesión de nuevo."
+
+msgid "Two-factor authentication is already enabled."
+msgstr "La verificación en dos pasos ya está activada."
+
+msgid "Two-factor authentication is not enabled."
+msgstr "La verificación en dos pasos no está activada."
+
+msgid "Two-factor authentication is required for your account and cannot be turned off."
+msgstr "La verificación en dos pasos es obligatoria para tu cuenta y no se puede desactivar."
+
+msgid "Your account must set up two-factor authentication before signing in."
+msgstr "Tu cuenta debe configurar la verificación en dos pasos antes de iniciar sesión."
+
+msgid "Your password is required to start this setup."
+msgstr "Se necesita tu contraseña para iniciar esta configuración."
+
+msgid "Two-factor authentication is required. Sign in again."
+msgstr "Se requiere la verificación en dos pasos. Inicia sesión de nuevo."
