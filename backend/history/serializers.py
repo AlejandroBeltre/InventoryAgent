@@ -39,6 +39,7 @@ from .models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from .services import (
     DefaultLocationMissing,
     LocationRuleError,
+    check_purchase_references,
     create_record,
     resolve_location,
     validate_record,
@@ -282,6 +283,20 @@ class PurchaseSerializer(HistorySerializer):
         ]
         read_only_fields = ["id"]
         validators: ClassVar[list[Any]] = []
+
+    def update(self, instance: Any, validated_data: dict[str, Any]) -> Any:
+        previous = (instance.item_id, instance.supplier_part_id)
+        try:
+            with transaction.atomic():
+                saved = super(HistorySerializer, self).update(instance, validated_data)
+                # Only a CHANGED item or supplier part is checked (it may be inactive by now).
+                check_purchase_references(
+                    saved, previous_item_id=previous[0], previous_part_id=previous[1]
+                )
+                validate_record(saved)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(serializers.as_serializer_error(exc)) from None
+        return saved
 
     def check_rules(self, attrs: dict[str, Any]) -> None:
         ordered = self.merged(attrs, "ordered_date")
