@@ -148,22 +148,36 @@ def test_a_success_neither_counts_on_nor_clears_the_ceiling(world: World) -> Non
     assert login(ADMIN_A, REMOTE_ADDR="203.0.113.1").status_code == 429
 
 
-def test_unknown_and_known_emails_behave_identically_through_both_locks(world: World) -> None:
+@pytest.fixture
+def frozen_now(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Stop the clock: django.utils.timezone.now returns one fixed instant for the whole test.
+    It is the only time source of accounts.throttle, accounts.lockout and
+    accounts.login_failures (they never read time.time, monotonic or datetime.now), so every
+    remaining lock time is exact, however slow the machine is."""
+    from django.utils import timezone
+
+    instant = timezone.now()
+    monkeypatch.setattr(timezone, "now", lambda: instant)
+    return instant
+
+
+def test_unknown_and_known_emails_behave_identically_through_both_locks(
+    world: World, frozen_now: Any
+) -> None:
     def run(email: str) -> list[Any]:
         out = []
         for n in range(1, 6):
             for response in fail(email, 5, f"192.0.2.{n}"):
-                body = dict(response.json())
-                seconds = body.pop("retry_after", None)
+                body = response.json()
                 header = response.get("Retry-After")
-                assert header == (str(seconds) if seconds is not None else None)
-                # The remaining lock time is wall-clock: on a slow database a second can pass
-                # between two requests, so it is compared as "present and close to 900".
-                close = None if seconds is None else 890 <= seconds <= 900
-                out.append((response.status_code, body, close))
+                assert header == (str(body["retry_after"]) if "retry_after" in body else None)
+                out.append((response.status_code, body, header))
         return out
 
-    assert run(ADMIN_A) == run(UNKNOWN)
+    known = run(ADMIN_A)
+    unknown = run(UNKNOWN)
+    assert known == unknown  # status, whole body (retry_after included) and header, exactly
+    assert any(r[0] == 429 and r[1]["retry_after"] == 900 for r in known)  # time is frozen
 
 
 # ---- password reset clears the locks ------------------------------------------------------
