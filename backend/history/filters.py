@@ -6,7 +6,7 @@ a silently ignored filter.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
@@ -33,18 +33,25 @@ def parse_date_param(param: str, raw: str) -> date:
         ) from None
 
 
-def choice_param(choices: tuple[str, ...]) -> Callable[[str, str], str]:
-    def parse(param: str, raw: str) -> str:
-        if raw not in choices:
+@dataclass(frozen=True)
+class ChoiceParser:
+    """Parses a filter that takes one of fixed `choices` (the OpenAPI schema lists them)."""
+
+    choices: tuple[str, ...]
+
+    def __call__(self, param: str, raw: str) -> str:
+        if raw not in self.choices:
             raise api_error(
                 "invalid_filter",
                 _("The filter %(param)s must be one of: %(choices)s.")
-                % {"param": param, "choices": ", ".join(choices)},
+                % {"param": param, "choices": ", ".join(self.choices)},
                 param=param,
             )
         return raw
 
-    return parse
+
+def choice_param(choices: tuple[str, ...]) -> ChoiceParser:
+    return ChoiceParser(choices)
 
 
 def date_range_filters(field: str) -> dict[str, QueryFilter]:
