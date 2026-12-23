@@ -391,6 +391,23 @@ class SupplierPartSerializer(StrictFieldsSerializer):
         return attrs
 
 
+# ---- units (read only reference data) ---------------------------------------------------------
+
+
+class UnitSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    """One unit of the controlled list, named in the request language."""
+
+    code = serializers.CharField(help_text="Stable lowercase code, as stored and accepted.")
+    kind = serializers.CharField(help_text="weight, volume, count or packaging.")
+    name = serializers.CharField()
+    name_plural = serializers.CharField()
+    abbreviation = serializers.CharField()
+
+
+class UnitListSerializer(serializers.Serializer):  # type: ignore[type-arg]
+    results = UnitSerializer(many=True)
+
+
 # ---- location (read only) ---------------------------------------------------------------------
 
 
