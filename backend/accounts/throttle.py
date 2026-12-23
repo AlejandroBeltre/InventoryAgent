@@ -14,10 +14,17 @@ Design (S2-01):
   restarts only when it has fully elapsed or the lock has passed.
 * Do not call these inside `transaction.atomic()` in production code: a rollback would
   undo the counts and give the attacker the attempts back.
+* S2-27: a row may carry a `subject_hash` (an HMAC of the account it is about), so every row
+  of one account in a scope can be cleared at once (`clear_subject`) without knowing the
+  other half of its key (the client network of a per account and IP lock). `refund` gives
+  back one slot taken by an attempt that turned out to be correct (see accounts.lockout).
+* Client addresses (`client_bucket`): IPv6 counts by its /64 network (AUTH_IPV6_PREFIX), the
+  smallest block one subscriber usually gets, so one attacker cannot make 2^64 buckets.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -47,6 +54,8 @@ class Verdict:
     retry_after: int = 0  # seconds, when refused
     locked: bool = False  # refused because the key is locked (not just rate limited)
     just_locked: bool = False  # this very call put the lock on
+    # The window the counted slot belongs to (allowed attempts only), for `refund`.
+    window_started_at: datetime | None = None
 
 
 def rule_for(scope: str) -> Rule:
@@ -56,6 +65,11 @@ def rule_for(scope: str) -> Rule:
 
 def key_hash(scope: str, identifier: str) -> str:
     return salted_hmac("accounts.throttle.key", f"{scope}\x00{identifier}").hexdigest()
+
+
+def subject_hash(subject: str) -> str:
+    """The HMAC that groups every row about one account (an email), whatever the scope."""
+    return salted_hmac("accounts.throttle.subject", subject).hexdigest()
 
 
 def client_ip(request: HttpRequest) -> str:
@@ -72,6 +86,32 @@ def client_ip(request: HttpRequest) -> str:
             return str(parts[-hops])
     remote: str = request.META.get("REMOTE_ADDR") or "unknown"
     return remote
+
+
+def network_bucket(address: str) -> str:
+    """The key a client address is counted under.
+
+    IPv4: the address itself. IPv6: its /AUTH_IPV6_PREFIX network (64 by default), so the
+    addresses one subscriber controls share one bucket. An IPv4-mapped IPv6 address
+    (::ffff:192.0.2.1) counts as its IPv4 address. A value that is not an IP address (only
+    possible when AUTH_TRUSTED_PROXY_COUNT is wrong, or REMOTE_ADDR is missing) is used as an
+    opaque key, marked as such; it is never rewritten into an address.
+    """
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return f"raw:{address}"
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        prefix = int(settings.AUTH_IPV6_PREFIX)
+        return str(ipaddress.IPv6Network((ip, prefix), strict=False))
+    return str(ip)
+
+
+def client_bucket(request: HttpRequest) -> str:
+    """`network_bucket(client_ip(request))`: what every per-IP limit counts by."""
+    return network_bucket(client_ip(request))
 
 
 def _seconds_until(moment: datetime, now: datetime) -> int:
@@ -98,18 +138,26 @@ def _lock(pk: int, now: datetime, lockout: int) -> bool:
     return changed == 1
 
 
-def attempt(scope: str, identifier: str, *, lockout: int = 0) -> Verdict:
+def attempt(
+    scope: str, identifier: str, *, lockout: int = 0, subject: str | None = None
+) -> Verdict:
     """Take one attempt slot. Refused when the key is locked or the window is used up.
 
     With `lockout > 0` going over the limit locks the key for that many seconds;
-    otherwise the key is simply refused until its window ends.
+    otherwise the key is simply refused until its window ends. `subject` (an account) is
+    stored as an HMAC on a new row so `clear_subject` can find it later.
     """
     rule = rule_for(scope)
     now = timezone.now()
     row, created = AuthThrottle.objects.get_or_create(
         scope=scope,
         key_hash=key_hash(scope, identifier),
-        defaults={"window_started_at": now, "count": 0, "updated_at": now},
+        defaults={
+            "window_started_at": now,
+            "count": 0,
+            "updated_at": now,
+            "subject_hash": subject_hash(subject) if subject is not None else "",
+        },
     )
     if created:
         _purge_stale(now)
@@ -122,7 +170,7 @@ def attempt(scope: str, identifier: str, *, lockout: int = 0) -> Verdict:
     AuthThrottle.objects.filter(pk=row.pk).update(count=F("count") + 1, updated_at=now)
     row = AuthThrottle.objects.get(pk=row.pk)
     if row.count <= rule.limit:
-        return Verdict(True)
+        return Verdict(True, window_started_at=row.window_started_at)
     if lockout > 0:
         just_locked = _lock(row.pk, now, lockout)
         return Verdict(False, lockout, locked=True, just_locked=just_locked)
@@ -150,5 +198,28 @@ def clear(scope: str, identifier: str) -> None:
     """After a success: forget the failures for this key."""
     now = timezone.now()
     AuthThrottle.objects.filter(scope=scope, key_hash=key_hash(scope, identifier)).update(
+        count=0, locked_until=None, window_started_at=now, updated_at=now
+    )
+
+
+def refund(scope: str, identifier: str, *, window_started_at: datetime | None) -> None:
+    """Give back one slot taken by `attempt` in the window that started at
+    `window_started_at` (from its Verdict). Nothing happens when that window has since been
+    replaced, or the count is already 0: a refund never reaches into another window."""
+    if window_started_at is None:
+        return
+    AuthThrottle.objects.filter(
+        scope=scope,
+        key_hash=key_hash(scope, identifier),
+        window_started_at=window_started_at,
+        count__gt=0,
+    ).update(count=F("count") - 1, updated_at=timezone.now())
+
+
+def clear_subject(scope: str, subject: str) -> int:
+    """Forget the failures and lift the locks of EVERY row of `scope` about `subject` (all the
+    client networks of one account). Returns how many rows were cleared."""
+    now = timezone.now()
+    return AuthThrottle.objects.filter(scope=scope, subject_hash=subject_hash(subject)).update(
         count=0, locked_until=None, window_started_at=now, updated_at=now
     )

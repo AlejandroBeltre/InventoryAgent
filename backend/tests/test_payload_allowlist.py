@@ -19,6 +19,14 @@ from tests.harness.sources import production_sources
 
 pytestmark = pytest.mark.django_db
 
+FAILED = {  # S2-27: the per-window summary of failed logins
+    "reason": "invalid_credentials",
+    "count": 3,
+    "ip_prefix": "203.0.113.0/24",
+    "first_failed_at": "2026-12-23T10:00:01+00:00",
+    "last_failed_at": "2026-12-23T10:04:59+00:00",
+}
+
 
 def test_unknown_event_type_is_refused() -> None:
     with transaction.atomic(), pytest.raises(InvalidAuditEvent, match="no entry"):
@@ -30,10 +38,10 @@ def test_extra_and_missing_keys_are_refused() -> None:
         record_platform_event(
             event_type="auth.login_failed",
             actor=None,
-            payload={"reason": "x", "email": "a@b.com"},
+            payload={**FAILED, "email": "a@b.com"},
         )
-    with transaction.atomic(), pytest.raises(InvalidAuditEvent, match="missing=\\['reason'\\]"):
-        record_platform_event(event_type="auth.login_failed", actor=None, payload={})
+    with transaction.atomic(), pytest.raises(InvalidAuditEvent, match="missing=\\['count'"):
+        record_platform_event(event_type="auth.login_failed", actor=None, payload={"reason": "x"})
     with transaction.atomic(), pytest.raises(InvalidAuditEvent, match="unexpected"):
         record_platform_event(event_type="auth.login_succeeded", actor=None, payload={"x": 1})
 
@@ -41,15 +49,15 @@ def test_extra_and_missing_keys_are_refused() -> None:
 @pytest.mark.parametrize("value", [{"a": 1}, [1], 1.5, object()])
 def test_non_scalar_values_are_refused(value: Any) -> None:
     with transaction.atomic(), pytest.raises(InvalidAuditEvent):
-        record_platform_event(event_type="auth.login_failed", actor=None, payload={"reason": value})
+        record_platform_event(
+            event_type="auth.login_failed", actor=None, payload={**FAILED, "reason": value}
+        )
 
 
 def test_the_exact_payload_is_accepted() -> None:
     with transaction.atomic():
-        event = record_platform_event(
-            event_type="auth.login_failed", actor=None, payload={"reason": "invalid_credentials"}
-        )
-    assert event.payload == {"reason": "invalid_credentials"}
+        event = record_platform_event(event_type="auth.login_failed", actor=None, payload=FAILED)
+    assert event.payload == FAILED
 
 
 def test_the_secret_tripwire_still_runs_after_the_allowlist() -> None:
@@ -57,26 +65,34 @@ def test_the_secret_tripwire_still_runs_after_the_allowlist() -> None:
         record_platform_event(
             event_type="auth.login_failed",
             actor=None,
-            payload={"reason": "Bearer abcdefghijklmnop"},
+            payload={**FAILED, "reason": "Bearer abcdefghijklmnop"},
         )
 
 
 def test_no_listed_key_looks_like_a_secret_or_personal_data() -> None:
     keys = {k for keys in PAYLOAD_KEYS.values() for k in keys}
     # S2-02 added the MFA vocabulary: purpose, method, remaining, codes_issued, count.
+    # S2-27 added the failed-login summary (ip_prefix, first/last_failed_at) and the lock scope.
     assert keys == {
         "user_id",
         "reason",
         "lockout_seconds",
+        "scope",
         "all_devices",
         "purpose",
         "method",
         "remaining",
         "codes_issued",
         "count",
+        "ip_prefix",
+        "first_failed_at",
+        "last_failed_at",
     }
     assert [k for k in keys if _key_problem(k)] == []
-    assert not any(word in k for k in keys for word in ("email", "name", "ip", "token"))
+    assert not any(word in k for k in keys for word in ("email", "name", "token"))
+    # The ONE network key, asked for by the owner (S2-27): a truncated prefix (/24, /48) built
+    # by accounts.login_failures.ip_prefix, never a full address (test_login_failure_aggregation).
+    assert [k for k in keys if "ip" in k] == ["ip_prefix"]
 
 
 def test_every_event_type_is_dotted_lowercase_and_listed_once() -> None:
@@ -116,7 +132,7 @@ def test_the_tenant_log_gets_the_same_discipline_through_emit() -> None:
 
     tenant = Tenant.objects.create(name="T", slug="t")
     with tenant_context(tenant), transaction.atomic(), pytest.raises(InvalidAuditEvent):
-        emit("auth.login_failed", user=None, payload={"reason": "x", "email": "a@b.com"})
+        emit("auth.login_failed", user=None, payload={**FAILED, "email": "a@b.com"})
     with transaction.atomic(), pytest.raises(InvalidAuditEvent, match="no entry"):
         emit("auth.unlisted", user=None)
 
