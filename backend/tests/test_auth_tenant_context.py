@@ -213,6 +213,8 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
         "accounts:mfa-status": TenantRequired,
         "accounts:mfa-step-up": TenantRequired,
         "accounts:mfa-disable": TenantRequired,
+        # S2-25: the OpenAPI schema (also gated by API_SCHEMA_ENABLED).
+        "api-schema": TenantRequired,
     }
     seen: dict[str, Any] = {}
     for route in enumerate_routes("config.urls"):
