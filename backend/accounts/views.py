@@ -31,6 +31,7 @@ from django.utils import timezone
 from django.utils.encoding import force_str
 from django.utils.http import urlsafe_base64_decode
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.request import Request
@@ -42,6 +43,16 @@ from .audit_events import emit
 from .errors import error_response
 from .hooks import run_post_password_hooks
 from .models import User
+from .schema import (
+    REFRESH_PARAMETERS,
+    CurrentUserSerializer,
+    LogoutResponseSerializer,
+    PasswordResetAcceptedSerializer,
+    PasswordResetDoneSerializer,
+    TokenSerializer,
+    TokenWithUserSerializer,
+    error,
+)
 from .serializers import (
     LoginSerializer,
     LogoutSerializer,
@@ -202,6 +213,19 @@ class LoginView(TenantAPIView):
     authentication_classes: list[Any] = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=LoginSerializer,
+        responses={
+            200: TokenWithUserSerializer,
+            400: error("invalid_request."),
+            401: error(
+                "invalid_credentials; or mfa_required / mfa_enrollment_required with a "
+                "`challenge` for the second step (no token is issued)."
+            ),
+            403: error("origin_not_allowed."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
     def post(self, request: Request) -> Response:
         if not _origin_allowed(request):
             return origin_refused()
@@ -294,6 +318,19 @@ class TokenRefreshView(TenantAPIView):
     authentication_classes: list[Any] = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=None,
+        parameters=REFRESH_PARAMETERS,
+        responses={
+            200: TokenWithUserSerializer,
+            401: error(
+                "refresh_token_missing, token_invalid, token_expired, token_revoked, "
+                "token_reuse_detected or mfa_required_relogin (the cookie is cleared)."
+            ),
+            403: error("refresh_request_forbidden (X-Auth-Refresh missing or Origin refused)."),
+            429: error("rate_limited."),
+        },
+    )
     def post(self, request: Request) -> Response:
         if request.META.get(
             settings.AUTH_REFRESH_HEADER_META
@@ -347,6 +384,7 @@ class LogoutView(TenantAPIView):
 
     permission_classes = [IsAuthenticated]  # tenant-optional by design (S1-07 F5)
 
+    @extend_schema(request=LogoutSerializer, responses={200: LogoutResponseSerializer})
     def post(self, request: Request) -> Response:
         data = LogoutSerializer(data=request.data)
         data.is_valid(raise_exception=True)
@@ -369,6 +407,7 @@ class MeView(TenantAPIView):
 
     permission_classes = [IsAuthenticated]  # tenant-optional by design (S1-07 F5)
 
+    @extend_schema(responses={200: CurrentUserSerializer})
     def get(self, request: Request) -> Response:
         user = request.user
         assert isinstance(user, User)  # noqa: S101
@@ -380,6 +419,18 @@ class MeView(TenantAPIView):
 class PasswordChangeView(TenantAPIView):
     permission_classes = [IsAuthenticated]  # tenant-optional by design (S1-07 F5)
 
+    @extend_schema(
+        request=PasswordChangeSerializer,
+        responses={
+            200: TokenSerializer,
+            400: error(
+                "invalid_request, current_password_incorrect, password_unchanged or "
+                "password_invalid (with `errors`)."
+            ),
+            403: error("step_up_required (users with MFA need a fresh MFA proof)."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
     def post(self, request: Request) -> Response:
         data = PasswordChangeSerializer(data=request.data)
         data.is_valid(raise_exception=True)
@@ -444,6 +495,15 @@ class PasswordResetRequestView(TenantAPIView):
     authentication_classes: list[Any] = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=PasswordResetRequestSerializer,
+        responses={
+            202: PasswordResetAcceptedSerializer,
+            400: error("invalid_request."),
+            403: error("origin_not_allowed."),
+            429: error("rate_limited."),
+        },
+    )
     def post(self, request: Request) -> Response:
         if not _origin_allowed(request):
             return origin_refused()
@@ -477,6 +537,15 @@ class PasswordResetConfirmView(TenantAPIView):
     authentication_classes: list[Any] = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=PasswordResetConfirmSerializer,
+        responses={
+            200: PasswordResetDoneSerializer,
+            400: error("invalid_request, invalid_reset_token or password_invalid."),
+            403: error("origin_not_allowed."),
+            429: error("rate_limited."),
+        },
+    )
     def post(self, request: Request) -> Response:
         if not _origin_allowed(request):
             return origin_refused()
