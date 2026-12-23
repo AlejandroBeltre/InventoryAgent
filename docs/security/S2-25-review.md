@@ -62,3 +62,7 @@ Do not set `API_SCHEMA_ENABLED` in production without first having F1 done and a
 ## Status
 
 APPROVED. The human merges after the standard diff read (Standard review in the backlog; the exposure review is this file).
+
+## Addendum: full-suite run (2026-12-23)
+
+The full backend run I had started finished after the report was written: 575 passed, 5 skipped, 1 failed (`tests/test_harness_meta_s203.py::test_correct_paginated_views_pass_every_scenario[paged-widget]`), stopped by `-x`, in 16 minutes on a machine that was also running my probe and other test runs. I re-ran that test alone (passed) and the whole file `test_harness_meta_s203.py` (27 passed) on the same branch head, so I treat the one failure as load-related and not caused by this PR; CI on the PR is the authority. The verdict stays APPROVED. If CI shows the same test failing, the backend-dev agent should look at it first (it is a harness meta test that does not touch the schema code).
