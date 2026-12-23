@@ -75,8 +75,8 @@ def check_purchase_references(
     Race: the related rows are read with a row lock (select_for_update), in a fixed order (item,
     then part), inside the caller's transaction. Deactivation (an update through the catalog API)
     takes the same row lock before it writes and never holds two catalog rows (no lock cycle), so
-    one of the two goes first: either the deactivation commits first and the purchase sees is_active=false and is refused, or the
-    purchase holds the lock, the deactivation waits, and then the purchase is already stored.
+    one of the two goes first: either the deactivation commits first and the purchase sees is_active=false and is
+    refused, or the purchase holds the lock, the deactivation waits, and then the purchase is already stored.
     The check needs an open transaction, so a caller outside one fails loudly.
     Raises django ValidationError with codes `item_inactive` and `supplier_part_inactive`.
     """
