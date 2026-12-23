@@ -28,6 +28,7 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema
 from rest_framework import status, viewsets
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.renderers import JSONRenderer
@@ -54,6 +55,7 @@ from .serializers import (
     LocationSerializer,
     SupplierPartSerializer,
     SupplierSerializer,
+    UnitListSerializer,
 )
 from .units import ALL_CODES, UNITS
 
@@ -293,6 +295,7 @@ class UnitListView(TenantContextMixin, APIView):
     renderer_classes = [JSONRenderer]
     permission_classes = [CAN_VIEW]
 
+    @extend_schema(responses={200: UnitListSerializer})
     def get(self, request: Request) -> Response:
         results = [
             {
