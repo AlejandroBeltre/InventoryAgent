@@ -1,0 +1,76 @@
+import { vi } from "vitest";
+
+import type { CurrentUser, Role, TokenResponse } from "../api/types";
+
+export interface RecordedCall {
+  method: string;
+  path: string;
+  headers: Headers;
+  body: unknown;
+  credentials: RequestCredentials | undefined;
+}
+
+export type Handler = (call: RecordedCall) => Response | Promise<Response>;
+
+export function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json", ...headers } });
+}
+
+export function user(overrides: Partial<CurrentUser> = {}): CurrentUser {
+  return {
+    id: 7,
+    email: "maria.perez@costanorte.example",
+    locale: "en",
+    state: "active",
+    denial_reason: null,
+    tenant: { id: 1, name: "Distribuidora Costa Norte", slug: "costa-norte" },
+    role: "admin",
+    can_approve_risky: false,
+    ...overrides,
+  };
+}
+
+export function userWithRole(role: Role): CurrentUser {
+  return user({ role });
+}
+
+export function tokenBody(token: string, withUser?: CurrentUser, expiresIn = 600): TokenResponse {
+  return { token_type: "Bearer", access_token: token, expires_in: expiresIn, ...(withUser === undefined ? {} : { user: withUser }) };
+}
+
+export function apiError(status: number, code: string, detail = "server text", extra: Record<string, unknown> = {}): Response {
+  return json(status, { code, detail, ...extra });
+}
+
+/**
+ * Replace global fetch with a router. Keys are "METHOD /path". A handler may be an array: calls
+ * are answered in order and the last one repeats. An unrouted call fails the test loudly.
+ */
+export function installFetch(routes: Record<string, Handler | Handler[]>): { calls: RecordedCall[]; count: (key: string) => number } {
+  const calls: RecordedCall[] = [];
+  const used = new Map<string, number>();
+  const mock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
+    const method = init?.method ?? "GET";
+    const key = `${method} ${path}`;
+    const raw = init?.body;
+    const call: RecordedCall = {
+      method,
+      path,
+      headers: new Headers(init?.headers),
+      body: typeof raw === "string" ? (JSON.parse(raw) as unknown) : undefined,
+      credentials: init?.credentials,
+    };
+    calls.push(call);
+    const route = routes[key];
+    if (route === undefined) {
+      throw new Error(`Unrouted fetch in test: ${key}`);
+    }
+    const index = used.get(key) ?? 0;
+    used.set(key, index + 1);
+    const handler = Array.isArray(route) ? (route[Math.min(index, route.length - 1)] as Handler) : route;
+    return handler(call);
+  });
+  vi.stubGlobal("fetch", mock);
+  return { calls, count: (key) => calls.filter((c) => `${c.method} ${c.path}` === key).length };
+}

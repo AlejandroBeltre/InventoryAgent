@@ -1,0 +1,52 @@
+import type { IconName } from "../components/Icon";
+import type { Role } from "../api/types";
+
+// Navigation map (docs/design/flows.md "Nav by role"): Items, Suppliers, Sales, Purchases and
+// Stock for every role; Import only for admin and buyer (EDIT_DATA). Later sections are omitted
+// (open question Q2). The UI only hides what a role can never do; the server enforces.
+
+export type NavId = "items" | "suppliers" | "sales" | "purchases" | "stock" | "import";
+
+export interface NavItem {
+  id: NavId;
+  path: string;
+  labelKey: "nav.items" | "nav.suppliers" | "nav.sales" | "nav.purchases" | "nav.stock" | "nav.import";
+  icon: IconName;
+  /** Needs the EDIT_DATA action (admin, buyer). */
+  needsEdit: boolean;
+}
+
+export const NAV_ITEMS: readonly NavItem[] = [
+  { id: "items", path: "/items", labelKey: "nav.items", icon: "inventory_2", needsEdit: false },
+  { id: "suppliers", path: "/suppliers", labelKey: "nav.suppliers", icon: "local_shipping", needsEdit: false },
+  { id: "sales", path: "/sales", labelKey: "nav.sales", icon: "point_of_sale", needsEdit: false },
+  { id: "purchases", path: "/purchases", labelKey: "nav.purchases", icon: "shopping_cart", needsEdit: false },
+  { id: "stock", path: "/stock", labelKey: "nav.stock", icon: "warehouse", needsEdit: false },
+  { id: "import", path: "/import", labelKey: "nav.import", icon: "upload_file", needsEdit: true },
+];
+
+const ROLES: readonly string[] = ["admin", "buyer", "approver", "viewer"];
+
+export function isRole(value: unknown): value is Role {
+  return typeof value === "string" && ROLES.includes(value);
+}
+
+export function canEditData(role: Role | null): boolean {
+  return role === "admin" || role === "buyer";
+}
+
+/** Fails closed: an unknown or missing role sees nothing. */
+export function visibleNav(role: Role | null): NavItem[] {
+  if (!isRole(role)) {
+    return [];
+  }
+  return NAV_ITEMS.filter((item) => !item.needsEdit || canEditData(role));
+}
+
+export function navItemFor(id: NavId): NavItem {
+  const found = NAV_ITEMS.find((item) => item.id === id);
+  if (found === undefined) {
+    throw new Error(`Unknown nav item: ${id}`);
+  }
+  return found;
+}
