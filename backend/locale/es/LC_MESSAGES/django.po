@@ -368,3 +368,9 @@ msgid "pallet"
 msgid_plural "pallets"
 msgstr[0] "palé"
 msgstr[1] "palés"
+
+msgid "This item is inactive: new purchases cannot use it."
+msgstr "Este artículo está inactivo: las compras nuevas no pueden usarlo."
+
+msgid "This supplier part is inactive: new purchases cannot use it."
+msgstr "Esta relación proveedor-artículo está inactiva: las compras nuevas no pueden usarla."
