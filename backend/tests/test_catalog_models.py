@@ -27,12 +27,13 @@ def tenant_b() -> Tenant:
 
 def make_part(**overrides: Any) -> SupplierPart:
     supplier = Supplier.objects.create(name="S")
-    item = Item.objects.create(sku="X", name="X", unit_of_measure="each")
+    item = Item.objects.create(sku="X", name="X", stock_unit="unit")
     fields: dict[str, Any] = {
         "supplier": supplier,
         "item": item,
         "moq": 10,
         "pack_size": 5,
+        "pack_unit": "box",
         "lead_time_days": 7,
         "unit_cost": Decimal("1.2345"),
     }
@@ -80,11 +81,11 @@ def test_locations_isolated_between_tenants(tenant_a: Tenant, tenant_b: Tenant) 
 
 def test_sku_unique_per_tenant_but_reusable(tenant_a: Tenant, tenant_b: Tenant) -> None:
     with tenant_context(tenant_a):
-        Item.objects.create(sku="S1", name="a", unit_of_measure="each")
+        Item.objects.create(sku="S1", name="a", stock_unit="unit")
         with pytest.raises(IntegrityError), transaction.atomic():
-            Item.objects.create(sku="S1", name="dup", unit_of_measure="each")
+            Item.objects.create(sku="S1", name="dup", stock_unit="unit")
     with tenant_context(tenant_b):
-        Item.objects.create(sku="S1", name="b", unit_of_measure="each")
+        Item.objects.create(sku="S1", name="b", stock_unit="unit")
 
 
 def test_context_required() -> None:
@@ -94,7 +95,7 @@ def test_context_required() -> None:
 
 def test_items_supplier_isolated(tenant_a: Tenant, tenant_b: Tenant) -> None:
     with tenant_context(tenant_a):
-        item = Item.objects.create(sku="S1", name="a", unit_of_measure="each")
+        item = Item.objects.create(sku="S1", name="a", stock_unit="unit")
         sup = Supplier.objects.create(name="Acme")
     with tenant_context(tenant_b):
         assert not Item.objects.filter(pk=item.pk).exists()
@@ -135,14 +136,86 @@ def test_zero_lead_time_and_cost_allowed(tenant_a: Tenant) -> None:
         part.save()
 
 
-def test_item_pack_size_validation(tenant_a: Tenant) -> None:
+def test_item_has_no_pack_size() -> None:
+    """The supplier pack lives on SupplierPart (S2-21); the ambiguous Item.pack_size is gone."""
+    assert "pack_size" not in {f.name for f in Item._meta.get_fields()}
+    assert "unit_of_measure" not in {f.name for f in Item._meta.get_fields()}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("stock_unit", "kilo"),  # not a code of the list
+        ("stock_unit", "KG"),  # case-sensitive
+        ("stock_unit", ""),
+        ("net_content_unit", "box"),  # packaging is not a weight or volume
+        ("net_content_unit", "unit"),
+    ],
+)
+def test_item_unit_codes_are_validated_and_enforced_by_the_database(
+    tenant_a: Tenant, field: str, value: str
+) -> None:
+    values: dict[str, Any] = {"stock_unit": "unit", "net_content_quantity": Decimal("1")}
+    values["net_content_unit"] = "kg"
+    values[field] = value
     with tenant_context(tenant_a):
-        item = Item(sku="P", name="p", unit_of_measure="each", pack_size=0)
+        item = Item(sku="U", name="u", **values)
         with pytest.raises(ValidationError) as exc:
             item.full_clean(exclude=["tenant"])
-        assert "pack_size" in exc.value.message_dict
+        assert field in exc.value.message_dict
         with pytest.raises(IntegrityError), transaction.atomic():
             item.save()
+
+
+@pytest.mark.parametrize(
+    ("quantity", "unit", "valid"),
+    [
+        (None, None, True),
+        (Decimal("5"), "lb", True),
+        (Decimal("0.001"), "ml", True),
+        (Decimal("5"), None, False),
+        (None, "lb", False),
+        (Decimal("0"), "lb", False),
+        (Decimal("-1"), "lb", False),
+    ],
+)
+def test_item_net_content_is_both_or_neither_and_positive(
+    tenant_a: Tenant, quantity: Decimal | None, unit: str | None, valid: bool
+) -> None:
+    with tenant_context(tenant_a):
+        item = Item(
+            sku="N",
+            name="n",
+            stock_unit="bag",
+            net_content_quantity=quantity,
+            net_content_unit=unit,
+        )
+        if valid:
+            item.full_clean(exclude=["tenant"])
+            item.save()
+            return
+        with pytest.raises(ValidationError):
+            item.full_clean(exclude=["tenant"])
+        with pytest.raises(IntegrityError), transaction.atomic():
+            item.save()
+
+
+@pytest.mark.parametrize("value", ["kilo", "unit", "BOX", ""])
+def test_part_pack_unit_must_be_a_packaging_unit(tenant_a: Tenant, value: str) -> None:
+    with tenant_context(tenant_a):
+        part = make_part(pack_unit=value)
+        with pytest.raises(ValidationError) as exc:
+            part.full_clean(exclude=["tenant"])
+        assert "pack_unit" in exc.value.message_dict
+        with pytest.raises(IntegrityError), transaction.atomic():
+            part.save()
+
+
+def test_part_is_active_by_default(tenant_a: Tenant) -> None:
+    with tenant_context(tenant_a):
+        part = make_part()
+        part.save()
+        assert part.is_active is True
 
 
 def test_unit_cost_is_decimal_exact(tenant_a: Tenant) -> None:
@@ -162,6 +235,7 @@ def test_one_part_per_supplier_item(tenant_a: Tenant) -> None:
             item=part.item,
             moq=1,
             pack_size=1,
+            pack_unit="box",
             lead_time_days=1,
             unit_cost=Decimal("1"),
         )
@@ -171,7 +245,7 @@ def test_one_part_per_supplier_item(tenant_a: Tenant) -> None:
 
 def test_cross_tenant_fk_refused(tenant_a: Tenant, tenant_b: Tenant) -> None:
     with tenant_context(tenant_a):
-        foreign_item = Item.objects.create(sku="F", name="f", unit_of_measure="each")
+        foreign_item = Item.objects.create(sku="F", name="f", stock_unit="unit")
     with tenant_context(tenant_b):
         sup = Supplier.objects.create(name="B-sup")
         part = SupplierPart(
@@ -179,6 +253,7 @@ def test_cross_tenant_fk_refused(tenant_a: Tenant, tenant_b: Tenant) -> None:
             item_id=foreign_item.pk,
             moq=1,
             pack_size=1,
+            pack_unit="box",
             lead_time_days=1,
             unit_cost=Decimal("1"),
         )

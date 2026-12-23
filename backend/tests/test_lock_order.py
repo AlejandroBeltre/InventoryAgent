@@ -95,6 +95,14 @@ ALLOWED_ROW_LOCKS = {
     "accounts/services.py": 3,  # membership rows (ordered by pk) and the tenant row
     "accounts/tokens.py": 1,  # token rows (rank 2)
     "catalog/views.py": 1,  # catalog item rows, of=("self",)
+    # S2-21: a new purchase locks supplier part, then item, then supplier (all of=("self",),
+    # FOR NO KEY UPDATE) before it checks is_active; the catalog update locks one row, so
+    # there is no lock cycle. The order is documented in accounts/locking.py. Race test:
+    # tests/test_history_api.py::test_the_check_holds_a_row_lock_that_blocks_a_racing_deactivation
+    "history/services.py": 3,
+    # S2-21: a new or reactivated supplier part locks item, then supplier, FOR NO KEY UPDATE. A
+    # part update already holds its own part row first, so the order is part, item, supplier.
+    "catalog/services.py": 2,
 }
 _RAW_LOCK = re.compile(r"\bFOR\s+(NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)\b")
 
@@ -139,9 +147,13 @@ def test_no_select_related_or_of_on_a_locked_queryset_outside_the_allowlist() ->
             ):
                 for kw in node.keywords:
                     if kw.arg == "of":
-                        assert _rel(path) == "catalog/views.py" and ast.unparse(kw.value) == (
-                            "('self',)"
-                        ), f"{_rel(path)}:{node.lineno} locks joined tables"
+                        assert _rel(path) in {
+                            "catalog/views.py",
+                            "history/services.py",
+                            "catalog/services.py",
+                        } and ast.unparse(kw.value) == ("('self',)"), (
+                            f"{_rel(path)}:{node.lineno} locks joined tables"
+                        )
 
 
 _RANK3_LOCKERS = {"select_for_update", "check_code"}

@@ -4,6 +4,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Language: es\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
 msgid "The request is invalid."
 msgstr "La solicitud no es válida."
@@ -129,8 +130,6 @@ msgstr "No se encontró el objeto."
 msgid "Unknown query parameter: %(param)s."
 msgstr "Parámetro de consulta desconocido: %(param)s."
 
-msgid "This object is used by other records and cannot be deleted."
-msgstr "Este objeto lo usan otros registros y no se puede eliminar."
 
 msgid "A text value is required."
 msgstr "Se requiere un valor de texto."
@@ -229,3 +228,164 @@ msgid "date_from cannot be later than date_to."
 msgstr "date_from no puede ser posterior a date_to."
 msgid "This session was ended. Sign in again."
 msgstr "Esta sesión se cerró. Inicia sesión de nuevo."
+
+msgid "This is not an allowed unit. Allowed codes: %(codes)s."
+msgstr "Esta no es una unidad permitida. Códigos permitidos: %(codes)s."
+
+msgid "Net content needs both a quantity and a unit, or neither."
+msgstr "El contenido neto necesita cantidad y unidad a la vez, o ninguna de las dos."
+
+msgid "The filter %(param)s must be one of the allowed unit codes."
+msgstr "El filtro %(param)s debe ser uno de los códigos de unidad permitidos."
+
+msgid "%(quantity)d %(stock_unit)s per %(pack_unit)s"
+msgstr "%(quantity)d %(stock_unit)s por %(pack_unit)s"
+
+msgid "%(quantity)s %(unit)s"
+msgstr "%(quantity)s %(unit)s"
+
+msgid "g"
+msgstr "g"
+
+msgid "kg"
+msgstr "kg"
+
+msgid "oz"
+msgstr "oz"
+
+msgid "lb"
+msgstr "lb"
+
+msgid "mL"
+msgstr "mL"
+
+msgid "L"
+msgstr "L"
+
+msgid "fl oz"
+msgstr "fl oz"
+
+msgid "gal"
+msgstr "gal"
+
+msgid "unit (abbreviation)"
+msgstr "ud."
+
+msgid "doz"
+msgstr "doc."
+
+msgid "gram"
+msgid_plural "grams"
+msgstr[0] "gramo"
+msgstr[1] "gramos"
+
+msgid "kilogram"
+msgid_plural "kilograms"
+msgstr[0] "kilogramo"
+msgstr[1] "kilogramos"
+
+msgid "ounce"
+msgid_plural "ounces"
+msgstr[0] "onza"
+msgstr[1] "onzas"
+
+msgid "pound"
+msgid_plural "pounds"
+msgstr[0] "libra"
+msgstr[1] "libras"
+
+msgid "millilitre"
+msgid_plural "millilitres"
+msgstr[0] "mililitro"
+msgstr[1] "mililitros"
+
+msgid "litre"
+msgid_plural "litres"
+msgstr[0] "litro"
+msgstr[1] "litros"
+
+msgid "fluid ounce"
+msgid_plural "fluid ounces"
+msgstr[0] "onza fluida"
+msgstr[1] "onzas fluidas"
+
+msgid "gallon"
+msgid_plural "gallons"
+msgstr[0] "galón"
+msgstr[1] "galones"
+
+msgid "unit"
+msgid_plural "units"
+msgstr[0] "unidad"
+msgstr[1] "unidades"
+
+msgid "dozen"
+msgid_plural "dozens"
+msgstr[0] "docena"
+msgstr[1] "docenas"
+
+msgid "bag"
+msgid_plural "bags"
+msgstr[0] "bolsa"
+msgstr[1] "bolsas"
+
+msgid "sack"
+msgid_plural "sacks"
+msgstr[0] "saco"
+msgstr[1] "sacos"
+
+msgid "box"
+msgid_plural "boxes"
+msgstr[0] "caja"
+msgstr[1] "cajas"
+
+msgid "bottle"
+msgid_plural "bottles"
+msgstr[0] "botella"
+msgstr[1] "botellas"
+
+msgid "can"
+msgid_plural "cans"
+msgstr[0] "lata"
+msgstr[1] "latas"
+
+msgid "pack"
+msgid_plural "packs"
+msgstr[0] "paquete"
+msgstr[1] "paquetes"
+
+msgid "bar"
+msgid_plural "bars"
+msgstr[0] "barra"
+msgstr[1] "barras"
+
+msgid "jar"
+msgid_plural "jars"
+msgstr[0] "frasco"
+msgstr[1] "frascos"
+
+msgid "pallet"
+msgid_plural "pallets"
+msgstr[0] "palé"
+msgstr[1] "palés"
+
+msgid "This item is inactive: new purchases cannot use it."
+msgstr "Este artículo está inactivo: las compras nuevas no pueden usarlo."
+
+msgid "This supplier part is inactive: new purchases cannot use it."
+msgstr "Esta relación proveedor-artículo está inactiva: las compras nuevas no pueden usarla."
+
+msgid "This supplier is inactive: new purchases cannot use it."
+msgstr "Este proveedor está inactivo: las compras nuevas no pueden usarlo."
+
+msgid "This item is inactive: new supplier parts cannot use it."
+msgstr "Este artículo está inactivo: las nuevas relaciones proveedor-artículo no pueden usarlo."
+
+msgid "This supplier is inactive: new supplier parts cannot use it."
+msgstr "Este proveedor está inactivo: las nuevas relaciones proveedor-artículo no pueden usarlo."
+
+msgid "This item is inactive: its supplier parts cannot be reactivated."
+msgstr "Este artículo está inactivo: sus relaciones proveedor-artículo no se pueden reactivar."
+
+msgid "This supplier is inactive: its supplier parts cannot be reactivated."
+msgstr "Este proveedor está inactivo: sus relaciones proveedor-artículo no se pueden reactivar."

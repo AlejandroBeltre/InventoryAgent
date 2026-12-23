@@ -18,6 +18,7 @@ from accounts.roles import Role
 from audit.models import AuditEvent
 from catalog.models import Item, Location, SupplierPart
 from catalog.views import CatalogViewSet
+from django.db import connection
 from django.urls import reverse
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from history.serializers import StockRecordSerializer
@@ -89,7 +90,7 @@ def event_count(tenant: Tenant) -> int:
 
 def mk_item(tenant: Tenant, sku: str) -> Item:
     with tenant_context(tenant):
-        item: Item = Item.objects.create(sku=sku, name=f"name-{sku}", unit_of_measure="ea")
+        item: Item = Item.objects.create(sku=sku, name=f"name-{sku}", stock_unit="unit")
         return item
 
 
@@ -105,7 +106,7 @@ def part_for(side: Side) -> SupplierPart:
         part, _ = SupplierPart.objects.get_or_create(
             supplier=side.supplier,
             item=side.item,
-            defaults={"lead_time_days": 7, "unit_cost": "1.5000"},
+            defaults={"pack_unit": "box", "lead_time_days": 7, "unit_cost": "1.5000"},
         )
         result: SupplierPart = part
         return result
@@ -730,6 +731,247 @@ def test_changing_the_item_of_a_purchase_rechecks_its_supplier_part(world: World
         url("purchase", row["id"]), {"item": other_item.pk, "supplier_part": None}, format="json"
     )
     assert cleared.status_code == 200 and body(cleared)["supplier_part"] is None
+
+
+# ---- inactive items and supplier parts (owner decision 2026-12-23) ----------------------------
+
+
+def _set_active(side: Side, model: Any, pk: int, active: bool) -> None:
+    with tenant_context(side.tenant):
+        model.objects.filter(pk=pk).update(is_active=active)
+
+
+def test_a_new_purchase_on_an_inactive_item_is_refused_in_both_languages(world: World) -> None:
+    assert world.a.item is not None
+    _set_active(world.a, Item, world.a.item.pk, False)
+    before = event_count(world.a.tenant)
+    en = client(world.a).post(url("purchase"), good("purchase", world.a), format="json")
+    es = client(world.a).post(url("purchase"), good("purchase", world.a), format="json", **ES)
+    assert errors_of(en)["item"][0]["code"] == "item_inactive"
+    assert (
+        errors_of(en)["item"][0]["message"] == "This item is inactive: new purchases cannot use it."
+    )
+    assert "inactivo" in errors_of(es)["item"][0]["message"]
+    assert event_count(world.a.tenant) == before
+    with tenant_context(world.a.tenant):
+        assert Purchase.objects.count() == 0
+
+
+def test_a_new_purchase_on_an_inactive_supplier_part_is_refused(world: World) -> None:
+    part = part_for(world.a)
+    _set_active(world.a, SupplierPart, part.pk, False)
+    before = event_count(world.a.tenant)
+    response = client(world.a).post(
+        url("purchase"), good("purchase", world.a, supplier_part=part.pk), format="json", **ES
+    )
+    error = errors_of(response)["supplier_part"][0]
+    assert error["code"] == "supplier_part_inactive" and "inactiva" in error["message"]
+    assert "item" not in errors_of(response)
+    assert event_count(world.a.tenant) == before
+    # without a supplier part the same purchase is fine (the item is active)
+    assert (
+        client(world.a).post(url("purchase"), good("purchase", world.a), format="json").status_code
+        == 201
+    )
+
+
+def test_other_history_kinds_are_not_affected_by_an_inactive_item(world: World) -> None:
+    assert world.a.item is not None
+    _set_active(world.a, Item, world.a.item.pk, False)
+    response = client(world.a).post(url("sale"), good("sale", world.a), format="json")
+    assert response.status_code == 201  # only purchases are covered by this decision
+
+
+def test_editing_a_purchase_that_keeps_its_now_inactive_references_is_allowed(
+    world: World,
+) -> None:
+    assert world.a.item is not None
+    part = part_for(world.a)
+    row = create("purchase", world.a, supplier_part=part.pk)
+    _set_active(world.a, Item, world.a.item.pk, False)
+    _set_active(world.a, SupplierPart, part.pk, False)
+    c = client(world.a)
+    patched = c.patch(
+        url("purchase", row["id"]), {"received_date": day(1), "quantity": 9}, format="json"
+    )
+    assert patched.status_code == 200 and body(patched)["quantity"] == 9
+    put = c.put(
+        url("purchase", row["id"]),
+        good("purchase", world.a, supplier_part=part.pk, quantity=4),
+        format="json",
+    )
+    assert put.status_code == 200 and body(put)["quantity"] == 4
+
+
+def test_changing_a_purchase_to_an_inactive_item_or_part_is_refused(world: World) -> None:
+    row = create("purchase", world.a)
+    inactive = mk_item(world.a.tenant, "DEAD-ITEM")
+    _set_active(world.a, Item, inactive.pk, False)
+    c = client(world.a)
+    before = event_count(world.a.tenant)
+    moved = c.patch(url("purchase", row["id"]), {"item": inactive.pk}, format="json")
+    assert errors_of(moved)["item"][0]["code"] == "item_inactive"
+    # attaching an inactive supplier part (same supplier and item) is refused too
+    part = part_for(world.a)
+    _set_active(world.a, SupplierPart, part.pk, False)
+    attached = c.patch(url("purchase", row["id"]), {"supplier_part": part.pk}, format="json")
+    assert errors_of(attached)["supplier_part"][0]["code"] == "supplier_part_inactive"
+    assert event_count(world.a.tenant) == before
+    with tenant_context(world.a.tenant):
+        stored = Purchase.objects.get(pk=row["id"])
+        assert stored.item_id == row["item"] and stored.supplier_part_id is None
+
+
+def test_reactivated_references_work_again_and_other_tenants_are_unaffected(world: World) -> None:
+    assert world.a.item is not None
+    _set_active(world.a, Item, world.a.item.pk, False)
+    assert (
+        client(world.b).post(url("purchase"), good("purchase", world.b), format="json").status_code
+        == 201
+    )
+    assert (
+        client(world.a).post(url("purchase"), good("purchase", world.a), format="json").status_code
+        == 400
+    )
+    _set_active(world.a, Item, world.a.item.pk, True)
+    assert (
+        client(world.a).post(url("purchase"), good("purchase", world.a), format="json").status_code
+        == 201
+    )
+
+
+def test_the_shared_service_refuses_inactive_references_and_needs_a_transaction(
+    world: World,
+) -> None:
+    """The import engine (S2-05) goes through create_record: it gets the same rule."""
+    from django.core.exceptions import ValidationError
+    from history.services import create_record
+
+    assert (
+        world.a.item is not None and world.a.supplier is not None and world.a.location is not None
+    )
+    _set_active(world.a, Item, world.a.item.pk, False)
+    with tenant_context(world.a.tenant):
+        fields: dict[str, Any] = {
+            "supplier": world.a.supplier,
+            "item": world.a.item,
+            "location": world.a.location,
+            "ordered_date": date.today() - timedelta(days=3),
+            "quantity": 2,
+            "unit_cost": "1.0000",
+        }
+        with pytest.raises(ValidationError) as exc:
+            create_record(Purchase, **fields)
+        assert exc.value.error_dict["item"][0].code == "item_inactive"
+        assert Purchase.objects.count() == 0
+
+
+@pytest.mark.skipif(
+    connection.vendor != "postgresql", reason="needs PostgreSQL row locks; SQLite has none"
+)
+def test_the_check_holds_a_row_lock_that_blocks_a_racing_deactivation(
+    transactional_audit_db: None,
+) -> None:
+    """While a purchase transaction has checked the item, a second connection cannot lock (and so
+    cannot deactivate) it: the deactivation waits for the purchase to finish, so there is no
+    window between the check and the insert."""
+    import threading
+
+    from django.db import DatabaseError, transaction
+    from history.services import check_purchase_references, get_default_location
+
+    tenant = Tenant.objects.create(name="Race", slug="race")
+    with tenant_context(tenant):
+        item = Item.objects.create(sku="R", name="r", stock_unit="unit")
+        from catalog.models import Supplier
+
+        supplier = Supplier.objects.create(name="S")
+        location = get_default_location()
+    checked, release, outcome = threading.Event(), threading.Event(), []
+
+    def purchase() -> None:
+        try:
+            with tenant_context(tenant), transaction.atomic():
+                row = Purchase(
+                    supplier=supplier,
+                    item=item,
+                    location=location,
+                    ordered_date=date.today(),
+                    quantity=1,
+                    unit_cost="1",
+                )
+                check_purchase_references(row)
+                checked.set()
+                release.wait(20)
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=purchase)
+    thread.start()
+    try:
+        assert checked.wait(20)
+        # a child insert (a sale of the item takes FOR KEY SHARE on it) is NOT blocked ...
+        with tenant_context(tenant), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '3s'")
+            Sale.objects.create(date=date.today(), item=item, location=location, quantity=1)
+        # ... but a deactivation (FOR NO KEY UPDATE) still is
+        with tenant_context(tenant), pytest.raises(DatabaseError), transaction.atomic():
+            Item.objects.select_for_update(nowait=True, no_key=True, of=("self",)).get(pk=item.pk)
+        outcome.append("blocked")
+    finally:
+        release.set()
+        thread.join(30)
+    assert outcome == ["blocked"] and not thread.is_alive()
+
+
+def test_the_check_refuses_to_run_outside_a_transaction(transactional_audit_db: None) -> None:
+    from history.services import check_purchase_references
+
+    with pytest.raises(RuntimeError, match="open transaction"):
+        check_purchase_references(Purchase())
+
+
+def test_a_new_purchase_on_an_inactive_supplier_is_refused_even_with_an_active_part(
+    world: World,
+) -> None:
+    from catalog.models import Supplier
+
+    assert world.a.supplier is not None
+    part = part_for(world.a)
+    _set_active(world.a, Supplier, world.a.supplier.pk, False)
+    before = event_count(world.a.tenant)
+    response = client(world.a).post(
+        url("purchase"), good("purchase", world.a, supplier_part=part.pk), format="json", **ES
+    )
+    error = errors_of(response)["supplier"][0]
+    assert error["code"] == "supplier_inactive" and "proveedor" in error["message"]
+    assert "supplier_part" not in errors_of(response)  # the part itself is active
+    assert event_count(world.a.tenant) == before
+    plain = client(world.a).post(url("purchase"), good("purchase", world.a), format="json")
+    assert errors_of(plain)["supplier"][0]["code"] == "supplier_inactive"
+
+
+def test_edits_keep_working_when_the_supplier_became_inactive_but_a_new_supplier_is_checked(
+    world: World,
+) -> None:
+    from catalog.models import Supplier
+
+    assert world.a.supplier is not None
+    part = part_for(world.a)
+    row = create("purchase", world.a, supplier_part=part.pk)
+    _set_active(world.a, Supplier, world.a.supplier.pk, False)
+    c = client(world.a)
+    ok = c.patch(url("purchase", row["id"]), {"received_date": day(1)}, format="json")
+    assert ok.status_code == 200
+    with tenant_context(world.a.tenant):
+        dead = Supplier.objects.create(name="Dead", is_active=False)
+        item_pk = Purchase.objects.get(pk=row["id"]).item_id
+    moved = c.patch(
+        url("purchase", row["id"]), {"supplier": dead.pk, "supplier_part": None}, format="json"
+    )
+    assert errors_of(moved)["supplier"][0]["code"] == "supplier_inactive"
+    assert item_pk is not None
 
 
 # ---- stockout period rules --------------------------------------------------------------------

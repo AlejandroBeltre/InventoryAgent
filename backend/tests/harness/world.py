@@ -72,9 +72,7 @@ def _build_side(slug: str) -> Side:
     location = ensure_default_location(tenant)
     with tenant_context(tenant):
         side.location = location
-        side.item = Item.objects.create(
-            sku=f"SKU-{slug}", name=f"item-{slug}", unit_of_measure="ea"
-        )
+        side.item = Item.objects.create(sku=f"SKU-{slug}", name=f"item-{slug}", stock_unit="unit")
         side.supplier = Supplier.objects.create(name=f"supplier-{slug}")
         side.sale = Sale.objects.create(
             date="2026-01-01", item=side.item, location=location, quantity=3
