@@ -206,7 +206,7 @@ describe("login screen", () => {
       expect(calls.find((c) => c.path === "/api/auth/mfa/verify/")?.body).toEqual({ challenge: "chal.token", code: "123456" });
     });
 
-    test("a wrong code is err.mfa_code_invalid on the field", async () => {
+    test("a wrong code is err.invalid_mfa_code on the field", async () => {
       installFetch({
         ...anonymousRoutes(),
         "POST /api/auth/login/": () => apiError(401, "mfa_required", "x", challenge),
@@ -217,7 +217,7 @@ describe("login screen", () => {
       await fillAndSubmit(u);
       await u.type(await screen.findByLabelText(/^Code/), "000000");
       await u.click(screen.getByRole("button", { name: copy("en", "mfa.verify") }));
-      expect(await screen.findByText(copy("en", "err.mfa_code_invalid"))).toBeInTheDocument();
+      expect(await screen.findByText(copy("en", "err.invalid_mfa_code"))).toBeInTheDocument();
       expect(screen.getByLabelText(/^Code/)).toHaveAttribute("aria-invalid", "true");
     });
 

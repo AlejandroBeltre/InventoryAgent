@@ -1,65 +1,48 @@
 // Tabs of one browser share the HttpOnly refresh cookie, so they share one refresh token chain.
 // Refresh rotation means two tabs refreshing with the same cookie at the same moment would trip
-// reuse detection and end the session (S2-01 review F3). Two defences work together:
-//   1. a Web Lock (navigator.locks) serialises refreshes across tabs (see client.ts);
-//   2. a BroadcastChannel hands the new access token (and "session ended" news) to the other
-//      tabs, so a waiting tab can reuse the token instead of refreshing again.
-// BroadcastChannel is same-origin only. Where Web Locks or BroadcastChannel are missing, the
-// fallback is single-flight inside one tab only; the README documents that limit.
-
-import { setAccessSession } from "./tokenStore";
+// reuse detection (S2-01 review F3). The Web Lock in client.ts serialises refreshes.
+//
+// This channel carries SIGNALS ONLY. It never carries a token, a user id or any secret
+// (S2-07 review F1). A signal is a hint that something changed in the browser's session; the
+// receiving tab never adopts anything from it. At most it makes the tab check for itself, through
+// the cookie and GET /api/auth/me/, which is rate-limited by the debounce in AuthContext. A forged
+// message from the same origin can therefore cause a harmless refresh or identity check, never a
+// token change or a mixed identity.
 
 const CHANNEL_NAME = "inventory-auth";
 
 export type SessionEndReason = "logout" | "lost";
 
-type Message =
-  | { type: "token"; token: string; expiresAt: number }
-  | { type: "session_ended"; reason: SessionEndReason; code: string | null };
-
-export interface CrossTabHandlers {
-  /** Another tab's session ended (logout or refresh failure). Memory was already cleared by the caller. */
-  onSessionEnded: (reason: SessionEndReason, code: string | null) => void;
-}
+/** refreshed: a tab rotated the cookie. signed_in: a tab signed a user in. session_ended: logout or loss. */
+export type CrossTabSignal =
+  | { kind: "refreshed" }
+  | { kind: "signed_in" }
+  | { kind: "session_ended"; reason: SessionEndReason };
 
 let channel: BroadcastChannel | null = null;
-let handlers: CrossTabHandlers | null = null;
 
-function isMessage(value: unknown): value is Message {
+function isSignal(value: unknown): value is CrossTabSignal {
   if (typeof value !== "object" || value === null) {
     return false;
   }
   const v = value as Record<string, unknown>;
-  if (v["type"] === "token") {
-    return typeof v["token"] === "string" && v["token"] !== "" && typeof v["expiresAt"] === "number" && Number.isFinite(v["expiresAt"]);
+  const keys = Object.keys(v);
+  if (v["kind"] === "refreshed" || v["kind"] === "signed_in") {
+    return keys.length === 1; // nothing else may ride along
   }
-  if (v["type"] === "session_ended") {
-    return (v["reason"] === "logout" || v["reason"] === "lost") && (v["code"] === null || typeof v["code"] === "string");
-  }
-  return false;
+  return v["kind"] === "session_ended" && (v["reason"] === "logout" || v["reason"] === "lost") && keys.length === 2;
 }
 
-export function startCrossTab(next: CrossTabHandlers, getCurrentExpiry: () => number | null, onClear: () => void): () => void {
+export function startCrossTab(onSignal: (signal: CrossTabSignal) => void): () => void {
   stopCrossTab();
-  handlers = next;
   if (typeof BroadcastChannel === "undefined") {
     return stopCrossTab;
   }
   channel = new BroadcastChannel(CHANNEL_NAME);
   channel.onmessage = (event: MessageEvent<unknown>) => {
-    const message = event.data;
-    if (!isMessage(message)) {
-      return;
+    if (isSignal(event.data)) {
+      onSignal(event.data);
     }
-    if (message.type === "token") {
-      const current = getCurrentExpiry();
-      if (current === null || message.expiresAt > current) {
-        setAccessSession({ token: message.token, expiresAt: message.expiresAt });
-      }
-      return;
-    }
-    onClear();
-    handlers?.onSessionEnded(message.reason, message.code);
   };
   return stopCrossTab;
 }
@@ -67,17 +50,8 @@ export function startCrossTab(next: CrossTabHandlers, getCurrentExpiry: () => nu
 export function stopCrossTab(): void {
   channel?.close();
   channel = null;
-  handlers = null;
 }
 
-function post(message: Message): void {
-  channel?.postMessage(message);
-}
-
-export function announceToken(token: string, expiresAt: number): void {
-  post({ type: "token", token, expiresAt });
-}
-
-export function announceSessionEnded(reason: SessionEndReason, code: string | null): void {
-  post({ type: "session_ended", reason, code });
+export function announce(signal: CrossTabSignal): void {
+  channel?.postMessage(signal);
 }

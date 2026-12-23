@@ -11,12 +11,7 @@
 // * nothing here logs. Tokens never reach console, storage or URLs.
 
 import { ApiError, NetworkError, SESSION_ENDING_CODES, isApiError, parseRetryAfter } from "./errors";
-import {
-  announceSessionEnded,
-  announceToken,
-  startCrossTab,
-  type SessionEndReason,
-} from "./crossTab";
+import { announce, startCrossTab, type CrossTabSignal, type SessionEndReason } from "./crossTab";
 import {
   clearAccessSession,
   getAccessSession,
@@ -38,8 +33,10 @@ export interface ClientHooks {
   getLanguage: () => string;
   /** Refresh failed for good (or a retried call was still 401): the session is over. */
   onSessionLost: (code: string) => void;
-  /** Another tab ended the session. */
-  onRemoteSessionEnded: (reason: SessionEndReason, code: string | null) => void;
+  /** Another tab sent a signal (hint only: the tab must check for itself, never adopt anything). */
+  onRemoteSignal: (signal: CrossTabSignal) => void;
+  /** This tab completed a refresh: verify that the identity behind the cookie is still ours. */
+  onRefreshed: () => void;
   /** A data call answered 403 no_active_tenant. */
   onNoActiveTenant: () => void;
   /** true after any answer, false after a network failure. */
@@ -49,27 +46,26 @@ export interface ClientHooks {
 const defaultHooks: ClientHooks = {
   getLanguage: () => "es",
   onSessionLost: () => undefined,
-  onRemoteSessionEnded: () => undefined,
+  onRemoteSignal: () => undefined,
+  onRefreshed: () => undefined,
   onNoActiveTenant: () => undefined,
   onConnectivity: () => undefined,
 };
 
 let hooks: ClientHooks = defaultHooks;
-let sessionLostSuppressed = 0;
+let quietDepth = 0;
+/** Bumped whenever this tab ends its session, so a refresh that was already in flight cannot put a token back (F4). */
+let generation = 0;
+/** A refresh that does not answer in this time is abandoned so it cannot hold the cross-tab lock (F3). */
+export const REFRESH_TIMEOUT_MS = 15_000;
 let inflight: Promise<void> | null = null;
 
 /** Wire the client to the app. Returns a function that undoes it (tests, StrictMode). */
 export function configureClient(next: ClientHooks): () => void {
   hooks = next;
-  const stop = startCrossTab(
-    {
-      onSessionEnded: (reason, code) => {
-        hooks.onRemoteSessionEnded(reason, code);
-      },
-    },
-    () => getAccessSession()?.expiresAt ?? null,
-    clearAccessSession,
-  );
+  const stop = startCrossTab((signal) => {
+    hooks.onRemoteSignal(signal);
+  });
   return () => {
     stop();
     if (hooks === next) {
@@ -79,20 +75,25 @@ export function configureClient(next: ClientHooks): () => void {
 }
 
 function reportSessionLost(code: string): void {
+  generation += 1;
   clearAccessSession();
-  announceSessionEnded("lost", code);
-  if (sessionLostSuppressed === 0) {
+  if (quietDepth === 0) {
+    announce({ kind: "session_ended", reason: "lost" });
     hooks.onSessionLost(code);
   }
 }
 
-/** Run `fn` without the session-expired dialog (logout: an already dead session is fine). */
+/**
+ * Run `fn` quietly: a dead session found inside it neither opens the session-expired dialog nor
+ * is announced to other tabs. Used for logout (a dead session is fine), the boot refresh of a tab
+ * that never held a session (F4), and checks triggered by another tab's signal (no ping-pong).
+ */
 export async function withSessionLostSuppressed<T>(fn: () => Promise<T>): Promise<T> {
-  sessionLostSuppressed += 1;
+  quietDepth += 1;
   try {
     return await fn();
   } finally {
-    sessionLostSuppressed -= 1;
+    quietDepth -= 1;
   }
 }
 
@@ -134,16 +135,29 @@ function toApiError(response: Response, body: Record<string, unknown>): ApiError
   });
 }
 
-async function fetchNetwork(input: string, init: RequestInit): Promise<Response> {
+async function fetchNetwork(input: string, init: RequestInit, timeoutMs?: number): Promise<Response> {
+  const controller = timeoutMs === undefined ? null : new AbortController();
+  let timedOut = false;
+  const timer =
+    controller === null
+      ? null
+      : setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+        }, timeoutMs);
   let response: Response;
   try {
-    response = await fetch(input, init);
+    response = await fetch(input, controller === null ? init : { ...init, signal: controller.signal });
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw error;
+    if (error instanceof DOMException && error.name === "AbortError" && !timedOut) {
+      throw error; // aborted by the caller
     }
     hooks.onConnectivity(false);
-    throw new NetworkError({ cause: error });
+    throw new NetworkError({ cause: error }); // includes our own timeout: the session is kept
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
   }
   hooks.onConnectivity(true);
   return response;
@@ -160,15 +174,20 @@ async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 async function performRefresh(): Promise<void> {
-  const response = await fetchNetwork(url(REFRESH_PATH), {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      Accept: "application/json",
-      "Accept-Language": hooks.getLanguage(),
-      [REFRESH_HEADER]: "1",
+  const startedIn = generation;
+  const response = await fetchNetwork(
+    url(REFRESH_PATH),
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        Accept: "application/json",
+        "Accept-Language": hooks.getLanguage(),
+        [REFRESH_HEADER]: "1",
+      },
     },
-  });
+    REFRESH_TIMEOUT_MS,
+  );
   const body = await readBody(response);
   if (!response.ok) {
     const error = toApiError(response, body);
@@ -181,8 +200,15 @@ async function performRefresh(): Promise<void> {
   if (typeof token.access_token !== "string" || typeof token.expires_in !== "number") {
     throw new ApiError({ status: response.status, code: "unexpected_response", detail: "", body });
   }
-  const session = setAccessToken(token.access_token, token.expires_in);
-  announceToken(session.token, session.expiresAt);
+  if (generation !== startedIn) {
+    // The user logged out (or the session ended) while this refresh was on the wire: do not put a token back.
+    throw new ApiError({ status: 401, code: "token_expired", detail: "", body });
+  }
+  setAccessToken(token.access_token, token.expires_in);
+  announce({ kind: "refreshed" });
+  if (quietDepth === 0) {
+    hooks.onRefreshed();
+  }
 }
 
 /**
@@ -285,14 +311,16 @@ export function endsSession(error: unknown): boolean {
 
 /** Forget the access token and tell the other tabs (logout path). */
 export function endSessionLocally(reason: SessionEndReason): void {
+  generation += 1;
   clearAccessSession();
-  announceSessionEnded(reason, null);
+  announce({ kind: "session_ended", reason });
 }
 
 /** Test seam: forget module state between tests. */
 export function resetClientForTests(): void {
   inflight = null;
-  sessionLostSuppressed = 0;
+  quietDepth = 0;
+  generation = 0;
   hooks = defaultHooks;
   clearAccessSession();
 }

@@ -264,18 +264,6 @@ describe("session expired dialog", () => {
     expect(await within(dialog).findByText(copy("en", "err.login_failed"))).toBeInTheDocument();
     expect(screen.getByRole("alertdialog")).toBeInTheDocument();
   });
-
-  test("a session ended in another tab (logout) lands on login with the signed-out notice", async () => {
-    // Simulated through the same channel the real tabs use.
-    if (typeof BroadcastChannel === "undefined") return;
-    installFetch(signedInRoutes());
-    await renderApp({ route: "/items" });
-    await screen.findByRole("heading", { level: 1, name: "Items" });
-    const other = new BroadcastChannel("inventory-auth");
-    other.postMessage({ type: "session_ended", reason: "logout", code: null });
-    expect(await screen.findByText(copy("en", "auth.logged_out_notice"))).toBeInTheDocument();
-    other.close();
-  });
 });
 
 describe("language", () => {

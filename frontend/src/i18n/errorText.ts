@@ -25,7 +25,7 @@ type ErrKey =
   | "err.validation_error"
   | "err.password_incorrect"
   | "err.reset_token_invalid"
-  | "err.mfa_code_invalid";
+  | "err.invalid_mfa_code";
 
 export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
   invalid_credentials: "err.login_failed",
@@ -47,7 +47,7 @@ export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
   invalid_request: "err.validation_error",
   current_password_incorrect: "err.password_incorrect",
   invalid_reset_token: "err.reset_token_invalid",
-  invalid_mfa_code: "err.mfa_code_invalid",
+  invalid_mfa_code: "err.invalid_mfa_code",
 };
 
 const PASSWORD_PROBLEM_KEYS = {

@@ -1,76 +1,82 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { configureClient } from "./client";
-import { announceToken } from "./crossTab";
+import { configureClient, type ClientHooks } from "./client";
+import { announce, type CrossTabSignal } from "./crossTab";
 import { getAccessToken, setAccessToken } from "./tokenStore";
 
 const available = typeof BroadcastChannel !== "undefined";
 
-describe.skipIf(!available)("cross-tab sharing (BroadcastChannel)", () => {
+describe.skipIf(!available)("cross-tab channel carries signals only (review F1)", () => {
   let stop: () => void = () => undefined;
   afterEach(() => {
     stop();
   });
 
-  const wire = (onRemote = vi.fn()): ReturnType<typeof vi.fn> => {
-    stop = configureClient({
+  const wire = (): { signals: CrossTabSignal[] } => {
+    const signals: CrossTabSignal[] = [];
+    const hooks: ClientHooks = {
       getLanguage: () => "en",
       onSessionLost: () => undefined,
-      onRemoteSessionEnded: onRemote,
+      onRemoteSignal: (signal) => signals.push(signal),
+      onRefreshed: () => undefined,
       onNoActiveTenant: () => undefined,
       onConnectivity: () => undefined,
-    });
-    return onRemote;
+    };
+    stop = configureClient(hooks);
+    return { signals };
   };
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 30));
 
-  test("a newer token from another tab replaces ours; an older one does not", async () => {
-    wire();
+  test("a forged token message cannot set or replace a token", async () => {
+    const { signals } = wire();
     setAccessToken("mine", 600);
-    const other = new BroadcastChannel("inventory-auth");
-    other.postMessage({ type: "token", token: "theirs", expiresAt: Date.now() + 900_000 });
-    await vi.waitFor(() => {
-      expect(getAccessToken()).toBe("theirs");
-    });
-    other.postMessage({ type: "token", token: "stale", expiresAt: Date.now() + 1000 });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    expect(getAccessToken()).toBe("theirs");
-    other.close();
+    const forger = new BroadcastChannel("inventory-auth");
+    forger.postMessage({ type: "token", token: "attacker-token", expiresAt: Date.now() + 10 ** 9 });
+    forger.postMessage({ kind: "refreshed", token: "attacker-token" });
+    forger.postMessage({ kind: "signed_in", user: { id: 2 } });
+    await settle();
+    expect(getAccessToken()).toBe("mine");
+    expect(signals).toEqual([]);
+    forger.close();
   });
 
-  test("a malformed message is ignored", async () => {
-    wire();
+  test("malformed and unknown messages are ignored", async () => {
+    const { signals } = wire();
+    const forger = new BroadcastChannel("inventory-auth");
+    for (const junk of ["hello", 42, null, { kind: "session_ended" }, { kind: "session_ended", reason: "nonsense" }, { kind: "boom" }, [], { kind: "session_ended", reason: "lost", code: "x" }]) {
+      forger.postMessage(junk);
+    }
+    await settle();
+    expect(signals).toEqual([]);
+    forger.close();
+  });
+
+  test("well-formed signals reach the app, and a forged session_ended does not touch the token", async () => {
+    const { signals } = wire();
     setAccessToken("mine", 600);
     const other = new BroadcastChannel("inventory-auth");
-    other.postMessage({ type: "token", token: 42, expiresAt: "soon" });
-    other.postMessage({ type: "session_ended", reason: "nonsense", code: 1 });
-    other.postMessage("hello");
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    other.postMessage({ kind: "session_ended", reason: "logout" });
+    other.postMessage({ kind: "signed_in" });
+    other.postMessage({ kind: "refreshed" });
+    await vi.waitFor(() => {
+      expect(signals).toHaveLength(3);
+    });
     expect(getAccessToken()).toBe("mine");
     other.close();
   });
 
-  test("session_ended from another tab clears memory and tells the app", async () => {
-    const onRemote = wire();
-    setAccessToken("mine", 600);
-    const other = new BroadcastChannel("inventory-auth");
-    other.postMessage({ type: "session_ended", reason: "lost", code: "token_reuse_detected" });
-    await vi.waitFor(() => {
-      expect(onRemote).toHaveBeenCalledWith("lost", "token_reuse_detected");
-    });
-    expect(getAccessToken()).toBeNull();
-    other.close();
-  });
-
-  test("announceToken reaches another listener", async () => {
+  test("announce sends exactly the signal: no token, no user, no code", async () => {
     wire();
     const other = new BroadcastChannel("inventory-auth");
-    const received = new Promise<unknown>((resolve) => {
-      other.onmessage = (event: MessageEvent<unknown>) => {
-        resolve(event.data);
-      };
+    const heard: unknown[] = [];
+    other.onmessage = (event: MessageEvent<unknown>) => heard.push(event.data);
+    announce({ kind: "refreshed" });
+    announce({ kind: "signed_in" });
+    announce({ kind: "session_ended", reason: "logout" });
+    await vi.waitFor(() => {
+      expect(heard).toHaveLength(3);
     });
-    announceToken("abc", 123);
-    await expect(received).resolves.toEqual({ type: "token", token: "abc", expiresAt: 123 });
+    expect(heard).toEqual([{ kind: "refreshed" }, { kind: "signed_in" }, { kind: "session_ended", reason: "logout" }]);
     other.close();
   });
 });

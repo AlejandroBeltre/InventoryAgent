@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { logoutRequest } from "./auth";
-import { apiRequest, configureClient, refreshAccessToken, REFRESH_PATH, type ClientHooks } from "./client";
-import { ApiError, NetworkError } from "./errors";
+import { apiRequest, configureClient, endSessionLocally, refreshAccessToken, REFRESH_PATH, withSessionLostSuppressed, type ClientHooks } from "./client";
+import { ApiError, NetworkError, parseRetryAfter } from "./errors";
 import { clearAccessSession, getAccessToken, setAccessToken } from "./tokenStore";
 import { apiError, installFetch, json, tokenBody } from "../test/fetchMock";
 
@@ -16,7 +16,8 @@ function hooks(overrides: Partial<ClientHooks> = {}): ClientHooks & { lost: stri
     online,
     getLanguage: () => "es",
     onSessionLost: (code) => lost.push(code),
-    onRemoteSessionEnded: () => undefined,
+    onRemoteSignal: () => undefined,
+    onRefreshed: () => undefined,
     onNoActiveTenant: () => undefined,
     onConnectivity: (value) => online.push(value),
     ...overrides,
@@ -116,7 +117,7 @@ describe("single-flight refresh", () => {
     expect(count(REFRESH)).toBe(1);
   });
 
-  test("the refresh runs under a Web Lock, and a tab that waits reuses the token the other tab stored", async () => {
+  test("the refresh runs under a Web Lock; a tab that waited refreshes itself with the cookie (no token is shared)", async () => {
     wire();
     const lockNames: string[] = [];
     vi.stubGlobal("navigator", {
@@ -124,16 +125,112 @@ describe("single-flight refresh", () => {
       locks: {
         request: async (name: string, callback: () => Promise<unknown>) => {
           lockNames.push(name);
-          setAccessToken("from-other-tab", 600); // another tab refreshed while we waited for the lock
           return callback();
         },
       },
     });
-    const { count } = installFetch({ [REFRESH]: () => json(200, tokenBody("should-not-happen")) });
+    const { count } = installFetch({ [REFRESH]: () => json(200, tokenBody("mine-from-cookie")) });
     await refreshAccessToken("access-1");
     expect(lockNames).toEqual(["inventory-token-refresh"]);
-    expect(count(REFRESH)).toBe(0);
-    expect(getAccessToken()).toBe("from-other-tab");
+    expect(count(REFRESH)).toBe(1);
+    expect(getAccessToken()).toBe("mine-from-cookie");
+  });
+});
+
+describe("refresh timeout (review F3)", () => {
+  test("a refresh that never answers is abandoned after 15 s, the session is kept and the lock is released", async () => {
+    vi.useFakeTimers();
+    const h = wire();
+    let lockHeldUntilDone = false;
+    vi.stubGlobal("navigator", {
+      ...navigator,
+      locks: {
+        request: async (_name: string, callback: () => Promise<unknown>) => {
+          try {
+            return await callback();
+          } finally {
+            lockHeldUntilDone = true;
+          }
+        },
+      },
+    });
+    vi.stubGlobal("fetch", vi.fn((_input: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")));
+    })));
+    const outcome = refreshAccessToken("access-1").catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(lockHeldUntilDone).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_500);
+    expect(await outcome).toBeInstanceOf(NetworkError);
+    expect(lockHeldUntilDone).toBe(true);
+    expect(h.lost).toEqual([]);
+    expect(h.online).toContain(false);
+    expect(getAccessToken()).toBe("access-1");
+  });
+});
+
+describe("logout racing a refresh (review F4)", () => {
+  test("a refresh that finishes after logout does not put a token back", async () => {
+    wire();
+    let release: (response: Response) => void = () => undefined;
+    installFetch({
+      [REFRESH]: () => new Promise<Response>((resolve) => {
+        release = resolve;
+      }),
+    });
+    const pending = refreshAccessToken("access-1").catch((e: unknown) => e);
+    await vi.waitFor(() => {
+      expect(typeof release).toBe("function");
+    });
+    endSessionLocally("logout");
+    release(json(200, tokenBody("late-token")));
+    expect(await pending).toBeInstanceOf(ApiError);
+    expect(getAccessToken()).toBeNull();
+  });
+
+  test("a quiet refresh failure (anonymous boot) neither opens the dialog nor tells other tabs", async () => {
+    const h = wire();
+    clearAccessSession();
+    const heard: unknown[] = [];
+    const other = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("inventory-auth");
+    if (other !== null) other.onmessage = (event: MessageEvent<unknown>) => heard.push(event.data);
+    installFetch({ [REFRESH]: () => apiError(401, "refresh_token_missing", "none") });
+    await expect(withSessionLostSuppressed(() => refreshAccessToken(null))).rejects.toMatchObject({ code: "refresh_token_missing" });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(h.lost).toEqual([]);
+    expect(heard).toEqual([]);
+    other?.close();
+  });
+
+  test("a loud session loss tells other tabs with a signal that holds no code or token", async () => {
+    wire();
+    const heard: unknown[] = [];
+    const other = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("inventory-auth");
+    if (other !== null) other.onmessage = (event: MessageEvent<unknown>) => heard.push(event.data);
+    installFetch({ [REFRESH]: () => apiError(401, "token_reuse_detected", "again") });
+    await refreshAccessToken("access-1").catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    if (other !== null) expect(heard).toEqual([{ kind: "session_ended", reason: "lost" }]);
+    other?.close();
+  });
+});
+
+describe("Retry-After bounds (review F6)", () => {
+  test.each([
+    ["30", {}, 30],
+    ["999999", {}, 3600],
+    ["-5", {}, null],
+    ["abc", {}, null],
+    ["NaN", {}, null],
+    ["Infinity", {}, null],
+    ["", {}, null],
+    [null, { retry_after: 900 }, 900],
+    [null, { retry_after: 10 ** 9 }, 3600],
+    [null, { retry_after: -1 }, null],
+    [null, { retry_after: "soon" }, null],
+    ["Wed, 21 Oct 2026 07:28:00 GMT", {}, null],
+  ])("header %j body %j gives %j", (header, body, expected) => {
+    expect(parseRetryAfter(header, body)).toBe(expected);
   });
 });
 

@@ -3,7 +3,7 @@
 import { apiRequest, endSessionLocally, withSessionLostSuppressed } from "./client";
 import { ApiError, isApiError } from "./errors";
 import { setAccessToken } from "./tokenStore";
-import { announceToken } from "./crossTab";
+import { announce } from "./crossTab";
 import type {
   CurrentUser,
   MfaChallengeBody,
@@ -18,9 +18,9 @@ export type LoginOutcome =
   | { kind: "mfa_required"; challenge: string; expiresIn: number }
   | { kind: "mfa_enrollment_required"; challenge: string; expiresIn: number; detail: string };
 
-function storeToken(response: TokenResponse): void {
-  const session = setAccessToken(response.access_token, response.expires_in);
-  announceToken(session.token, session.expiresAt);
+function storeToken(response: TokenResponse, signal: "signed_in" | "refreshed"): void {
+  setAccessToken(response.access_token, response.expires_in);
+  announce({ kind: signal }); // a signal only: other tabs check for themselves, no token is shared
 }
 
 function challengeOf(error: ApiError): MfaChallengeBody | null {
@@ -79,7 +79,7 @@ function finishSignIn(response: TokenResponse): LoginOutcome {
   if (response.user === undefined) {
     throw new ApiError({ status: 200, code: "unexpected_response", detail: "" });
   }
-  storeToken(response);
+  storeToken(response, "signed_in");
   return { kind: "signed_in", user: response.user };
 }
 
@@ -105,7 +105,7 @@ export async function changePassword(request: PasswordChangeRequest): Promise<vo
     method: "POST",
     body: request,
   });
-  storeToken(response); // the server ended every other session and issued this one
+  storeToken(response, "refreshed"); // the server ended every other session and issued this one
 }
 
 export async function requestPasswordReset(email: string): Promise<void> {
