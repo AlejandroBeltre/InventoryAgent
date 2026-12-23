@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from catalog.models import Item, Location, SupplierPart
+from catalog.models import Item, Location, Supplier, SupplierPart
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
@@ -64,33 +64,38 @@ def resolve_location(location: Location | None, use_default_location: bool) -> L
 
 
 def check_purchase_references(
-    purchase: Any, *, previous_item_id: int | None = None, previous_part_id: int | None = None
+    purchase: Any,
+    *,
+    previous_item_id: int | None = None,
+    previous_part_id: int | None = None,
+    previous_supplier_id: int | None = None,
 ) -> None:
-    """New purchases may not reference an inactive item or supplier part (owner, 2026-12-23).
+    """New purchases may not use an inactive item, supplier part or supplier (owner, 2026-12-23).
 
-    The rule is about NEW references only: `previous_*` are the item and supplier part the row
-    already had (None for a create). An unchanged reference is not checked, so a purchase whose
-    item was deactivated later can still be edited (received date, quantity).
+    The rule is about NEW references only: `previous_*` are the item, supplier part and supplier
+    the row already had (None for a create). An unchanged reference is not checked, so a
+    purchase whose item was deactivated later can still be edited (received date, quantity).
+    The supplier is also checked when the supplier part is new, because that part's supplier is
+    the purchase's supplier.
 
-    Race: the related rows are read with a row lock (select_for_update), in a fixed order (item,
-    then part), inside the caller's transaction. Deactivation (an update through the catalog API)
-    takes the same row lock before it writes and never holds two catalog rows (no lock cycle), so
-    one of the two goes first. Either the deactivation commits first and the purchase sees
-    is_active=false and is refused, or the purchase holds the lock, the deactivation waits,
-    and the purchase is already stored.
+    Race: the related rows are read with a row lock (select_for_update), inside the caller's
+    transaction, always in the order supplier part, item, supplier (the catalog checks for a new
+    supplier part use item, supplier, and a part update already holds its own part first, so the
+    order is the same everywhere). Deactivation (an update through the catalog API) takes the
+    same row lock before it writes and holds one catalog row, so one of the two goes first.
+    Either the deactivation commits first and the purchase sees is_active=false and is refused,
+    or the purchase holds the lock, the deactivation waits, and the purchase is already stored.
     The check needs an open transaction, so a caller outside one fails loudly.
-    Raises django ValidationError with codes `item_inactive` and `supplier_part_inactive`.
+    Raises django ValidationError with codes `supplier_part_inactive`, `item_inactive` and
+    `supplier_inactive`.
     """
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("check_purchase_references needs an open transaction")
     errors: dict[str, ValidationError] = {}
-    if purchase.item_id is not None and purchase.item_id != previous_item_id:
-        item = Item.objects.select_for_update(of=("self",)).filter(pk=purchase.item_id).first()
-        if item is not None and not item.is_active:
-            errors["item"] = ValidationError(
-                _("This item is inactive: new purchases cannot use it."), code="item_inactive"
-            )
-    if purchase.supplier_part_id is not None and purchase.supplier_part_id != previous_part_id:
+    new_part = (
+        purchase.supplier_part_id is not None and purchase.supplier_part_id != previous_part_id
+    )
+    if new_part:
         part = (
             SupplierPart.objects.select_for_update(of=("self",))
             .filter(pk=purchase.supplier_part_id)
@@ -100,6 +105,23 @@ def check_purchase_references(
             errors["supplier_part"] = ValidationError(
                 _("This supplier part is inactive: new purchases cannot use it."),
                 code="supplier_part_inactive",
+            )
+    if purchase.item_id is not None and purchase.item_id != previous_item_id:
+        item = Item.objects.select_for_update(of=("self",)).filter(pk=purchase.item_id).first()
+        if item is not None and not item.is_active:
+            errors["item"] = ValidationError(
+                _("This item is inactive: new purchases cannot use it."), code="item_inactive"
+            )
+    if purchase.supplier_id is not None and (
+        purchase.supplier_id != previous_supplier_id or new_part
+    ):
+        supplier = (
+            Supplier.objects.select_for_update(of=("self",)).filter(pk=purchase.supplier_id).first()
+        )
+        if supplier is not None and not supplier.is_active:
+            errors["supplier"] = ValidationError(
+                _("This supplier is inactive: new purchases cannot use it."),
+                code="supplier_inactive",
             )
     if errors:
         raise ValidationError(errors)

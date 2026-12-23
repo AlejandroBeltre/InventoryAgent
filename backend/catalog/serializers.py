@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail
@@ -29,6 +30,7 @@ from .models import (
     Supplier,
     SupplierPart,
 )
+from .services import check_part_parents_active
 from .units import (
     ALL_CODES,
     NET_CONTENT_CODES,
@@ -346,6 +348,25 @@ class SupplierPartSerializer(StrictFieldsSerializer):
             "is_active",
         ]
         read_only_fields = ["id"]
+
+    def create(self, validated_data: dict[str, Any]) -> SupplierPart:
+        try:
+            check_part_parents_active(
+                validated_data["item"].pk, validated_data["supplier"].pk, reactivating=False
+            )
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(serializers.as_serializer_error(exc)) from None
+        part: SupplierPart = super().create(validated_data)
+        return part
+
+    def update(self, instance: SupplierPart, validated_data: dict[str, Any]) -> SupplierPart:
+        if validated_data.get("is_active") is True and not instance.is_active:
+            try:
+                check_part_parents_active(instance.item_id, instance.supplier_id, reactivating=True)
+            except DjangoValidationError as exc:
+                raise serializers.ValidationError(serializers.as_serializer_error(exc)) from None
+        part: SupplierPart = super().update(instance, validated_data)
+        return part
 
     def get_pack_label(self, obj: SupplierPart) -> str:
         return render_pack_label(obj.pack_size, obj.item.stock_unit, obj.pack_unit)

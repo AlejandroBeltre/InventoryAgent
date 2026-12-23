@@ -374,3 +374,18 @@ msgstr "This item is inactive: new purchases cannot use it."
 
 msgid "This supplier part is inactive: new purchases cannot use it."
 msgstr "This supplier part is inactive: new purchases cannot use it."
+
+msgid "This supplier is inactive: new purchases cannot use it."
+msgstr "This supplier is inactive: new purchases cannot use it."
+
+msgid "This item is inactive: new supplier parts cannot use it."
+msgstr "This item is inactive: new supplier parts cannot use it."
+
+msgid "This supplier is inactive: new supplier parts cannot use it."
+msgstr "This supplier is inactive: new supplier parts cannot use it."
+
+msgid "This item is inactive: its supplier parts cannot be reactivated."
+msgstr "This item is inactive: its supplier parts cannot be reactivated."
+
+msgid "This supplier is inactive: its supplier parts cannot be reactivated."
+msgstr "This supplier is inactive: its supplier parts cannot be reactivated."

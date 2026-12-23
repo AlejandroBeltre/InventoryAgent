@@ -98,7 +98,10 @@ ALLOWED_ROW_LOCKS = {
     # S2-21: a new purchase locks its item, then its supplier part (of=("self",)), before it
     # checks is_active; the catalog update locks one row, so there is no lock cycle. Race test:
     # tests/test_history_api.py::test_the_check_holds_a_row_lock_that_blocks_a_racing_deactivation
-    "history/services.py": 2,
+    "history/services.py": 3,
+    # S2-21: a new or reactivated supplier part locks its item, then its supplier. A part update
+    # already holds its own part row (purchases lock part, item, supplier in that order).
+    "catalog/services.py": 2,
 }
 _RAW_LOCK = re.compile(r"\bFOR\s+(NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)\b")
 
@@ -146,6 +149,7 @@ def test_no_select_related_or_of_on_a_locked_queryset_outside_the_allowlist() ->
                         assert _rel(path) in {
                             "catalog/views.py",
                             "history/services.py",
+                            "catalog/services.py",
                         } and ast.unparse(kw.value) == ("('self',)"), (
                             f"{_rel(path)}:{node.lineno} locks joined tables"
                         )

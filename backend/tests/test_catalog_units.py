@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib
+import threading
 from decimal import Decimal
 from typing import Any
 
@@ -18,6 +19,7 @@ from catalog.units import (
     net_content_label,
     pack_label,
 )
+from django.db import DatabaseError, connection, transaction
 from django.urls import reverse
 from django.utils import translation
 from rest_framework.test import APIClient
@@ -344,3 +346,43 @@ def test_migration_converts_rows_and_raises_on_an_unmapped_value(
 
 def test_the_units_url_is_reachable_by_name() -> None:
     assert reverse("catalog:unit-list") == "/api/units/"
+
+
+@pytest.mark.skipif(
+    connection.vendor != "postgresql", reason="needs PostgreSQL row locks; SQLite has none"
+)
+def test_creating_a_part_locks_its_item_and_supplier_against_a_racing_deactivation(
+    transactional_audit_db: None,
+) -> None:
+    """While a part create has checked its parents, another connection cannot lock (and so
+    cannot deactivate) them: the deactivation waits until the part is stored."""
+    from catalog.models import Supplier
+    from catalog.services import check_part_parents_active
+    from tenants.models import Tenant
+
+    tenant = Tenant.objects.create(name="Race2", slug="race2")
+    with tenant_context(tenant):
+        item = Item.objects.create(sku="R", name="r", stock_unit="unit")
+        supplier = Supplier.objects.create(name="S")
+    checked, release = threading.Event(), threading.Event()
+
+    def create_part() -> None:
+        try:
+            with tenant_context(tenant), transaction.atomic():
+                check_part_parents_active(item.pk, supplier.pk, reactivating=False)
+                checked.set()
+                release.wait(20)
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=create_part)
+    thread.start()
+    try:
+        assert checked.wait(20)
+        for model, pk in ((Item, item.pk), (Supplier, supplier.pk)):
+            with tenant_context(tenant), pytest.raises(DatabaseError), transaction.atomic():
+                model.objects.select_for_update(nowait=True, of=("self",)).get(pk=pk)
+    finally:
+        release.set()
+        thread.join(30)
+    assert not thread.is_alive()
