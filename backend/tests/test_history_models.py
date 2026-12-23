@@ -32,10 +32,14 @@ def tenant_b() -> Tenant:
 def base(tenant: Tenant) -> dict[str, Any]:
     """Create master data inside the tenant; returns item, location, supplier, part."""
     with tenant_context(tenant):
-        item = Item.objects.create(sku="X", name="X", unit_of_measure="each")
+        item = Item.objects.create(sku="X", name="X", stock_unit="unit")
         supplier = Supplier.objects.create(name="S")
         part = SupplierPart.objects.create(
-            supplier=supplier, item=item, lead_time_days=3, unit_cost=Decimal("1")
+            supplier=supplier,
+            item=item,
+            pack_unit="box",
+            lead_time_days=3,
+            unit_cost=Decimal("1"),
         )
         return {
             "item": item,
