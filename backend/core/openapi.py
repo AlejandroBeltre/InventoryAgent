@@ -32,7 +32,7 @@ from drf_spectacular.extensions import (
 from drf_spectacular.openapi import AutoSchema
 from drf_spectacular.plumbing import build_basic_type, get_doc
 from drf_spectacular.types import OpenApiTypes
-from drf_spectacular.utils import OpenApiParameter, OpenApiResponse
+from drf_spectacular.utils import OpenApiParameter
 
 SCHEMA_FILE = Path(__file__).resolve().parent.parent / "openapi.yaml"
 REGENERATE_COMMAND = "cd backend && python -m core.export_openapi"
@@ -114,6 +114,15 @@ class StrictDecimalFieldSchema(OpenApiSerializerFieldExtension):
         }
 
 
+class UnitCodeFieldSchema(OpenApiSerializerFieldExtension):
+    """One code of the controlled unit list: lowercase and case-sensitive, a closed enum."""
+
+    target_class = "catalog.serializers.UnitCodeField"
+
+    def map_serializer_field(self, auto_schema: AutoSchema, direction: str) -> dict[str, Any]:
+        return {"type": "string", "enum": list(self.target.codes)}
+
+
 class TenantRelatedFieldSchema(OpenApiSerializerFieldExtension):
     """The id of a row of the caller's own tenant: an exact JSON integer."""
 
@@ -129,11 +138,14 @@ class TenantRelatedFieldSchema(OpenApiSerializerFieldExtension):
 
 def _filter_schema(param: str, parse: Callable[[str, str], Any]) -> dict[str, Any]:
     """The schema of one exact-match list filter, from the parser the view uses."""
-    from catalog.filters import parse_bool_param, parse_id_param
+    from catalog.filters import parse_bool_param, parse_id_param, parse_unit_param
+    from catalog.units import ALL_CODES
     from history.filters import ChoiceParser, parse_date_param
 
     if parse is parse_bool_param:
         return {"type": "boolean"}
+    if parse is parse_unit_param:
+        return {"type": "string", "enum": list(ALL_CODES)}
     if parse is parse_id_param:
         return {"type": "integer", "minimum": 1, "maximum": 10**18 - 1}
     if parse is parse_date_param:
@@ -225,18 +237,6 @@ class ProjectAutoSchema(AutoSchema):
         ):
             params += _list_parameters(self.view)
         return params
-
-    def get_response_serializers(self) -> Any:
-        from catalog.views import DestroyMixin
-
-        if self.method == "DELETE" and isinstance(self.view, DestroyMixin):
-            return {
-                204: OpenApiResponse(description="Deleted."),
-                409: OpenApiResponse(
-                    ERROR_REF, description="in_use: other records refer to this row."
-                ),
-            }
-        return super().get_response_serializers()
 
     def _map_basic_serializer(self, serializer: Any, direction: str) -> dict[str, Any]:
         """drf-spectacular falls back to a base class docstring for a serializer without its own.

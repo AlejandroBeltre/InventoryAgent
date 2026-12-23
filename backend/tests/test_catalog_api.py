@@ -20,6 +20,7 @@ from django.urls import reverse
 from history.models import Purchase
 from rest_framework.response import Response
 from rest_framework.test import APIClient
+from rest_framework.views import APIView
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -46,7 +47,7 @@ def body(response: Any) -> Any:
 
 def mk_item(tenant: Tenant, sku: str = "SKU-1", **kwargs: Any) -> Item:
     with tenant_context(tenant):
-        values: dict[str, Any] = {"name": f"name-{sku}", "unit_of_measure": "ea", **kwargs}
+        values: dict[str, Any] = {"name": f"name-{sku}", "stock_unit": "unit", **kwargs}
         item: Item = Item.objects.create(sku=sku, **values)
         return item
 
@@ -58,7 +59,12 @@ def mk_supplier(tenant: Tenant, name: str = "Acme", **kwargs: Any) -> Supplier:
 
 
 def mk_part(tenant: Tenant, supplier: Supplier, item: Item, **kwargs: Any) -> SupplierPart:
-    values: dict[str, Any] = {"lead_time_days": 7, "unit_cost": "1.5000", **kwargs}
+    values: dict[str, Any] = {
+        "pack_unit": "box",
+        "lead_time_days": 7,
+        "unit_cost": "1.5000",
+        **kwargs,
+    }
     with tenant_context(tenant):
         part: SupplierPart = SupplierPart.objects.create(supplier=supplier, item=item, **values)
         return part
@@ -76,7 +82,7 @@ def event_count(tenant: Tenant) -> int:
     return len(events(tenant))
 
 
-ITEM = {"sku": "A-1", "name": "Widget", "unit_of_measure": "ea"}
+ITEM = {"sku": "A-1", "name": "Widget", "stock_unit": "unit"}
 
 
 def part_body(sup: Supplier, it: Item, **overrides: Any) -> dict[str, Any]:
@@ -85,6 +91,7 @@ def part_body(sup: Supplier, it: Item, **overrides: Any) -> dict[str, Any]:
         "item": it.pk,
         "moq": 10,
         "pack_size": 5,
+        "pack_unit": "box",
         "lead_time_days": 14,
         "unit_cost": "3.2500",
         **overrides,
@@ -116,6 +123,15 @@ def test_every_catalog_route_needs_a_role_permission_and_the_tenant_mixin() -> N
         if route.name is None or not route.name.startswith("catalog:"):
             continue
         seen += 1
+        if route.name == "catalog:unit-list":
+            # reference data: a plain view, VIEW for GET, and no other method is routed
+            assert issubclass(view_class, TenantContextMixin)
+            assert [p.__name__ for p in view_class.permission_classes] == ["Can_view"]
+            assert view_class.http_method_names == APIView.http_method_names
+            assert {m for m in view_class.http_method_names if hasattr(view_class, m)} - {
+                "options"
+            } == {"get"}
+            continue
         assert issubclass(view_class, TenantContextMixin), route.name
         assert issubclass(view_class, CatalogViewSet), route.name
         assert [p.__name__ for p in view_class.permission_classes] == ["Can_view"], route.name
@@ -126,7 +142,7 @@ def test_every_catalog_route_needs_a_role_permission_and_the_tenant_mixin() -> N
             ("POST", "Can_edit_data"),
             ("PUT", "Can_edit_data"),
             ("PATCH", "Can_edit_data"),
-            ("DELETE", "Can_edit_data"),
+            ("DELETE", "Can_edit_data"),  # permission first; the route itself answers 405
         ):
             view = view_class()
             view.request = Request(RequestFactory().generic(method, "/"))
@@ -134,7 +150,7 @@ def test_every_catalog_route_needs_a_role_permission_and_the_tenant_mixin() -> N
                 route.name,
                 method,
             )
-    assert seen == 7  # item, supplier, supplier part: list + detail each, plus location list
+    assert seen == 8  # item, supplier, supplier part: list + detail each, location list, units
 
 
 @pytest.mark.parametrize("role", [r.value for r in Role])
@@ -164,7 +180,8 @@ def test_roles_for_suppliers_parts_and_locations(world: World, role: str) -> Non
     assert c.get(url("location-list")).status_code == 200
     created = c.post(url("supplier-list"), {"name": "New"}, format="json")
     deleted = c.delete(url("supplierpart-detail", pk=part.pk))
-    assert (created.status_code, deleted.status_code) == ((201, 204) if can_write else (403, 403))
+    # nobody deletes a supplier part: viewers are refused first, writers get 405
+    assert (created.status_code, deleted.status_code) == ((201, 405) if can_write else (403, 403))
 
 
 def test_anonymous_and_outsiders_are_refused_on_every_method(world: World) -> None:
@@ -192,7 +209,14 @@ def test_create_item_returns_201_and_records_one_audit_event(world: World) -> No
     response = c.post(url("item-list"), ITEM, format="json")
     assert response.status_code == 201
     data = body(response)
-    assert data == {"id": data["id"], "pack_size": 1, "is_active": True, **ITEM}
+    assert data == {
+        "id": data["id"],
+        "net_content_quantity": None,
+        "net_content_unit": None,
+        "net_content_label": None,
+        "is_active": True,
+        **ITEM,
+    }
     created = events(world.a.tenant, "item.created")
     assert event_count(world.a.tenant) == before + 1 and len(created) == 1
     event = created[0]
@@ -216,19 +240,106 @@ def test_the_tenant_comes_from_the_caller_never_from_the_body(world: World) -> N
 @pytest.mark.parametrize(
     ("overrides", "field", "code"),
     [
-        ({"pack_size": 0}, "pack_size", "min_value"),
-        ({"pack_size": -1}, "pack_size", "min_value"),
-        ({"pack_size": 2_147_483_648}, "pack_size", "max_value"),
-        ({"pack_size": "3"}, "pack_size", "invalid"),
-        ({"pack_size": 3.0}, "pack_size", "invalid"),
-        ({"pack_size": True}, "pack_size", "invalid"),
         ({"sku": ""}, "sku", "blank"),
         ({"sku": " A-1"}, "sku", "whitespace"),
         ({"name": "x "}, "name", "whitespace"),
         ({"name": "   "}, "name", "whitespace"),
         ({"sku": "x" * 101}, "sku", "max_length"),
         ({"name": "x" * 201}, "name", "max_length"),
-        ({"unit_of_measure": "x" * 21}, "unit_of_measure", "max_length"),
+        ({"stock_unit": "kilo"}, "stock_unit", "invalid_choice"),
+        ({"stock_unit": "KG"}, "stock_unit", "invalid_choice"),
+        ({"stock_unit": "Kg"}, "stock_unit", "invalid_choice"),
+        ({"stock_unit": " kg"}, "stock_unit", "invalid_choice"),
+        ({"stock_unit": ""}, "stock_unit", "invalid_choice"),
+        ({"stock_unit": "x" * 21}, "stock_unit", "invalid_choice"),
+        ({"stock_unit": 1}, "stock_unit", "invalid_type"),
+        ({"stock_unit": True}, "stock_unit", "invalid_type"),
+        ({"stock_unit": None}, "stock_unit", "null"),
+        ({"unit_of_measure": "ea"}, "unit_of_measure", "unknown_field"),
+        ({"pack_size": 3}, "pack_size", "unknown_field"),
+        ({"net_content_quantity": "5"}, "net_content_unit", "net_content_incomplete"),
+        ({"net_content_unit": "lb"}, "net_content_quantity", "net_content_incomplete"),
+        (
+            {"net_content_quantity": None, "net_content_unit": "lb"},
+            "net_content_quantity",
+            "net_content_incomplete",
+        ),
+        (
+            {"net_content_quantity": "5", "net_content_unit": "box"},
+            "net_content_unit",
+            "invalid_choice",
+        ),
+        (
+            {"net_content_quantity": "5", "net_content_unit": "unit"},
+            "net_content_unit",
+            "invalid_choice",
+        ),
+        (
+            {"net_content_quantity": "5", "net_content_unit": "LB"},
+            "net_content_unit",
+            "invalid_choice",
+        ),
+        ({"net_content_quantity": "5", "net_content_unit": 5}, "net_content_unit", "invalid_type"),
+        (
+            {"net_content_quantity": "0", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "min_value",
+        ),
+        (
+            {"net_content_quantity": "-1", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "min_value",
+        ),
+        (
+            {"net_content_quantity": "-0", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "negative_zero",
+        ),
+        (
+            {"net_content_quantity": 5.5, "net_content_unit": "lb"},
+            "net_content_quantity",
+            "float_not_allowed",
+        ),
+        (
+            {"net_content_quantity": True, "net_content_unit": "lb"},
+            "net_content_quantity",
+            "float_not_allowed",
+        ),
+        (
+            {"net_content_quantity": "1.2345", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "max_decimal_places",
+        ),
+        (
+            {"net_content_quantity": "1" * 10, "net_content_unit": "lb"},
+            "net_content_quantity",
+            "max_whole_digits",
+        ),
+        (
+            {"net_content_quantity": "1e2", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "invalid",
+        ),
+        (
+            {"net_content_quantity": "NaN", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "invalid",
+        ),
+        (
+            {"net_content_quantity": " 5", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "invalid",
+        ),
+        (
+            {"net_content_quantity": "+5", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "invalid",
+        ),
+        (
+            {"net_content_quantity": "\u0665", "net_content_unit": "lb"},
+            "net_content_quantity",
+            "invalid",
+        ),
         ({"sku": None}, "sku", "null"),
         ({"is_active": "yes"}, "is_active", "invalid"),
         ({"is_active": 1}, "is_active", "invalid"),
@@ -258,16 +369,16 @@ def test_item_validation_errors_are_400_with_field_codes(
         assert Item.objects.filter(sku__in=["A-1", " A-1"]).count() == 0
 
 
-def test_item_required_fields_and_pack_size_default(world: World) -> None:
+def test_item_required_fields_and_net_content_is_optional(world: World) -> None:
     response = client(world.a).post(url("item-list"), {}, format="json")
     errors = body(response)["errors"]
     assert {k: v[0]["code"] for k, v in errors.items()} == {
         "sku": "required",
         "name": "required",
-        "unit_of_measure": "required",
+        "stock_unit": "required",
     }
     ok = client(world.a).post(url("item-list"), ITEM, format="json")
-    assert body(ok)["pack_size"] == 1
+    assert body(ok)["net_content_quantity"] is None and body(ok)["net_content_unit"] is None
 
 
 def test_body_must_be_a_json_object(world: World) -> None:
@@ -285,6 +396,14 @@ def test_body_must_be_a_json_object(world: World) -> None:
     [
         ({"moq": 0}, "moq", "min_value"),
         ({"pack_size": 0}, "pack_size", "min_value"),
+        ({"pack_unit": "kg"}, "pack_unit", "invalid_choice"),  # weight is not a packaging unit
+        ({"pack_unit": "unit"}, "pack_unit", "invalid_choice"),
+        ({"pack_unit": "dozen"}, "pack_unit", "invalid_choice"),
+        ({"pack_unit": "BOX"}, "pack_unit", "invalid_choice"),
+        ({"pack_unit": ""}, "pack_unit", "invalid_choice"),
+        ({"pack_unit": 3}, "pack_unit", "invalid_type"),
+        ({"pack_unit": None}, "pack_unit", "null"),
+        ({"is_active": "yes"}, "is_active", "invalid"),
         ({"lead_time_days": -1}, "lead_time_days", "min_value"),
         ({"unit_cost": "-0.01"}, "unit_cost", "min_value"),
         ({"unit_cost": -1}, "unit_cost", "min_value"),
@@ -561,14 +680,16 @@ def test_an_update_that_changes_nothing_writes_no_event(world: World) -> None:
 def test_update_records_exactly_the_changed_fields(world: World) -> None:
     assert world.a.item is not None
     response = client(world.a, "buyer").patch(
-        url("item-detail", pk=world.a.item.pk), {"name": "Renamed", "pack_size": 12}, format="json"
+        url("item-detail", pk=world.a.item.pk),
+        {"name": "Renamed", "stock_unit": "bag"},
+        format="json",
     )
     assert response.status_code == 200
     (event,) = events(world.a.tenant, "item.updated")
     assert event.actor_id == world.a.users["buyer"].pk
     assert event.payload["changes"] == {
         "name": {"old": world.a.item.name, "new": "Renamed"},
-        "pack_size": {"old": 1, "new": 12},
+        "stock_unit": {"old": "unit", "new": "bag"},
     }
 
 
@@ -584,7 +705,12 @@ def test_supplier_and_item_of_a_part_cannot_change_but_the_numbers_can(world: Wo
     same = c.put(detail, part_body(supplier, item, moq=4), format="json")
     assert same.status_code == 200 and body(same)["moq"] == 4
     (event,) = events(world.a.tenant, "supplierpart.updated")
-    assert set(event.payload["changes"]) == {"moq", "pack_size", "lead_time_days", "unit_cost"}
+    assert set(event.payload["changes"]) == {
+        "moq",
+        "pack_size",
+        "lead_time_days",
+        "unit_cost",
+    }
     assert event.payload["changes"]["unit_cost"] == {"old": "1.5000", "new": "3.2500"}
 
 
@@ -597,27 +723,19 @@ def test_cross_tenant_write_attempts_change_nothing_and_audit_nothing(world: Wor
     assert c.put(detail, ITEM, format="json").status_code == 404
     assert c.delete(detail).status_code == 405
     part = mk_part(world.b.tenant, foreign_supplier, foreign_item)
-    assert c.delete(url("supplierpart-detail", pk=part.pk)).status_code == 404
+    assert c.delete(url("supplierpart-detail", pk=part.pk)).status_code == 405
+    assert (
+        c.patch(
+            url("supplierpart-detail", pk=part.pk), {"is_active": False}, format="json"
+        ).status_code
+        == 404
+    )
     assert (event_count(world.a.tenant), event_count(world.b.tenant)) == before
     with tenant_context(world.b.tenant):
         assert SupplierPart.objects.filter(pk=part.pk).exists()
 
 
-# ---- supplier part delete and in_use ----------------------------------------------------------
-
-
-def test_a_supplier_part_can_be_deleted_with_one_audit_event(world: World) -> None:
-    supplier, item = a_pair(world)
-    part = mk_part(world.a.tenant, supplier, item)
-    response = client(world.a, "buyer").delete(url("supplierpart-detail", pk=part.pk))
-    assert response.status_code == 204 and response.content == b""
-    (event,) = events(world.a.tenant, "supplierpart.deleted")
-    assert event.target_id == str(part.pk)
-    assert event.payload["before"]["moq"] == 1 and event.payload["before"]["unit_cost"] == "1.5000"
-    with tenant_context(world.a.tenant):
-        assert not SupplierPart.objects.filter(pk=part.pk).exists()
-        assert Item.objects.filter(pk=item.pk).exists()  # only the part goes
-    assert client(world.a).get(url("supplierpart-detail", pk=part.pk)).status_code == 404
+# ---- supplier parts are deactivated, never deleted ---------------------------------------------
 
 
 def _purchase_for(side: Side, part: SupplierPart) -> Purchase:
@@ -635,25 +753,145 @@ def _purchase_for(side: Side, part: SupplierPart) -> Purchase:
         return purchase
 
 
-def test_a_supplier_part_used_by_a_purchase_is_409_in_use_not_500(world: World) -> None:
+@pytest.mark.parametrize("role", [r.value for r in Role])
+def test_a_supplier_part_cannot_be_deleted_by_anyone(world: World, role: str) -> None:
+    supplier, item = a_pair(world)
+    part = mk_part(world.a.tenant, supplier, item)
+    before = event_count(world.a.tenant)
+    response = client(world.a, role).delete(url("supplierpart-detail", pk=part.pk))
+    assert response.status_code == (405 if role in ("admin", "buyer") else 403)
+    if response.status_code == 405:
+        assert body(response)["code"] == "method_not_allowed"
+    with tenant_context(world.a.tenant):
+        assert SupplierPart.objects.filter(pk=part.pk).exists()
+    assert event_count(world.a.tenant) == before
+    assert events(world.a.tenant, "supplierpart.deleted") == []
+
+
+def test_deactivate_and_reactivate_a_supplier_part_with_purchases(world: World) -> None:
     supplier, item = a_pair(world)
     part = mk_part(world.a.tenant, supplier, item)
     _purchase_for(world.a, part)
-    before = event_count(world.a.tenant)
-    response = client(world.a).delete(url("supplierpart-detail", pk=part.pk))
-    assert response.status_code == 409
-    data = body(response)
-    assert data["code"] == "in_use" and data["detail"] and set(data) == {"code", "detail"}
+    c = client(world.a, "buyer")
+    detail = url("supplierpart-detail", pk=part.pk)
+    assert body(c.get(detail))["is_active"] is True
+    off = c.patch(detail, {"is_active": False}, format="json")
+    assert off.status_code == 200 and body(off)["is_active"] is False
+    (event,) = events(world.a.tenant, "supplierpart.updated")
+    assert event.actor_id == world.a.users["buyer"].pk
+    assert event.payload == {"changes": {"is_active": {"old": True, "new": False}}}
+    assert c.get(url("supplierpart-list") + "?is_active=false").json()["count"] == 1
+    assert c.get(url("supplierpart-list") + "?is_active=true").json()["count"] == 0
+    on = c.patch(detail, {"is_active": True}, format="json")
+    assert on.status_code == 200 and body(on)["is_active"] is True
+    assert len(events(world.a.tenant, "supplierpart.updated")) == 2
     with tenant_context(world.a.tenant):
-        assert SupplierPart.objects.filter(pk=part.pk).exists()
-    assert event_count(world.a.tenant) == before  # the refusal rolled the audit event back
-    assert events(world.a.tenant, "supplierpart.deleted") == []
+        assert SupplierPart.objects.get(pk=part.pk).purchases.count() == 1  # still referenced
+
+
+# ---- parts need an active item and supplier (owner decisions 2026-12-23) ---------------------
+
+
+def _deactivate(side: Side, model: Any, pk: int) -> None:
+    with tenant_context(side.tenant):
+        model.objects.filter(pk=pk).update(is_active=False)
+
+
+@pytest.mark.parametrize(
+    ("which", "field", "code", "es_word"),
+    [
+        ("item", "item", "item_inactive", "artículo"),
+        ("supplier", "supplier", "supplier_inactive", "proveedor"),
+    ],
+)
+def test_a_new_supplier_part_on_an_inactive_item_or_supplier_is_refused(
+    world: World, which: str, field: str, code: str, es_word: str
+) -> None:
+    supplier, item = a_pair(world)
+    _deactivate(
+        world.a, Item if which == "item" else Supplier, (item if which == "item" else supplier).pk
+    )
+    before = event_count(world.a.tenant)
+    c = client(world.a)
+    response = c.post(url("supplierpart-list"), part_body(supplier, item), format="json", **ES)
+    error = body(response)["errors"][field][0]
+    assert response.status_code == 400 and error["code"] == code
+    assert "inactivo" in error["message"] and es_word in error["message"]
+    en = body(c.post(url("supplierpart-list"), part_body(supplier, item), format="json", **EN))
+    assert "new supplier parts cannot use it" in en["errors"][field][0]["message"]
+    assert event_count(world.a.tenant) == before
+    with tenant_context(world.a.tenant):
+        assert SupplierPart.objects.count() == 0
+
+
+def test_both_inactive_reports_both_and_another_tenant_is_unaffected(world: World) -> None:
+    supplier, item = a_pair(world)
+    _deactivate(world.a, Item, item.pk)
+    _deactivate(world.a, Supplier, supplier.pk)
+    errors = body(
+        client(world.a).post(url("supplierpart-list"), part_body(supplier, item), format="json")
+    )["errors"]
+    assert errors["item"][0]["code"] == "item_inactive"
+    assert errors["supplier"][0]["code"] == "supplier_inactive"
+    b_supplier, b_item = b_pair(world)
+    assert (
+        client(world.b)
+        .post(url("supplierpart-list"), part_body(b_supplier, b_item), format="json")
+        .status_code
+        == 201
+    )
+
+
+def test_an_existing_part_on_an_inactive_parent_can_still_be_edited_and_deactivated(
+    world: World,
+) -> None:
+    supplier, item = a_pair(world)
+    part = mk_part(world.a.tenant, supplier, item)
+    _deactivate(world.a, Item, item.pk)
+    _deactivate(world.a, Supplier, supplier.pk)
+    c = client(world.a)
+    detail = url("supplierpart-detail", pk=part.pk)
+    edited = c.patch(detail, {"unit_cost": "9.0000", "lead_time_days": 3}, format="json")
+    assert edited.status_code == 200 and body(edited)["unit_cost"] == "9.0000"
+    assert c.patch(detail, {"is_active": False}, format="json").status_code == 200
+    again = c.put(detail, part_body(supplier, item, moq=2, is_active=False), format="json")
+    assert again.status_code == 200  # a full PUT that keeps it inactive is not a reactivation
+
+
+@pytest.mark.parametrize("which", ["item", "supplier"])
+def test_reactivating_a_part_whose_item_or_supplier_is_inactive_is_refused(
+    world: World, which: str
+) -> None:
+    supplier, item = a_pair(world)
+    part = mk_part(world.a.tenant, supplier, item, is_active=False)
+    _deactivate(
+        world.a, Item if which == "item" else Supplier, (item if which == "item" else supplier).pk
+    )
+    before = event_count(world.a.tenant)
+    response = client(world.a).patch(
+        url("supplierpart-detail", pk=part.pk), {"is_active": True}, format="json", **ES
+    )
+    error = body(response)["errors"]["is_active"][0]
+    assert response.status_code == 400 and error["code"] == f"{which}_inactive"
+    assert "reactivar" in error["message"]
+    assert event_count(world.a.tenant) == before
+    with tenant_context(world.a.tenant):
+        assert SupplierPart.objects.get(pk=part.pk).is_active is False
+
+
+def test_reactivating_works_once_the_parents_are_active(world: World) -> None:
+    supplier, item = a_pair(world)
+    part = mk_part(world.a.tenant, supplier, item, is_active=False)
+    response = client(world.a).patch(
+        url("supplierpart-detail", pk=part.pk), {"is_active": True}, format="json"
+    )
+    assert response.status_code == 200 and body(response)["is_active"] is True
 
 
 # ---- audit atomicity --------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("operation", ["create", "update", "delete"])
+@pytest.mark.parametrize("operation", ["create", "update"])
 def test_if_the_audit_event_fails_the_mutation_does_not_happen(
     world: World, monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
@@ -665,23 +903,27 @@ def test_if_the_audit_event_fails_the_mutation_does_not_happen(
     def fail(**kwargs: Any) -> None:
         raise RuntimeError("audit down")
 
-    for name in ("record_created", "record_updated", "record_deleted"):
+    for name in ("record_created", "record_updated"):
         monkeypatch.setattr(views, name, fail)
     c = client(world.a)
     with pytest.raises(RuntimeError, match="audit down"):
         if operation == "create":
             c.post(url("item-list"), ITEM, format="json")
-        elif operation == "update":
-            c.patch(url("supplierpart-detail", pk=part.pk), {"moq": 9}, format="json")
         else:
-            c.delete(url("supplierpart-detail", pk=part.pk))
+            c.patch(url("supplierpart-detail", pk=part.pk), {"moq": 9}, format="json")
     with tenant_context(world.a.tenant):
         assert not Item.objects.filter(sku="A-1").exists()
         assert SupplierPart.objects.get(pk=part.pk).moq == 1
 
 
 def test_audit_payloads_stay_under_the_cap_with_maximum_length_values(world: World) -> None:
-    payload = {"sku": "s" * 100, "name": "n" * 200, "unit_of_measure": "u" * 20}
+    payload = {
+        "sku": "s" * 100,
+        "name": "n" * 200,
+        "stock_unit": "unit",
+        "net_content_quantity": "999999999.999",
+        "net_content_unit": "fl_oz",
+    }
     assert client(world.a).post(url("item-list"), payload, format="json").status_code == 201
     assert len(events(world.a.tenant, "item.created")) == 1
 
@@ -732,9 +974,9 @@ def test_an_empty_list_is_page_one_with_no_results(world: World) -> None:
 
 
 def test_ordering_is_stable_across_pages_even_with_equal_sort_keys(world: World) -> None:
-    seed_items(world.a.tenant, 20, unit_of_measure="same")
+    seed_items(world.a.tenant, 20, stock_unit="bag")
     c = client(world.a)
-    for ordering in ("unit_of_measure", "-unit_of_measure", "pack_size", "-is_active", ""):
+    for ordering in ("stock_unit", "-stock_unit", "-is_active", ""):
         seen: list[int] = []
         page = 1
         while True:
@@ -1003,16 +1245,16 @@ def test_error_details_are_translated(
     assert body(c.get(path, params, **EN))["detail"] == en_text
 
 
-def test_in_use_and_field_errors_are_translated(world: World) -> None:
+def test_unit_and_field_errors_are_translated(world: World) -> None:
     supplier, item = a_pair(world)
-    part = mk_part(world.a.tenant, supplier, item)
-    _purchase_for(world.a, part)
     c = client(world.a)
-    in_use = body(c.delete(url("supplierpart-detail", pk=part.pk), **ES))
-    assert in_use == {
-        "code": "in_use",
-        "detail": "Este objeto lo usan otros registros y no se puede eliminar.",
-    }
+    bad_unit = body(c.post(url("item-list"), {**ITEM, "stock_unit": "kilo"}, format="json", **ES))
+    assert bad_unit["errors"]["stock_unit"][0]["code"] == "invalid_choice"
+    assert (
+        "Esta no es una unidad permitida. Códigos permitidos: g, kg"
+        in (bad_unit["errors"]["stock_unit"][0]["message"])
+    )
+    assert "kilo" not in bad_unit["errors"]["stock_unit"][0]["message"]  # never echoed
     unknown = body(c.post(url("item-list"), {**ITEM, "x": 1}, format="json", **ES))
     assert unknown["errors"]["x"][0]["message"] == "Campo desconocido."
     unknown_en = body(c.post(url("item-list"), {**ITEM, "x": 1}, format="json", **EN))
@@ -1041,7 +1283,7 @@ def test_no_user_facing_string_is_missing_from_either_catalogue() -> None:
     import ast
     from pathlib import Path
 
-    from tests.i18n_tools import LOCALE_DIR, parse_po
+    from tests.i18n_tools import LOCALE_DIR, is_translated, parse_po
 
     root = Path(__file__).resolve().parent.parent / "catalog"
     literals: set[str] = set()
@@ -1057,11 +1299,11 @@ def test_no_user_facing_string_is_missing_from_either_catalogue() -> None:
     assert len(literals) >= 19
     for lang in ("en", "es"):
         po = parse_po((LOCALE_DIR / lang / "LC_MESSAGES" / "django.po").read_text("utf-8"))
-        assert [s for s in sorted(literals) if not po.get(s)] == [], lang
+        assert [s for s in sorted(literals) if not is_translated(po.get(s))] == [], lang
 
 
 def test_unicode_letters_and_accents_are_still_accepted(world: World) -> None:
-    payload = {"sku": "ÑU-1", "name": "Tornillo ñandú 螺丝", "unit_of_measure": "ud"}
+    payload = {"sku": "ÑU-1", "name": "Tornillo ñandú 螺丝", "stock_unit": "unit"}
     assert client(world.a).post(url("item-list"), payload, format="json").status_code == 201
 
 
