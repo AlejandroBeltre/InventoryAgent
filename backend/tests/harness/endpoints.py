@@ -19,6 +19,7 @@ from tenants.context import tenant_context
 from tenants.models import Tenant
 
 from core.health import health
+from core.schema_view import ApiSchemaView
 
 from .registry import Allowlist, Endpoint, Registry
 
@@ -30,6 +31,13 @@ ALLOWLIST.allow(
     "Liveness/readiness probe for the platform. Returns only dependency up/down, "
     "touches no tenant data, and must work without authentication.",
     view=health,
+)
+ALLOWLIST.allow(
+    "api-schema",
+    "S2-25 OpenAPI schema: a static description of the API generated from code, identical for "
+    "every tenant; reads and writes no tenant-owned model. Off unless API_SCHEMA_ENABLED, and "
+    "then only for an authenticated member of a tenant; covered by tests/test_openapi_schema.py.",
+    view=ApiSchemaView,
 )
 
 # S2-01: the authentication endpoints. None of them reads or writes a tenant-owned model, so

@@ -24,6 +24,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.utils import extend_schema
 from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.request import Request
@@ -36,6 +37,16 @@ from .authentication import MfaEnrolAuthentication
 from .errors import error_response
 from .models import MfaChallenge, User
 from .permissions import TenantRequired
+from .schema import (
+    MfaDisableResponseSerializer,
+    MfaEnrolBeginResponseSerializer,
+    MfaEnrolConfirmResponseSerializer,
+    MfaRecoveryCodesSerializer,
+    MfaStatusSerializer,
+    MfaStepUpResponseSerializer,
+    TokenWithUserSerializer,
+    error,
+)
 from .serializers import (
     MfaCodeSerializer,
     MfaEnrolBeginSerializer,
@@ -128,6 +139,16 @@ class MfaVerifyView(TenantAPIView):
     authentication_classes: list[Any] = []
     permission_classes = [AllowAny]
 
+    @extend_schema(
+        request=MfaVerifySerializer,
+        responses={
+            200: TokenWithUserSerializer,
+            400: error("invalid_request."),
+            401: error("mfa_challenge_expired, mfa_challenge_invalid or invalid_mfa_code."),
+            403: error("origin_not_allowed."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
     def post(self, request: Request) -> Response:
         if not _origin_allowed(request):
             return origin_refused()
@@ -178,6 +199,18 @@ class MfaEnrolBeginView(TenantAPIView):
 
     authentication_classes = [MfaEnrolAuthentication]
 
+    @extend_schema(
+        request=MfaEnrolBeginSerializer,
+        responses={
+            200: MfaEnrolBeginResponseSerializer,
+            400: error(
+                "invalid_request (password required with an access token) or "
+                "current_password_incorrect."
+            ),
+            409: error("mfa_already_enabled."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
     def post(self, request: Request) -> Response:
         user = request.user
         assert isinstance(user, User)  # noqa: S101
@@ -239,6 +272,16 @@ class MfaEnrolConfirmView(TenantAPIView):
 
     authentication_classes = [MfaEnrolAuthentication]
 
+    @extend_schema(
+        request=MfaEnrolConfirmSerializer,
+        responses={
+            200: MfaEnrolConfirmResponseSerializer,
+            400: error("invalid_request or invalid_mfa_code."),
+            401: error("token_invalid, token_expired, or an expired or invalid challenge."),
+            409: error("mfa_already_enabled or mfa_no_pending_enrolment."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
     def post(self, request: Request) -> Response:
         user = request.user
         assert isinstance(user, User)  # noqa: S101
@@ -293,6 +336,7 @@ class MfaEnrolConfirmView(TenantAPIView):
 class MfaStatusView(TenantAPIView):
     """Where the caller stands: enabled, pending, required by policy, step-up freshness."""
 
+    @extend_schema(responses={200: MfaStatusSerializer})
     def get(self, request: Request) -> Response:
         user = request.user
         assert isinstance(user, User)  # noqa: S101
@@ -319,6 +363,15 @@ class MfaStatusView(TenantAPIView):
 class MfaStepUpView(TenantAPIView):
     """Prove MFA now (a TOTP or recovery code): stamps this login so `step_up_required` passes."""
 
+    @extend_schema(
+        request=MfaCodeSerializer,
+        responses={
+            200: MfaStepUpResponseSerializer,
+            400: error("invalid_request or invalid_mfa_code."),
+            409: error("mfa_not_enabled."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
     def post(self, request: Request) -> Response:
         user = request.user
         assert isinstance(user, User)  # noqa: S101
@@ -359,6 +412,14 @@ class MfaRecoveryCodesRegenerateView(TenantAPIView):
 
     permission_classes = [TenantRequired, FreshMfa]
 
+    @extend_schema(
+        request=None,
+        responses={
+            200: MfaRecoveryCodesSerializer,
+            403: error("step_up_required or no_active_tenant."),
+            409: error("mfa_not_enabled."),
+        },
+    )
     def post(self, request: Request) -> Response:
         user = request.user
         assert isinstance(user, User)  # noqa: S101
@@ -374,6 +435,14 @@ class MfaRecoveryCodesRegenerateView(TenantAPIView):
 class MfaDisableView(TenantAPIView):
     """Turn MFA off. Needs a fresh MFA proof, and is refused where policy requires MFA."""
 
+    @extend_schema(
+        request=None,
+        responses={
+            200: MfaDisableResponseSerializer,
+            403: error("step_up_required, mfa_required_by_policy or no_active_tenant."),
+            409: error("mfa_not_enabled."),
+        },
+    )
     @step_up_required()
     def post(self, request: Request) -> Response:
         user = request.user
