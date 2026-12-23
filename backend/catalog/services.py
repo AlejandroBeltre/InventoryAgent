@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils.translation import gettext_lazy as _
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
-from .models import Location
+from .models import Item, Location, Supplier
 
 DEFAULT_LOCATION_CODE = "MAIN"
 DEFAULT_LOCATION_NAME = "Main"
@@ -23,3 +26,44 @@ def ensure_default_location(tenant: Tenant) -> Location:
             code=DEFAULT_LOCATION_CODE, name=DEFAULT_LOCATION_NAME, is_default=True
         )
         return created
+
+
+def check_part_parents_active(item_id: int, supplier_id: int, *, reactivating: bool) -> None:
+    """A supplier part may be created, or reactivated, only while its item and supplier are
+    active (owner decision 2026-12-23). Edits of an existing part (cost, lead time,
+    deactivation) are not checked. The item and the supplier of a part never change.
+
+    Locks the item, then the supplier (no-key row locks, so child inserts are not
+    blocked; see accounts/locking.py. Inside the caller's transaction, so a
+    deactivation that races this call either commits first and is seen here, or waits until the
+    part is stored). A part update already holds its own part row first, which is the same order
+    purchases use (part, item, supplier). Raises django ValidationError, codes `item_inactive`
+    and `supplier_inactive`, keyed by the field the client sent.
+    """
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("check_part_parents_active needs an open transaction")
+    errors: dict[str, ValidationError] = {}
+    item = Item.objects.select_for_update(no_key=True, of=("self",)).filter(pk=item_id).first()
+    supplier = (
+        Supplier.objects.select_for_update(no_key=True, of=("self",)).filter(pk=supplier_id).first()
+    )
+    if item is not None and not item.is_active:
+        message = (
+            _("This item is inactive: its supplier parts cannot be reactivated.")
+            if reactivating
+            else _("This item is inactive: new supplier parts cannot use it.")
+        )
+        errors["is_active" if reactivating else "item"] = ValidationError(
+            message, code="item_inactive"
+        )
+    if supplier is not None and not supplier.is_active and "is_active" not in errors:
+        message = (
+            _("This supplier is inactive: its supplier parts cannot be reactivated.")
+            if reactivating
+            else _("This supplier is inactive: new supplier parts cannot use it.")
+        )
+        errors["is_active" if reactivating else "supplier"] = ValidationError(
+            message, code="supplier_inactive"
+        )
+    if errors:
+        raise ValidationError(errors)

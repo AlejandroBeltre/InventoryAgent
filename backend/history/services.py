@@ -14,8 +14,10 @@ from __future__ import annotations
 
 from typing import Any
 
-from catalog.models import Location
-from django.db import models
+from catalog.models import Item, Location, Supplier, SupplierPart
+from django.core.exceptions import ValidationError
+from django.db import models, transaction
+from django.utils.translation import gettext_lazy as _
 from tenants.context import get_current_tenant
 from tenants.models import TenantOwnedModel
 
@@ -61,6 +63,78 @@ def resolve_location(location: Location | None, use_default_location: bool) -> L
     return location
 
 
+def check_purchase_references(
+    purchase: Any,
+    *,
+    previous_item_id: int | None = None,
+    previous_part_id: int | None = None,
+    previous_supplier_id: int | None = None,
+) -> None:
+    """New purchases may not use an inactive item, supplier part or supplier (owner, 2026-12-23).
+
+    The rule is about NEW references only: `previous_*` are the item, supplier part and supplier
+    the row already had (None for a create). An unchanged reference is not checked, so a
+    purchase whose item was deactivated later can still be edited (received date, quantity).
+    The supplier is also checked when the supplier part is new, because that part's supplier is
+    the purchase's supplier.
+
+    Race: the related rows are read with a no-key row lock (select_for_update with
+    no_key=True: it must not conflict with the key-share lock that a child insert, such as
+    a sale or a stock record of the item, takes; see accounts/locking.py), inside the caller's
+    transaction, always in the order supplier part, item, supplier (the catalog checks for a new
+    supplier part use item, supplier, and a part update already holds its own part first, so the
+    order is the same everywhere). Deactivation (an update through the catalog API) takes the
+    same row lock before it writes and holds one catalog row, so one of the two goes first.
+    Either the deactivation commits first and the purchase sees is_active=false and is refused,
+    or the purchase holds the lock, the deactivation waits, and the purchase is already stored.
+    The check needs an open transaction, so a caller outside one fails loudly.
+    Raises django ValidationError with codes `supplier_part_inactive`, `item_inactive` and
+    `supplier_inactive`.
+    """
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("check_purchase_references needs an open transaction")
+    errors: dict[str, ValidationError] = {}
+    new_part = (
+        purchase.supplier_part_id is not None and purchase.supplier_part_id != previous_part_id
+    )
+    if new_part:
+        part = (
+            SupplierPart.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk=purchase.supplier_part_id)
+            .first()
+        )
+        if part is not None and not part.is_active:
+            errors["supplier_part"] = ValidationError(
+                _("This supplier part is inactive: new purchases cannot use it."),
+                code="supplier_part_inactive",
+            )
+    if purchase.item_id is not None and purchase.item_id != previous_item_id:
+        item = (
+            Item.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk=purchase.item_id)
+            .first()
+        )
+        if item is not None and not item.is_active:
+            errors["item"] = ValidationError(
+                _("This item is inactive: new purchases cannot use it."), code="item_inactive"
+            )
+    if purchase.supplier_id is not None and (
+        purchase.supplier_id != previous_supplier_id or new_part
+    ):
+        supplier = (
+            Supplier.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk=purchase.supplier_id)
+            .first()
+        )
+        if supplier is not None and not supplier.is_active:
+            errors["supplier"] = ValidationError(
+                _("This supplier is inactive: new purchases cannot use it."),
+                code="supplier_inactive",
+            )
+    if errors:
+        raise ValidationError(errors)
+
+
 def validate_record(obj: models.Model) -> None:
     """Run every model rule (validators, clean(), constraints, uniqueness). Raises
     django.core.exceptions.ValidationError. Shared by create, update and the import.
@@ -71,6 +145,11 @@ def validate_record(obj: models.Model) -> None:
     if isinstance(obj, TenantOwnedModel) and obj.tenant_id is None:
         obj.tenant_id = get_current_tenant().pk
     obj.full_clean(validate_unique=True, validate_constraints=True)
+    # Imported late: history.models imports the catalog, and this module is imported by it.
+    from .models import Purchase
+
+    if isinstance(obj, Purchase) and obj._state.adding:
+        check_purchase_references(obj)  # a new row: every reference is new
 
 
 def create_record[M: models.Model](

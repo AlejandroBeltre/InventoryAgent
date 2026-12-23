@@ -9,9 +9,16 @@ from __future__ import annotations
 
 from decimal import Decimal
 
+from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
+from django.utils.translation import gettext_lazy as _
 from tenants.models import TenantOwnedModel
+
+from .units import ALL_CODES, NET_CONTENT_CODES, PACKAGING_CODES, choices_of
+
+NET_CONTENT_MAX_DIGITS = 12
+NET_CONTENT_DECIMAL_PLACES = 3
 
 
 class Location(TenantOwnedModel):
@@ -36,21 +43,63 @@ class Location(TenantOwnedModel):
 
 
 class Item(TenantOwnedModel):
-    """A stock-keeping unit."""
+    """A stock-keeping unit.
+
+    Three separate unit concepts (see catalog/units.py): `stock_unit` is how stock is counted and
+    ordered; `net_content_*` is what ONE stock unit contains (5 lb in a bag of rice), both set or
+    both empty; the supplier's pack lives on SupplierPart (`pack_size` and `pack_unit`).
+    """
 
     sku = models.CharField(max_length=100)
     name = models.CharField(max_length=200)
-    unit_of_measure = models.CharField(max_length=20)
-    pack_size = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    stock_unit = models.CharField(max_length=20, choices=choices_of(ALL_CODES))
+    net_content_quantity = models.DecimalField(
+        max_digits=NET_CONTENT_MAX_DIGITS,
+        decimal_places=NET_CONTENT_DECIMAL_PLACES,
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(Decimal("0.001"))],
+    )
+    # NULL (not "") is the explicit "no net content" state, paired with a NULL quantity by the
+    # both-or-neither CheckConstraint; the API shows null.
+    net_content_unit = models.CharField(  # noqa: DJ001
+        max_length=20, choices=choices_of(NET_CONTENT_CODES), null=True, blank=True
+    )
     is_active = models.BooleanField(default=True)
 
     class Meta(TenantOwnedModel.Meta):
         constraints = [
             models.UniqueConstraint(fields=["tenant", "sku"], name="uniq_item_tenant_sku"),
             models.CheckConstraint(
-                condition=models.Q(pack_size__gte=1), name="item_pack_size_gte_1"
+                condition=models.Q(stock_unit__in=ALL_CODES), name="item_stock_unit_valid"
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(net_content_quantity__isnull=True, net_content_unit__isnull=True)
+                    | models.Q(
+                        net_content_quantity__isnull=False,
+                        net_content_quantity__gt=0,
+                        net_content_unit__isnull=False,
+                        net_content_unit__in=NET_CONTENT_CODES,
+                    )
+                ),
+                name="item_net_content_both_or_neither",
             ),
         ]
+
+    def clean(self) -> None:
+        super().clean()
+        if (self.net_content_quantity is None) != (self.net_content_unit is None):
+            raise ValidationError(
+                {
+                    "net_content_quantity": _(
+                        "Net content needs both a quantity and a unit, or neither."
+                    ),
+                    "net_content_unit": _(
+                        "Net content needs both a quantity and a unit, or neither."
+                    ),
+                }
+            )
 
     def __str__(self) -> str:
         return self.sku
@@ -70,16 +119,22 @@ class Supplier(TenantOwnedModel):
 
 
 class SupplierPart(TenantOwnedModel):
-    """What a supplier sells for an item: MOQ, pack size, lead time and unit cost."""
+    """What a supplier sells for an item: MOQ, pack, lead time and unit cost.
+
+    `moq` and `pack_size` count STOCK UNITS of the item; `pack_unit` says what the supplier packs
+    them in: pack_size 10 with pack_unit box means "10 stock units per box".
+    """
 
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="parts")
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="supplier_parts")
     moq = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
     pack_size = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    pack_unit = models.CharField(max_length=20, choices=choices_of(PACKAGING_CODES))
     lead_time_days = models.PositiveIntegerField(validators=[MinValueValidator(0)])
     unit_cost = models.DecimalField(
         max_digits=14, decimal_places=4, validators=[MinValueValidator(Decimal("0"))]
     )
+    is_active = models.BooleanField(default=True)
 
     class Meta(TenantOwnedModel.Meta):
         constraints = [
@@ -89,6 +144,10 @@ class SupplierPart(TenantOwnedModel):
             models.CheckConstraint(condition=models.Q(moq__gte=1), name="supplierpart_moq_gte_1"),
             models.CheckConstraint(
                 condition=models.Q(pack_size__gte=1), name="supplierpart_pack_size_gte_1"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(pack_unit__in=PACKAGING_CODES),
+                name="supplierpart_pack_unit_packaging",
             ),
             models.CheckConstraint(
                 condition=models.Q(lead_time_days__gte=0), name="supplierpart_lead_time_gte_0"
