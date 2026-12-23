@@ -55,16 +55,23 @@ export const SESSION_ENDING_CODES: ReadonlySet<string> = new Set([
   "not_authenticated",
 ]);
 
-export function parseRetryAfter(header: string | null, body: Record<string, unknown>): number | null {
-  const fromBody = body["retry_after"];
-  if (typeof fromBody === "number" && Number.isFinite(fromBody) && fromBody >= 0) {
-    return Math.ceil(fromBody);
+/** The longest wait the UI will show or honour for Retry-After (S2-07 review F6). */
+export const MAX_RETRY_AFTER_SECONDS = 3600;
+
+function clampWait(seconds: unknown): number | null {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds < 0) {
+    return null; // NaN, infinite, negative: not a usable wait
   }
-  if (header !== null) {
-    const seconds = Number(header);
-    if (Number.isFinite(seconds) && seconds >= 0) {
-      return Math.ceil(seconds);
-    }
+  return Math.min(MAX_RETRY_AFTER_SECONDS, Math.ceil(seconds));
+}
+
+export function parseRetryAfter(header: string | null, body: Record<string, unknown>): number | null {
+  const fromBody = clampWait(body["retry_after"]);
+  if (fromBody !== null) {
+    return fromBody;
+  }
+  if (header !== null && header.trim() !== "") {
+    return clampWait(Number(header));
   }
   return null;
 }

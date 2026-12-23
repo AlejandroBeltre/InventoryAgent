@@ -1,9 +1,15 @@
 import type React from "react";
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef } from "react";
+
+/** Signals from other tabs are coalesced for this long, so a burst causes at most one check. */
+export const SIGNAL_DEBOUNCE_MS = 300;
 import { useTranslation } from "react-i18next";
 
 import * as authApi from "../api/auth";
-import { configureClient, refreshAccessToken } from "../api/client";
+import { configureClient, refreshAccessToken, withSessionLostSuppressed } from "../api/client";
+import type { CrossTabSignal } from "../api/crossTab";
+import { clearAccessSession, getAccessToken } from "../api/tokenStore";
+import { appReload } from "./appReload";
 import { setOnline } from "../api/connectivity";
 import { isApiError } from "../api/errors";
 import type { CurrentUser, PasswordChangeRequest } from "../api/types";
@@ -114,7 +120,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
   const boot = useCallback(async (): Promise<void> => {
     dispatch({ type: "booting" });
     try {
-      await refreshAccessToken(null);
+      // Quiet: a visitor with no session is not "session lost" and must not tell other tabs so (F4).
+      await withSessionLostSuppressed(() => refreshAccessToken(null));
       const user = await authApi.fetchMe();
       dispatch({ type: "signed_in", user });
     } catch (error) {
@@ -126,25 +133,108 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     }
   }, []);
 
+  const stateRef = useRef(state);
   useEffect(() => {
-    return configureClient({
+    stateRef.current = state;
+  }, [state]);
+  const verifying = useRef(false);
+
+  /**
+   * Ask the server who the cookie belongs to now. If it is not the user this tab shows, drop the
+   * tab's state and reload into the new identity; never keep acting as someone else (F1).
+   */
+  const verifyIdentity = useCallback(async (quiet: boolean): Promise<void> => {
+    const shown = stateRef.current.user;
+    if (shown === null || verifying.current) {
+      return;
+    }
+    verifying.current = true;
+    try {
+      const me = await (quiet ? withSessionLostSuppressed(() => authApi.fetchMe()) : authApi.fetchMe());
+      if (String(me.id) !== String(shown.id)) {
+        clearAccessSession();
+        appReload.run();
+        return;
+      }
+      dispatch({ type: "user_reloaded", user: me });
+    } catch {
+      /* a dead session was reported by the client; a network failure keeps what the tab shows */
+    } finally {
+      verifying.current = false;
+    }
+  }, []);
+
+  const handleSignals = useCallback(
+    async (signals: ReadonlySet<CrossTabSignal["kind"]>, reason: "logout" | "lost" | null): Promise<void> => {
+      const current = stateRef.current;
+      const signedIn = current.status === "active" || current.status === "no_tenant";
+      const ended = signals.has("session_ended");
+      if (!signedIn) {
+        if (signals.has("signed_in") && current.status !== "booting") {
+          void boot(); // another tab signed in: pick up that session
+        }
+        return;
+      }
+      if (ended || signals.has("signed_in")) {
+        try {
+          // Hint only: check through the cookie, quietly, under the Web Lock.
+          await withSessionLostSuppressed(() => refreshAccessToken(getAccessToken()));
+        } catch (error) {
+          if (isApiError(error) && error.status === 401) {
+            clearAccessSession();
+            dispatch(
+              reason === "logout"
+                ? { type: "anonymous", notice: { kind: "logged_out" } }
+                : { type: "session_lost", code: error.code },
+            );
+          }
+          return;
+        }
+      }
+      await verifyIdentity(true);
+    },
+    [boot, verifyIdentity],
+  );
+  const pendingReason = useRef<"logout" | "lost" | null>(null);
+  const pendingSignals = useRef<Set<CrossTabSignal["kind"]>>(new Set());
+  const signalTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const stop = configureClient({
       getLanguage: () => i18n.language,
       onSessionLost: (code) => {
         dispatch({ type: "session_lost", code });
       },
-      onRemoteSessionEnded: (reason, code) => {
-        if (reason === "logout") {
-          dispatch({ type: "anonymous", notice: { kind: "logged_out" } });
-        } else {
-          dispatch({ type: "session_lost", code: code ?? "token_expired" });
+      onRemoteSignal: (signal) => {
+        pendingSignals.current.add(signal.kind);
+        if (signal.kind === "session_ended") {
+          pendingReason.current = signal.reason;
         }
+        signalTimer.current ??= setTimeout(() => {
+          const batch = new Set(pendingSignals.current);
+          pendingSignals.current.clear();
+          signalTimer.current = null;
+          const reason = pendingReason.current;
+          pendingReason.current = null;
+          void handleSignals(batch, reason);
+        }, SIGNAL_DEBOUNCE_MS);
+      },
+      onRefreshed: () => {
+        void verifyIdentity(false);
       },
       onNoActiveTenant: () => {
         void reloadUser().catch(() => undefined);
       },
       onConnectivity: setOnline,
     });
-  }, [i18n, reloadUser]);
+    return () => {
+      stop();
+      if (signalTimer.current !== null) {
+        clearTimeout(signalTimer.current);
+        signalTimer.current = null;
+      }
+    };
+  }, [i18n, reloadUser, handleSignals, verifyIdentity]);
 
   useEffect(() => {
     if (!bootStarted.current) {

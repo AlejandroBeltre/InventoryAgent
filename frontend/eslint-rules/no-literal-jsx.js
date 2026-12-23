@@ -11,6 +11,25 @@
 const READ_ATTRIBUTES = new Set(["aria-label", "aria-description", "aria-roledescription", "title", "placeholder", "alt", "label"]);
 const HAS_LETTER = /\p{L}/u;
 
+/**
+ * Every string that could end up on screen from an expression: a literal, a template literal's
+ * fixed parts, and both branches of a ternary or the sides of && || ??.
+ */
+function literalsIn(expression) {
+  switch (expression.type) {
+    case "Literal":
+      return typeof expression.value === "string" ? [expression.value] : [];
+    case "TemplateLiteral":
+      return expression.quasis.map((q) => q.value.cooked ?? "");
+    case "ConditionalExpression":
+      return [...literalsIn(expression.consequent), ...literalsIn(expression.alternate)];
+    case "LogicalExpression":
+      return [...literalsIn(expression.left), ...literalsIn(expression.right)];
+    default:
+      return [];
+  }
+}
+
 /** @type {import("eslint").Rule.RuleModule} */
 export const noLiteralJsx = {
   meta: {
@@ -28,28 +47,27 @@ export const noLiteralJsx = {
           context.report({ node, messageId: "text" });
         }
       },
+      JSXExpressionContainer(node) {
+        // {"Hello"}, {ok ? "Yes" : "No"}, {`Hello`} as a child (attributes are handled below)
+        if (node.parent.type !== "JSXElement" && node.parent.type !== "JSXFragment") {
+          return;
+        }
+        if (literalsIn(node.expression).some((text) => HAS_LETTER.test(text))) {
+          context.report({ node, messageId: "text" });
+        }
+      },
       JSXAttribute(node) {
         if (node.name.type !== "JSXIdentifier" || !READ_ATTRIBUTES.has(node.name.name) || node.value === null) {
           return;
         }
         const value = node.value;
-        let text = null;
-        if (value.type === "Literal" && typeof value.value === "string") {
-          text = value.value;
-        } else if (
-          value.type === "JSXExpressionContainer" &&
-          value.expression.type === "Literal" &&
-          typeof value.expression.value === "string"
-        ) {
-          text = value.expression.value;
-        } else if (
-          value.type === "JSXExpressionContainer" &&
-          value.expression.type === "TemplateLiteral" &&
-          value.expression.expressions.length === 0
-        ) {
-          text = value.expression.quasis.map((q) => q.value.cooked ?? "").join("");
-        }
-        if (text !== null && HAS_LETTER.test(text)) {
+        const texts =
+          value.type === "Literal" && typeof value.value === "string"
+            ? [value.value]
+            : value.type === "JSXExpressionContainer"
+              ? literalsIn(value.expression)
+              : [];
+        if (texts.some((text) => HAS_LETTER.test(text))) {
           context.report({ node, messageId: "attribute", data: { name: node.name.name } });
         }
       },

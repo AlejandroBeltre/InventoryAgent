@@ -62,7 +62,7 @@ export function MfaCodeForm({
     } catch (problem) {
       setCode("");
       if (isApiError(problem) && (problem.code === "invalid_mfa_code" || problem.code === "invalid_request")) {
-        setFieldError(t("err.mfa_code_invalid"));
+        setFieldError(t("err.invalid_mfa_code"));
         inputRef.current?.focus();
       } else {
         failure.set(problem);
