@@ -910,8 +910,14 @@ def test_the_check_holds_a_row_lock_that_blocks_a_racing_deactivation(
     thread.start()
     try:
         assert checked.wait(20)
+        # a child insert (a sale of the item takes FOR KEY SHARE on it) is NOT blocked ...
+        with tenant_context(tenant), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '3s'")
+            Sale.objects.create(date=date.today(), item=item, location=location, quantity=1)
+        # ... but a deactivation (FOR NO KEY UPDATE) still is
         with tenant_context(tenant), pytest.raises(DatabaseError), transaction.atomic():
-            Item.objects.select_for_update(nowait=True, of=("self",)).get(pk=item.pk)
+            Item.objects.select_for_update(nowait=True, no_key=True, of=("self",)).get(pk=item.pk)
         outcome.append("blocked")
     finally:
         release.set()

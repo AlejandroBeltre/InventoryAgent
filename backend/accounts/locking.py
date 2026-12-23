@@ -27,6 +27,21 @@ are locked: that takes the user lock late and cycles with `mfa.disable` and
 `regenerate_recovery_codes`, which lock the user first and then delete those rows (S2-20 review
 F1; `MfaVerifyView` therefore calls `lock_user` before `check_code`).
 
+CATALOG ROWS (S2-21), a separate, later part of the order. The inactive-reference checks
+(`history.services.check_purchase_references`, `catalog.services.check_part_parents_active`)
+lock catalog rows in this ONE order everywhere:
+
+    supplier part, then item, then supplier,
+
+each FOR NO KEY UPDATE (`select_for_update(no_key=True, of=("self",))`), never plain FOR
+UPDATE: a child insert (sale, stock record, adjustment, purchase, supplier part) takes FOR KEY
+SHARE on its item and supplier, which FOR UPDATE would block, while FOR NO KEY UPDATE
+still conflicts with the deactivation UPDATE (also FOR NO KEY UPDATE), which is the race the
+checks close. A part update already holds its own part row (`get_object(for_update=True)`)
+when it asks for item and supplier, a new part has no row to lock, and item or supplier
+deactivation holds one row, so no cycle forms. These locks are taken after any user or token
+lock (a catalog request holds neither).
+
 Rules for new code: never UPDATE the user row after taking credential, recovery-code, challenge
 or token row locks without having called `lock_user` first (tests/test_lock_order.py flags it
 within one function); never write `User.objects.select_for_update()` without `no_key=True`

@@ -33,7 +33,8 @@ def check_part_parents_active(item_id: int, supplier_id: int, *, reactivating: b
     active (owner decision 2026-12-23). Edits of an existing part (cost, lead time,
     deactivation) are not checked. The item and the supplier of a part never change.
 
-    Locks the item, then the supplier (row locks, inside the caller's transaction, so a
+    Locks the item, then the supplier (no-key row locks, so child inserts are not
+    blocked; see accounts/locking.py. Inside the caller's transaction, so a
     deactivation that races this call either commits first and is seen here, or waits until the
     part is stored). A part update already holds its own part row first, which is the same order
     purchases use (part, item, supplier). Raises django ValidationError, codes `item_inactive`
@@ -42,8 +43,10 @@ def check_part_parents_active(item_id: int, supplier_id: int, *, reactivating: b
     if not transaction.get_connection().in_atomic_block:
         raise RuntimeError("check_part_parents_active needs an open transaction")
     errors: dict[str, ValidationError] = {}
-    item = Item.objects.select_for_update(of=("self",)).filter(pk=item_id).first()
-    supplier = Supplier.objects.select_for_update(of=("self",)).filter(pk=supplier_id).first()
+    item = Item.objects.select_for_update(no_key=True, of=("self",)).filter(pk=item_id).first()
+    supplier = (
+        Supplier.objects.select_for_update(no_key=True, of=("self",)).filter(pk=supplier_id).first()
+    )
     if item is not None and not item.is_active:
         message = (
             _("This item is inactive: its supplier parts cannot be reactivated.")

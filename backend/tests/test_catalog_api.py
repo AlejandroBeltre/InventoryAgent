@@ -1283,7 +1283,7 @@ def test_no_user_facing_string_is_missing_from_either_catalogue() -> None:
     import ast
     from pathlib import Path
 
-    from tests.i18n_tools import LOCALE_DIR, parse_po
+    from tests.i18n_tools import LOCALE_DIR, is_translated, parse_po
 
     root = Path(__file__).resolve().parent.parent / "catalog"
     literals: set[str] = set()
@@ -1299,7 +1299,7 @@ def test_no_user_facing_string_is_missing_from_either_catalogue() -> None:
     assert len(literals) >= 19
     for lang in ("en", "es"):
         po = parse_po((LOCALE_DIR / lang / "LC_MESSAGES" / "django.po").read_text("utf-8"))
-        assert [s for s in sorted(literals) if not po.get(s)] == [], lang
+        assert [s for s in sorted(literals) if not is_translated(po.get(s))] == [], lang
 
 
 def test_unicode_letters_and_accents_are_still_accepted(world: World) -> None:

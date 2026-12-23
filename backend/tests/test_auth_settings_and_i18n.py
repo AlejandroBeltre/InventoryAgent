@@ -16,7 +16,14 @@ from accounts.models import User
 from cryptography.fernet import Fernet
 from django.conf import settings
 
-from tests.i18n_tools import BACKEND, LOCALE_DIR, compile_mo, parse_po, placeholders
+from tests.i18n_tools import (
+    BACKEND,
+    LOCALE_DIR,
+    compile_mo,
+    is_translated,
+    parse_po,
+    placeholder_problems,
+)
 
 GOOD_KEY = "Zq8vN2mXk4Rt7Yb1Hs6Lw9Pd3Fc5Gj0A"
 OLD_KEY = "Qw3rTy7uIo9pAs2dFg5hJk8lZx1cVb4N"
@@ -229,7 +236,8 @@ def test_every_translatable_string_in_the_code_is_in_both_catalogues() -> None:
     assert len(literals) >= 18
     for lang in ("es", "en"):
         catalogue = parse_po((LOCALE_DIR / lang / "LC_MESSAGES" / "django.po").read_text("utf-8"))
-        missing = sorted(s for s in literals if not catalogue.get(s))
+        # every form of a plural entry must be translated, not just the first
+        missing = sorted(s for s in literals if not is_translated(catalogue.get(s)))
         assert missing == [], f"{lang}: untranslated {missing}"
 
 
@@ -238,8 +246,7 @@ def test_the_catalogues_have_no_stale_entries_and_keep_placeholders() -> None:
     es = parse_po((LOCALE_DIR / "es" / "LC_MESSAGES" / "django.po").read_text("utf-8"))
     en = parse_po((LOCALE_DIR / "en" / "LC_MESSAGES" / "django.po").read_text("utf-8"))
     assert {k for k in es if k} == literals == {k for k in en if k}
-    for msgid, msgstr in es.items():
-        assert placeholders(msgid) == placeholders(msgstr), msgid
+    assert placeholder_problems(es) == [] and placeholder_problems(en) == []
 
 
 def test_the_committed_mo_files_match_the_po_files() -> None:
