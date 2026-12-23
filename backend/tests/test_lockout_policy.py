@@ -12,7 +12,7 @@ import json
 from typing import Any
 
 import pytest
-from accounts import lockout, throttle
+from accounts import lockout, login_failures, throttle
 from accounts.models import AuthThrottle
 from django.core import mail
 from django.test import RequestFactory
@@ -95,7 +95,9 @@ def test_network_bucket_rules(settings: Any) -> None:
     assert throttle.network_bucket("203.0.113.9") == "203.0.113.9"
     assert throttle.network_bucket("2001:db8:aa:bb:1:2:3:4") == "2001:db8:aa:bb::/64"
     assert throttle.network_bucket("::ffff:203.0.113.9") == "203.0.113.9"
-    assert throttle.network_bucket("not-an-ip") == "raw:not-an-ip"  # opaque, never rewritten
+    assert throttle.network_bucket("203.0.113.9:8080") == "203.0.113.9"  # proxy added a port
+    assert throttle.network_bucket("[2001:db8:aa:bb::1]:443") == "2001:db8:aa:bb::/64"
+    assert throttle.network_bucket("[2001:db8:aa:bb::1]") == "2001:db8:aa:bb::/64"
     settings.AUTH_IPV6_PREFIX = 56
     assert throttle.network_bucket("2001:db8:aa:bbcc:1:2:3:4") == "2001:db8:aa:bb00::/56"
 
@@ -151,7 +153,14 @@ def test_unknown_and_known_emails_behave_identically_through_both_locks(world: W
         out = []
         for n in range(1, 6):
             for response in fail(email, 5, f"192.0.2.{n}"):
-                out.append((response.status_code, response.json(), response.get("Retry-After")))
+                body = dict(response.json())
+                seconds = body.pop("retry_after", None)
+                header = response.get("Retry-After")
+                assert header == (str(seconds) if seconds is not None else None)
+                # The remaining lock time is wall-clock: on a slow database a second can pass
+                # between two requests, so it is compared as "present and close to 900".
+                close = None if seconds is None else 890 <= seconds <= 900
+                out.append((response.status_code, body, close))
         return out
 
     assert run(ADMIN_A) == run(UNKNOWN)
@@ -279,8 +288,111 @@ def test_the_ceiling_must_be_above_the_pair_limit() -> None:
     assert real.AUTH_IPV6_PREFIX == 64
 
 
-def test_platform_unknown_lock_events_carry_no_identity(world: World) -> None:
+def test_platform_unknown_lock_events_carry_no_identity(world: World, clock: Clock) -> None:
+    """S2-27 review F1: a lock of an email with no account is NOT written at once; it is
+    counted in the per-window summary, with no identity and only the network prefix."""
     fail(UNKNOWN, 5, "198.51.100.9")
-    events = platform_events("auth.account_locked")
-    assert len(events) == 1 and events[0].target_id == "" and events[0].actor_id is None
-    assert "ghost" not in json.dumps(events[0].payload)
+    assert platform_events("auth.account_locked") == []
+    clock.advance(901)
+    login_failures.flush_all()
+    locks_ = [
+        e
+        for e in platform_events("auth.login_failed")
+        if e.payload["reason"] == "locked_account_ip"
+    ]
+    assert len(locks_) == 1 and locks_[0].payload["count"] == 1
+    assert locks_[0].target_id == "" and locks_[0].actor_id is None
+    assert "ghost" not in json.dumps(locks_[0].payload)
+
+
+def test_many_unknown_emails_locked_from_one_24_write_a_constant_number_of_rows(
+    world: World, clock: Clock
+) -> None:
+    """N unknown emails x 5 failures each, from M addresses in one /24: per window the audit
+    log gets one failure summary and one lock summary, whatever N and M are."""
+    from accounts.models import User
+    from audit.models import PlatformAuditEvent
+    from django.utils import timezone
+
+    clock.advance(900 - timezone.now().timestamp() % 900 + 1)  # start of a fresh window
+    operator = User.objects.create_user("operator-count@example.com", "pw-for-tests-only")
+
+    def platform_rows() -> int:
+        return PlatformAuditEvent.objects.read_as_platform_operator(operator=operator).count()
+
+    before = platform_rows()
+    for address in range(1, 11):  # M = 10 addresses, 4 emails each (the per-IP limit is 20)
+        for n in range(4):
+            results = fail(f"random{address}-{n}@example.com", 5, f"203.0.113.{address}")
+            assert results[-1].json()["code"] == "account_locked"
+    assert platform_rows() == before  # nothing written at once
+    clock.advance(901)
+    login_failures.flush_all()
+    written = platform_rows() - before
+    assert written == 2  # one failure summary, one lock summary
+    summaries = {
+        e.payload["reason"]: e.payload["count"] for e in platform_events("auth.login_failed")
+    }
+    assert summaries == {"invalid_credentials": 200, "locked_account_ip": 40}
+
+
+def test_known_account_lock_events_are_still_immediate(world: World) -> None:
+    fail(ADMIN_A, 5, "198.51.100.9")
+    assert len(locks(world, "account_ip")) == 1
+
+
+def test_unparseable_addresses_share_one_bucket_and_warn(
+    world: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S2-27 review F2: garbage never gets a fresh bucket per value (that would disable the
+    per-network lock); it fails closed into one shared bucket, with a warning."""
+    with caplog.at_level("WARNING"):
+        for i in range(5):
+            login(ADMIN_A, "wrong", REMOTE_ADDR=f"garbage-{i}")
+    blocked = login(ADMIN_A, REMOTE_ADDR="other-garbage")
+    assert blocked.status_code == 429 and blocked.json()["code"] == "account_locked"
+    assert "could not be parsed" in caplog.text and "garbage" not in caplog.text
+    assert throttle.network_bucket("example.com") == throttle.UNPARSEABLE_BUCKET
+    assert throttle.network_bucket("1.2.3.4:http") == throttle.UNPARSEABLE_BUCKET
+    assert throttle.network_bucket("[203.0.113.9]:80") == throttle.UNPARSEABLE_BUCKET
+    assert throttle.network_bucket("[2001:db8::1]x") == throttle.UNPARSEABLE_BUCKET
+    assert throttle.network_bucket("") == throttle.UNPARSEABLE_BUCKET
+
+
+def test_a_proxy_that_appends_ports_keeps_the_per_network_lock(world: World, settings: Any) -> None:
+    settings.AUTH_TRUSTED_PROXY_COUNT = 1
+    for port in range(40000, 40005):  # a new source port on every connection
+        login(ADMIN_A, "wrong", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR=f"7.7.7.7:{port}")
+    again = login(ADMIN_A, REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR="7.7.7.7:40100")
+    assert again.status_code == 429 and again.json()["code"] == "account_locked"
+    v6 = [
+        login(ADMIN_A, "wrong", REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR=f"[2001:db8::1]:{p}")
+        for p in range(5)
+    ]
+    assert v6[-1].json()["code"] == "account_locked"
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("AUTH_LOGIN_FAILURE_FLUSH_BATCH = 50", "AUTH_LOGIN_FAILURE_FLUSH_BATCH = 0"),
+        ("AUTH_LOGIN_FAILURE_FLUSH_BATCH = 50", "AUTH_LOGIN_FAILURE_FLUSH_BATCH = -1"),
+        ("AUTH_LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60", "AUTH_LOGIN_FAILURE_WINDOW_SECONDS = 0"),
+        (
+            '"refresh_ip": {"limit": 60, "window": 15 * 60}',
+            '"refresh_ip": {"limit": 60, "window": 0}',
+        ),
+    ],
+)
+def test_startup_refuses_non_positive_summary_and_throttle_settings(old: str, new: str) -> None:
+    """S2-27 review F3: the settings module itself refuses these values at import."""
+    from pathlib import Path
+
+    import config.settings as real
+
+    path = Path(real.__file__)
+    source = path.read_text(encoding="utf-8")
+    assert source.count(old) == 1
+    namespace: dict[str, Any] = {"__file__": str(path), "__name__": "config.settings_probe"}
+    with pytest.raises(RuntimeError, match="must be positive integers"):
+        exec(compile(source.replace(old, new), str(path), "exec"), namespace)  # noqa: S102

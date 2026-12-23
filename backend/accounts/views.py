@@ -132,6 +132,24 @@ def rate_limited(verdict: throttle.Verdict) -> Response:
     )
 
 
+def note_locks(user: User | None, address: str, *, pair: bool, account: bool) -> None:
+    """Record the locks a login attempt put on (S2-27 review F1).
+
+    For a real account (active or not): `emit_locks`, an immediate `auth.account_locked`
+    (bounded by the number of users). For an email that matches no account: one count each in
+    the per-window summary (accounts.login_failures, reasons locked_account_ip /
+    locked_account), so random unknown emails cannot grow the platform log. Both paths make
+    one write per lock; the response is the same.
+    """
+    if user is not None:
+        emit_locks(user, pair=pair, account=account)
+        return
+    if pair:
+        login_failures.record(None, "locked_account_ip", address)
+    if account:
+        login_failures.record(None, "locked_account", address)
+
+
 def emit_locks(user: User | None, *, pair: bool, account: bool) -> None:
     """One `auth.account_locked` per lock this call put on (own transaction; S2-27).
 
@@ -200,8 +218,9 @@ class LoginView(TenantAPIView):
         gate = lockout.begin(email, bucket)
         if not gate.allowed:
             if gate.pair_just_locked or gate.account_just_locked:
-                emit_locks(
+                note_locks(
                     User.objects.filter(email=email).first(),
+                    address,
                     pair=gate.pair_just_locked,
                     account=gate.account_just_locked,
                 )
@@ -218,8 +237,10 @@ class LoginView(TenantAPIView):
                 if known is not None and not known.is_active
                 else "invalid_credentials"
             )
-            # The lock events first: they are written at once and matter most to an investigator.
-            emit_locks(known, pair=failure.pair_just_locked, account=failure.account_just_locked)
+            # The locks first (immediate for a real account, summarised for an unknown email).
+            note_locks(
+                known, address, pair=failure.pair_just_locked, account=failure.account_just_locked
+            )
             login_failures.record(known, reason, address)  # summarised per window (review F4)
             if failure.verdict.locked:
                 return rate_limited(failure.verdict)

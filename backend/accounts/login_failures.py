@@ -22,8 +22,10 @@ prune (random unknown emails, many addresses). Instead:
 * A failure that lands on a row being summarised (its UPDATE finds the row deleted) is counted
   again on a new row, which the next sweep summarises: a count is never lost.
 
-Lock events (`auth.account_locked`) are still written at once by the views: they are already
-bounded by the lockout and they are what an investigator needs first.
+Lock events: for a real account `auth.account_locked` is still written at once by the views
+(bounded by the number of users, and what an investigator needs first). For an email that
+matches no account the lock is counted here instead (reasons locked_account_ip and
+locked_account, S2-27 review F1), so rotating random emails cannot grow the platform log.
 """
 
 from __future__ import annotations
@@ -33,11 +35,12 @@ import logging
 from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.db.models.functions import Greatest, Least
 from django.utils import timezone
 
+from . import throttle
 from .audit_events import emit
 from .models import LoginFailureWindow, User
 
@@ -52,16 +55,15 @@ class FailureNotCounted(RuntimeError):
 
 
 def ip_prefix(address: str) -> str:
-    """The network an address is reported under: IPv4 /24, IPv6 /48, or "unknown"."""
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
+    """The network an address is reported under: IPv4 /24, IPv6 /48, or "unknown".
+
+    Parsed with the same rules as the lock buckets (`throttle.parse_client_address`: ports and
+    brackets accepted explicitly, IPv4-mapped IPv6 reported as IPv4)."""
+    ip = throttle.parse_client_address(address)
+    if ip is None:
         return UNKNOWN_PREFIX
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None:
-            ip = ip.ipv4_mapped
-        else:
-            return str(ipaddress.IPv6Network((ip, 48), strict=False))
+        return str(ipaddress.IPv6Network((ip, 48), strict=False))
     return str(ipaddress.IPv4Network((ip, 24), strict=False))
 
 
@@ -73,8 +75,18 @@ def window_of(now: datetime) -> tuple[datetime, datetime]:
     return start, start + timedelta(seconds=seconds)
 
 
+# What a row counts. Failed logins: invalid_credentials, user_inactive. Lock events for an
+# email that matches no account (S2-27 review F1): locked_account_ip (the per-network lock was
+# put on), locked_account (the account-wide ceiling was put on). Locks of real accounts are
+# still written at once (accounts.views.note_locks); they are bounded by the number of users.
+REASONS = frozenset({"invalid_credentials", "user_inactive", "locked_account_ip", "locked_account"})
+
+
 def record(user: User | None, reason: str, address: str) -> None:
-    """Count one failed login. `user` is the account the email matched, or None."""
+    """Count one failed login (or one lock of an unknown email). `user` is the account the
+    email matched, or None."""
+    if reason not in REASONS:
+        raise ValueError(f"unknown login failure reason {reason!r}")
     now = timezone.now()
     start, end = window_of(now)
     key = {
@@ -84,15 +96,20 @@ def record(user: User | None, reason: str, address: str) -> None:
         "window_started_at": start,
     }
     for _ in range(_RETRIES):
-        row, created = LoginFailureWindow.objects.get_or_create(
-            **key,
-            defaults={
-                "window_ends_at": end,
-                "count": 1,
-                "first_failed_at": now,
-                "last_failed_at": now,
-            },
-        )
+        try:
+            row, created = LoginFailureWindow.objects.get_or_create(
+                **key,
+                defaults={
+                    "window_ends_at": end,
+                    "count": 1,
+                    "first_failed_at": now,
+                    "last_failed_at": now,
+                },
+            )
+        except IntegrityError:
+            # A parallel insert won, then a sweep deleted that row before Django re-read it
+            # (S2-27 review F7). Try again: the next round creates or finds the row.
+            continue
         if created:
             break
         changed = LoginFailureWindow.objects.filter(pk=row.pk).update(

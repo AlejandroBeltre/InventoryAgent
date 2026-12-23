@@ -43,6 +43,13 @@ def test_ip_prefix_is_truncated_never_a_full_address() -> None:
     assert login_failures.ip_prefix("2001:db8:1:2:3:4:5:6") == "2001:db8:1::/48"
     assert login_failures.ip_prefix("::ffff:203.0.113.77") == "203.0.113.0/24"
     assert login_failures.ip_prefix("raw-garbage") == "unknown"
+    assert login_failures.ip_prefix("203.0.113.77:5555") == "203.0.113.0/24"
+    assert login_failures.ip_prefix("[2001:db8:1:2::9]:443") == "2001:db8:1::/48"
+
+
+def test_an_unknown_reason_is_refused() -> None:
+    with pytest.raises(ValueError, match="reason"):
+        login_failures.record(None, "free text", "203.0.113.7")
     assert login_failures.ip_prefix("") == "unknown"
 
 
