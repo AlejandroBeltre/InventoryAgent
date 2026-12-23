@@ -34,8 +34,16 @@ PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     "user.created": frozenset({"user_id"}),
     # Sign-in. `reason` is one of: invalid_credentials, user_inactive.
     "auth.login_succeeded": frozenset(),
-    "auth.login_failed": frozenset({"reason"}),
-    "auth.account_locked": frozenset({"lockout_seconds"}),
+    # S2-27 (review F4): ONE event per account, reason, client network and window, written
+    # once the window has ended (accounts.login_failures). `count`: failures in the window.
+    # `ip_prefix`: the client network truncated to /24 (IPv4) or /48 (IPv6), or "unknown";
+    # never a full address (built by accounts.login_failures.ip_prefix, never a request
+    # string). `first_failed_at` / `last_failed_at`: ISO 8601 UTC times, server clock.
+    "auth.login_failed": frozenset(
+        {"reason", "count", "ip_prefix", "first_failed_at", "last_failed_at"}
+    ),
+    # `scope`: account_ip (locked for one client network) | account (account-wide ceiling).
+    "auth.account_locked": frozenset({"lockout_seconds", "scope"}),
     "auth.logout": frozenset({"all_devices"}),
     # A rotated or revoked refresh token was presented again; its family was revoked.
     "auth.refresh_reuse_detected": frozenset(),

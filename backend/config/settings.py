@@ -63,6 +63,9 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = REDIS_URL
+# Tasks run on the worker, never inside the request (S2-27: the reset email must not add the
+# mail server's latency to the request). Only the test settings run them eagerly.
+CELERY_TASK_ALWAYS_EAGER = False
 
 LOCALE_PATHS = [BASE_DIR / "locale"]
 
@@ -159,10 +162,19 @@ if not DEBUG and not AUTH_ALLOWED_ORIGINS:
     raise RuntimeError("AUTH_ALLOWED_ORIGINS must be set when DJANGO_DEBUG is not 1")
 
 # Rate limits and lockout (accounts.throttle; counters live in the database).
-AUTH_LOCKOUT_SECONDS = 15 * 60
+# Login lockout (S2-27, owner decision 2026-12-23: "per account plus IPs"; accounts.lockout):
+# `login_pair`: N failures of one account from one client network (IPv4 address, IPv6 /64)
+#   lock that account for that network for AUTH_LOCKOUT_SECONDS;
+# `login_account`: the account-wide ceiling across every network; reaching it locks the
+#   account everywhere for AUTH_ACCOUNT_LOCKOUT_SECONDS. Wrong MFA codes count in both.
+# Proposed defaults, not decisions (see the PR): 5 per pair, 20 account-wide, 15 minutes.
+AUTH_LOCKOUT_SECONDS = 15 * 60  # also the lock of pwchange_account and mfa_password
+AUTH_ACCOUNT_LOCKOUT_SECONDS = 15 * 60
+AUTH_IPV6_PREFIX = 64  # per-IP limits count an IPv6 client by this network size
 AUTH_THROTTLES = {
     "login_ip": {"limit": 20, "window": 15 * 60},
-    "login_account": {"limit": 5, "window": 15 * 60},  # N failures, then AUTH_LOCKOUT_SECONDS
+    "login_pair": {"limit": 5, "window": 15 * 60},  # N failures, then AUTH_LOCKOUT_SECONDS
+    "login_account": {"limit": 20, "window": 15 * 60},  # then AUTH_ACCOUNT_LOCKOUT_SECONDS
     "pwchange_account": {"limit": 5, "window": 15 * 60},
     "refresh_ip": {"limit": 60, "window": 15 * 60},
     "reset_ip": {"limit": 10, "window": 60 * 60},
@@ -174,6 +186,21 @@ AUTH_THROTTLES = {
     "mfa_ip": {"limit": 20, "window": 15 * 60},
     "mfa_password": {"limit": 5, "window": 15 * 60},
 }
+if not (
+    0 < AUTH_THROTTLES["login_pair"]["limit"] < AUTH_THROTTLES["login_account"]["limit"]
+    and AUTH_LOCKOUT_SECONDS > 0
+    and AUTH_ACCOUNT_LOCKOUT_SECONDS > 0
+    and 0 < AUTH_IPV6_PREFIX <= 128
+):
+    raise RuntimeError(
+        "login lockout settings: need 0 < login_pair limit < login_account limit, positive "
+        "lockout seconds and 0 < AUTH_IPV6_PREFIX <= 128"
+    )
+# Failed password logins are summarised per fixed window before they reach the audit log
+# (S2-27, review F4; accounts.login_failures). One event per account, reason, client network
+# (/24 or /48) and window, with the count and the first and last failure times.
+AUTH_LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60
+AUTH_LOGIN_FAILURE_FLUSH_BATCH = 50  # rows summarised per sweep
 # How many trusted proxies sit in front of the app (0: use REMOTE_ADDR). REQUIRED when
 # DJANGO_DEBUG is off (no default: a wrong value silently breaks every per-IP limit); the human
 # sets it for Railway after confirming the hop count. 0 is legal when set on purpose.
@@ -324,6 +351,7 @@ TENANT_EXEMPT_MODELS = [
     "tenants.Tenant",
     "accounts.User",
     "accounts.AuthThrottle",
+    "accounts.LoginFailureWindow",
     "accounts.RefreshTokenRecord",
     "accounts.MfaCredential",
     "accounts.MfaRecoveryCode",
