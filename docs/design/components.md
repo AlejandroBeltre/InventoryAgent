@@ -31,6 +31,26 @@ All colours, sizes and motion come from `tokens.json`. Every component works wit
 | **Nav** | default, current, narrow (collapsed) | `nav` with label, `aria-current="page"` plus a brass marker on the left edge and an icon per item, items are links. Narrow: menu button with `aria-expanded` and `aria-controls`. |
 | **Logo** | symbol plus wordmark, symbol only (header on narrow widths, favicon), monochrome | Inline SVG, system-font wordmark from `app.name`, never an image of text. Concept A "Stack" recommended (see `mockups/brand.html`). Decorative next to the visible name (`aria-hidden`); the lockup SVG has `role=img` and the name as label. |
 
+## MFA components
+
+| Component | Spec |
+|---|---|
+| **Digit code input** | Six single-digit boxes in a `role=group` with a hidden group label; each box has its own `aria-label` ("Digit 3 of 6"), `inputmode=numeric`, `maxlength=1`; first box `autocomplete=one-time-code`. Auto-advance on input, Backspace goes back, arrows move, paste distributes, sixth digit auto-submits; a visible submit button is always present. Error state sets `aria-invalid` on all boxes and moves focus to the error banner; boxes are cleared and the first is refocused for a retry. Box height is the shared control height; width 44px. Disabled when locked. |
+| **Recovery code field** | One text field, monospace, placeholder XXXX-XXXX-XXXX-XXXX, accepts with or without dashes, case-insensitive. Never says whether a wrong value was meant as a TOTP or a recovery code. |
+| **QR and setup key** | QR drawn client-side from `otpauth_uri` (inline SVG or canvas, dark squares on a white tile in both themes for scanner contrast) with a text alternative; the setup key is shown in groups of four beside a Copy key button and a warning to keep it private; the setup link sits in a collapsed details element. Never log or store the key. |
+| **Recovery codes list** | Ordered list of 10 codes, monospace, two columns; actions Copy all, Download as text file, Print (print stylesheet hides everything but the codes); a warning that they are shown once; a required checkbox before Continue. After leaving the screen the codes are cleared from memory. |
+| **Step-up dialog** | `alertdialog` with title, validity window text, one code field (TOTP or recovery), Verify and continue, Cancel; error banner with code; lockout disables the field; focus returns to the opener on cancel and the action continues on success. Reusable for any sensitive action. |
+| **MFA status** | Status pill (On, Off, Setup started), required-by-organisation banner with reason, recovery codes remaining with a warning at 3 or fewer. |
+
+## Unit components (Q17)
+
+| Component | Spec |
+|---|---|
+| **Unit select** | Native `select` with `optgroup` per kind (Weight, Volume, Count, Packaging; labels `unit.kind.*`). Option text is the singular unit name, with the abbreviation for weight and volume ("Pound (lb)"). Variants: all kinds (stock unit), weight and volume only (net content unit), packaging only (pack unit). Empty option "—". Names are copy keys by unit code, not free text. |
+| **Quantity with unit** | A number always followed by the unit name in the right plural ("1 bag", "200 bags"). Number is tabular, unit is plain text; right-aligned columns keep the unit with the number. Never a bare quantity. |
+| **Net content label** | Quantity plus abbreviation ("5 lb", "454 g"); a dash when not set. |
+| **Pack label** | "{N} {stock unit} per {pack unit}" ("10 bags per box" / "10 bolsas por caja"); the stock unit follows the plural of N, the pack unit is singular. Used in lists, purchase part pickers and the live preview line on the part form. If either side is unknown it is never shown as a bare number. |
+
 ## Icons
 
 Font: Material Symbols Outlined, weight 400, fill 0, 20px (Apache-2.0). Mockups load it from Google Fonts (owner-approved exception); the real app self-hosts it. Glyphs are `aria-hidden`; the name below is the accessible text. "Record" is the row's item or supplier name.

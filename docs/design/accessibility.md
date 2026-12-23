@@ -89,6 +89,10 @@ Dark theme
 | brass #E0B25A | surface #171C25 | current-nav marker, logo accent (graphic) | 8.69 | 3 | pass |
 | brass #E0B25A | surface-2 #212836 | current-nav marker on sidebar | 7.52 | 3 | pass |
 
+MFA screens (2026-12-21): no new colour pairs. Digit boxes, recovery codes and the setup key use `text` on `surface` and `surface-2` (already listed: 17.93 and 15.30 light, 14.31 and 12.38 dark); recovery-code tiles use `border-strong` on `surface-2` (4.24 light, 4.66 dark). The QR tile is fixed #121722 squares on #FFFFFF (17.93) in both themes for scanner contrast. Digit boxes need extra care for screen readers: group label, per-box labels, a visible submit button and a polite "Verifying…" status. Recovery codes are plain text (selectable, copyable) and the codes screen must not auto-advance or time out while the user is saving them.
+
+Units, Job 1 (2026-12-21): no new colour pairs. The pack preview line reuses the info banner (text on primary-subtle, 14.52 light and 12.00 dark, already listed). Unit selects use `optgroup` labels, which assistive technology announces as the group name.
+
 Status colours stay distinguishable by hue (red, amber, green, and the primary blue for info) and never by colour alone: each carries a text label, and loud-failure badges and banners also carry an icon.
 
 Not held to a ratio, by WCAG rule: disabled controls (reduced emphasis plus an explanatory text), the decorative `border` token, the logo itself, and the design-review bar in the mockups (not part of the app).

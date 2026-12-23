@@ -35,7 +35,7 @@
       cols: function () { return [
         { k: 'date', label: 'field.as_of_date', sort: true, html: function (r) { return A.date(r.date); } },
         { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return itemName(r.itemId); } },
-        { k: 'onHand', label: 'field.on_hand', sort: true, num: true, html: function (r) { return A.num(r.onHand); } },
+        { k: 'onHand', label: 'field.on_hand', sort: true, num: true, html: function (r) { return A.qty(r.itemId, r.onHand); } },
         { k: 'source', label: 'field.source', html: function (r) { return t('source.' + r.source); } },
         { k: 'stockout', label: 'field.is_stockout', html: function (r) { return r.stockout ? A.badge('danger', t('field.is_stockout')) : ''; } }]; }
     },
@@ -55,7 +55,7 @@
       cols: function () { return [
         { k: 'date', label: 'field.date', sort: true, html: function (r) { return A.date(r.date); } },
         { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return itemName(r.itemId); } },
-        { k: 'delta', label: 'field.delta', sort: true, num: true, html: function (r) { return A.num(r.delta, { signDisplay: 'exceptZero' }); } },
+        { k: 'delta', label: 'field.delta', sort: true, num: true, html: function (r) { return A.num(r.delta, { signDisplay: 'exceptZero' }) + ' ' + A.unit(D.itemById(r.itemId).stockUnit, Math.abs(r.delta)); } },
         { k: 'reason', label: 'field.reason', html: function (r) { return t('reason.' + r.reason); } },
         { k: 'note', label: 'field.note', html: function (r) { return A.esc(r.note); } }]; }
     },
@@ -88,7 +88,7 @@
     if (dem.length) b += A.banner('warning', t('banner.demotion_title', { count: dem.length }), t('banner.demotion_body'), { role: 'status' });
     return b + '<p class="hint">' + t('stock.overview_note') + '</p>' + A.table({ id: 'ov', label: t('stock.tab_overview'), rows: rows, cols: [
       { k: 'name', label: 'field.item', sort: true, html: function (r) { return '<span class="mono">' + A.esc(r.item.sku) + '</span> ' + A.esc(r.name); } },
-      { k: 'onHand', label: 'stock.latest_count', sort: true, num: true, val: function (r) { return r.onHand == null ? -1 : r.onHand; }, html: function (r) { return r.onHand == null ? '<span class="muted">' + t('stock.no_count') + '</span>' : A.num(r.onHand); } },
+      { k: 'onHand', label: 'stock.latest_count', sort: true, num: true, val: function (r) { return r.onHand == null ? -1 : r.onHand; }, html: function (r) { return r.onHand == null ? '<span class="muted">' + t('stock.no_count') + '</span>' : A.qty(r.id, r.onHand); } },
       { k: 'date', label: 'field.as_of_date', sort: true, val: function (r) { return r.date || ''; }, html: function (r) { return A.date(r.date); } },
       { k: 'tier', label: 'field.tier', sort: true, html: function (r) { return A.tierBadge(r.item); } }] });
   }

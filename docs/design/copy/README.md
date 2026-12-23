@@ -18,6 +18,10 @@
 
 Removed (no deletes in the UI, Q14): `common.delete`, `history.delete_title`, `history.delete_body`, `toast.deleted`, `parts.delete_title`, `parts.delete_body`, `err.in_use`. Added: `common.deletion_policy`, `common.contact_support`, `parts.deactivate_title`, `parts.deactivate_body`. Renamed: `purch.status_open` is now `purch.status_pending` ("Pending" / "Pendiente"). Shortened: `purch.search_placeholder` ("Search item or supplier" / "Buscar artículo o proveedor"). The key set remains identical in both files.
 
+## Revision 3 changes (units and MFA)
+
+Units: removed `field.uom`, `field.pack_size`, `hint.pack_size`; added `field.stock_unit`, `field.net_content*`, `field.units_per_pack`, `field.pack_unit`, `field.pack`, the hints, `val.net_content_both`, `val.positive_number`, `val.invalid_unit`, `val.net_content_unit_kind`, `unit.kind.*`, one plural-aware `unit.<code>` per unit (18) plus `unit.<code>.abbr` for weight and volume, `pack.label` ("{qty} {stockUnit} per {packUnit}" / "por"), `net.label`, `nav.supplier_parts`, `parts.*` list strings, `import.row.invalid_unit`, `import.row.net_content_both`. The UI composes pack labels from these keys by unit code; the API's `pack_label` is the fallback. MFA: `mfa.*` (verify, enrolment, recovery codes), `stepup.*`, `security.*`, `user.security`, and error codes `err.invalid_mfa_code` (renamed from `err.mfa_code_invalid` to match the backend code), `err.mfa_challenge_expired`, `err.mfa_challenge_invalid`, `err.mfa_required_relogin`, `err.token_revoked`, `err.mfa_already_enabled`, `err.mfa_not_enabled`, `err.mfa_no_pending_enrolment`, `err.mfa_required_by_policy`, `err.step_up_required`. Spanish keeps usted.
+
 ## What is not here
 
 - Import template column headers (CSV/Excel). The backend (S2-05) owns them in Spanish and English; see api-needs.md N5.

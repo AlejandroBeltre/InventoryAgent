@@ -14,7 +14,7 @@
 <script>
 (function () {
   var t = A.t, L = A.L, S = A.S;
-  var VIEWS = ['login', 'login_failed', 'account_locked', 'rate_limited', 'token_expired', 'logged_out', 'reset', 'reset_sent', 'reset_confirm', 'reset_token_invalid', 'no_membership', 'membership_inactive', 'tenant_inactive', 'mfa', 'mfa_invalid', 'changepw', 'email'];
+  var VIEWS = ['login', 'login_failed', 'account_locked', 'rate_limited', 'token_expired', 'logged_out', 'reset', 'reset_sent', 'reset_confirm', 'reset_token_invalid', 'no_membership', 'membership_inactive', 'tenant_inactive', 'changepw', 'email'];
   var view = (location.hash || '#login').slice(1); if (VIEWS.indexOf(view) < 0) view = 'login';
   var EMAIL = { name: 'email', label: 'auth.email', type: 'text', req: true, max: 254, check: function (v, s) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s) ? null : ['val.email_invalid']; } };
   var PW = { name: 'password', label: 'auth.password', type: 'text', req: true };
@@ -67,7 +67,7 @@
     return card(out);
   }
   function views() {
-    return '<nav class="mockviews" aria-label="' + t('mock.view') + '"><strong>' + t('mock.view') + ':</strong>' + VIEWS.map(function (v) { return '<button type="button" class="btn btn-sm' + (v === view ? ' btn-primary' : '') + '" data-act="view" data-v="' + v + '" aria-pressed="' + (v === view) + '">' + v + '</button>'; }).join('') + '</nav>';
+    return '<nav class="mockviews" aria-label="' + t('mock.view') + '"><strong>' + t('mock.view') + ':</strong>' + VIEWS.map(function (v) { return '<button type="button" class="btn btn-sm' + (v === view ? ' btn-primary' : '') + '" data-act="view" data-v="' + v + '" aria-pressed="' + (v === view) + '">' + v + '</button>'; }).join('') + '<a href="login-mfa.html">login-mfa.html</a></nav>';
   }
   A.init({
     titleKey: 'auth.login_title', shell: false, raw: true, nav: '', states: ['default', 'loading', 'error', 'offline', 'session_expired'],
@@ -79,9 +79,8 @@
     onSubmit: function (form) {
       var map = { login: [EMAIL, PW], reset: [EMAIL], confirm: [NEWPW, CONF], changepw: [CUR, NEWPW, CONF], mfa: [CODE] };
       var fields = map[form];
-      if (form === 'mfa') { var e = A.validate(fields, L.form); if (e.code) { view = 'mfa_invalid'; L.errors = {}; A.rerender('f-code'); return; } }
       A.submit(fields, L.form, function () {
-        if (form === 'login') location.href = 'items.html';
+        if (form === 'login') location.href = String(L.form.email || '').indexOf('mfa') >= 0 ? 'login-mfa.html' : 'items.html';
         else if (form === 'reset') { view = 'reset_sent'; A.resetForm(); A.rerender('main'); }
         else if (form === 'confirm') { view = 'login'; A.resetForm(); A.rerender('main'); A.toast('auth.reset_done'); }
         else if (form === 'changepw') { L.done = true; A.resetForm(); A.rerender('main'); A.toast('pw.done'); }
