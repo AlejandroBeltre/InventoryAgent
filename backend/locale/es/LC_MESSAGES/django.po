@@ -374,3 +374,18 @@ msgstr "Este artículo está inactivo: las compras nuevas no pueden usarlo."
 
 msgid "This supplier part is inactive: new purchases cannot use it."
 msgstr "Esta relación proveedor-artículo está inactiva: las compras nuevas no pueden usarla."
+
+msgid "This supplier is inactive: new purchases cannot use it."
+msgstr "Este proveedor está inactivo: las compras nuevas no pueden usarlo."
+
+msgid "This item is inactive: new supplier parts cannot use it."
+msgstr "Este artículo está inactivo: las nuevas relaciones proveedor-artículo no pueden usarlo."
+
+msgid "This supplier is inactive: new supplier parts cannot use it."
+msgstr "Este proveedor está inactivo: las nuevas relaciones proveedor-artículo no pueden usarlo."
+
+msgid "This item is inactive: its supplier parts cannot be reactivated."
+msgstr "Este artículo está inactivo: sus relaciones proveedor-artículo no se pueden reactivar."
+
+msgid "This supplier is inactive: its supplier parts cannot be reactivated."
+msgstr "Este proveedor está inactivo: sus relaciones proveedor-artículo no se pueden reactivar."

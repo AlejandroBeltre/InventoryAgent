@@ -866,11 +866,12 @@ def test_the_shared_service_refuses_inactive_references_and_needs_a_transaction(
         assert Purchase.objects.count() == 0
 
 
-@pytest.mark.django_db(transaction=True)
 @pytest.mark.skipif(
     connection.vendor != "postgresql", reason="needs PostgreSQL row locks; SQLite has none"
 )
-def test_the_check_holds_a_row_lock_that_blocks_a_racing_deactivation() -> None:
+def test_the_check_holds_a_row_lock_that_blocks_a_racing_deactivation(
+    transactional_audit_db: None,
+) -> None:
     """While a purchase transaction has checked the item, a second connection cannot lock (and so
     cannot deactivate) it: the deactivation waits for the purchase to finish, so there is no
     window between the check and the insert."""
@@ -918,12 +919,53 @@ def test_the_check_holds_a_row_lock_that_blocks_a_racing_deactivation() -> None:
     assert outcome == ["blocked"] and not thread.is_alive()
 
 
-@pytest.mark.django_db(transaction=True)
-def test_the_check_refuses_to_run_outside_a_transaction() -> None:
+def test_the_check_refuses_to_run_outside_a_transaction(transactional_audit_db: None) -> None:
     from history.services import check_purchase_references
 
     with pytest.raises(RuntimeError, match="open transaction"):
         check_purchase_references(Purchase())
+
+
+def test_a_new_purchase_on_an_inactive_supplier_is_refused_even_with_an_active_part(
+    world: World,
+) -> None:
+    from catalog.models import Supplier
+
+    assert world.a.supplier is not None
+    part = part_for(world.a)
+    _set_active(world.a, Supplier, world.a.supplier.pk, False)
+    before = event_count(world.a.tenant)
+    response = client(world.a).post(
+        url("purchase"), good("purchase", world.a, supplier_part=part.pk), format="json", **ES
+    )
+    error = errors_of(response)["supplier"][0]
+    assert error["code"] == "supplier_inactive" and "proveedor" in error["message"]
+    assert "supplier_part" not in errors_of(response)  # the part itself is active
+    assert event_count(world.a.tenant) == before
+    plain = client(world.a).post(url("purchase"), good("purchase", world.a), format="json")
+    assert errors_of(plain)["supplier"][0]["code"] == "supplier_inactive"
+
+
+def test_edits_keep_working_when_the_supplier_became_inactive_but_a_new_supplier_is_checked(
+    world: World,
+) -> None:
+    from catalog.models import Supplier
+
+    assert world.a.supplier is not None
+    part = part_for(world.a)
+    row = create("purchase", world.a, supplier_part=part.pk)
+    _set_active(world.a, Supplier, world.a.supplier.pk, False)
+    c = client(world.a)
+    ok = c.patch(url("purchase", row["id"]), {"received_date": day(1)}, format="json")
+    assert ok.status_code == 200
+    with tenant_context(world.a.tenant):
+        dead = Supplier.objects.create(name="Dead", is_active=False)
+        item_pk = Purchase.objects.get(pk=row["id"]).item_id
+    moved = c.patch(
+        url("purchase", row["id"]), {"supplier": dead.pk, "supplier_part": None}, format="json"
+    )
+    assert errors_of(moved)["supplier"][0]["code"] == "supplier_inactive"
+    assert item_pk is not None
 
 
 # ---- stockout period rules --------------------------------------------------------------------

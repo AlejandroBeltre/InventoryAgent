@@ -285,13 +285,16 @@ class PurchaseSerializer(HistorySerializer):
         validators: ClassVar[list[Any]] = []
 
     def update(self, instance: Any, validated_data: dict[str, Any]) -> Any:
-        previous = (instance.item_id, instance.supplier_part_id)
+        previous = (instance.item_id, instance.supplier_part_id, instance.supplier_id)
         try:
             with transaction.atomic():
                 saved = super(HistorySerializer, self).update(instance, validated_data)
                 # Only a CHANGED item or supplier part is checked (it may be inactive by now).
                 check_purchase_references(
-                    saved, previous_item_id=previous[0], previous_part_id=previous[1]
+                    saved,
+                    previous_item_id=previous[0],
+                    previous_part_id=previous[1],
+                    previous_supplier_id=previous[2],
                 )
                 validate_record(saved)
         except DjangoValidationError as exc:

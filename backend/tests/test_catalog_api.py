@@ -789,6 +789,105 @@ def test_deactivate_and_reactivate_a_supplier_part_with_purchases(world: World) 
         assert SupplierPart.objects.get(pk=part.pk).purchases.count() == 1  # still referenced
 
 
+# ---- parts need an active item and supplier (owner decisions 2026-12-23) ---------------------
+
+
+def _deactivate(side: Side, model: Any, pk: int) -> None:
+    with tenant_context(side.tenant):
+        model.objects.filter(pk=pk).update(is_active=False)
+
+
+@pytest.mark.parametrize(
+    ("which", "field", "code", "es_word"),
+    [
+        ("item", "item", "item_inactive", "artículo"),
+        ("supplier", "supplier", "supplier_inactive", "proveedor"),
+    ],
+)
+def test_a_new_supplier_part_on_an_inactive_item_or_supplier_is_refused(
+    world: World, which: str, field: str, code: str, es_word: str
+) -> None:
+    supplier, item = a_pair(world)
+    _deactivate(
+        world.a, Item if which == "item" else Supplier, (item if which == "item" else supplier).pk
+    )
+    before = event_count(world.a.tenant)
+    c = client(world.a)
+    response = c.post(url("supplierpart-list"), part_body(supplier, item), format="json", **ES)
+    error = body(response)["errors"][field][0]
+    assert response.status_code == 400 and error["code"] == code
+    assert "inactivo" in error["message"] and es_word in error["message"]
+    en = body(c.post(url("supplierpart-list"), part_body(supplier, item), format="json", **EN))
+    assert "new supplier parts cannot use it" in en["errors"][field][0]["message"]
+    assert event_count(world.a.tenant) == before
+    with tenant_context(world.a.tenant):
+        assert SupplierPart.objects.count() == 0
+
+
+def test_both_inactive_reports_both_and_another_tenant_is_unaffected(world: World) -> None:
+    supplier, item = a_pair(world)
+    _deactivate(world.a, Item, item.pk)
+    _deactivate(world.a, Supplier, supplier.pk)
+    errors = body(
+        client(world.a).post(url("supplierpart-list"), part_body(supplier, item), format="json")
+    )["errors"]
+    assert errors["item"][0]["code"] == "item_inactive"
+    assert errors["supplier"][0]["code"] == "supplier_inactive"
+    b_supplier, b_item = b_pair(world)
+    assert (
+        client(world.b)
+        .post(url("supplierpart-list"), part_body(b_supplier, b_item), format="json")
+        .status_code
+        == 201
+    )
+
+
+def test_an_existing_part_on_an_inactive_parent_can_still_be_edited_and_deactivated(
+    world: World,
+) -> None:
+    supplier, item = a_pair(world)
+    part = mk_part(world.a.tenant, supplier, item)
+    _deactivate(world.a, Item, item.pk)
+    _deactivate(world.a, Supplier, supplier.pk)
+    c = client(world.a)
+    detail = url("supplierpart-detail", pk=part.pk)
+    edited = c.patch(detail, {"unit_cost": "9.0000", "lead_time_days": 3}, format="json")
+    assert edited.status_code == 200 and body(edited)["unit_cost"] == "9.0000"
+    assert c.patch(detail, {"is_active": False}, format="json").status_code == 200
+    again = c.put(detail, part_body(supplier, item, moq=2, is_active=False), format="json")
+    assert again.status_code == 200  # a full PUT that keeps it inactive is not a reactivation
+
+
+@pytest.mark.parametrize("which", ["item", "supplier"])
+def test_reactivating_a_part_whose_item_or_supplier_is_inactive_is_refused(
+    world: World, which: str
+) -> None:
+    supplier, item = a_pair(world)
+    part = mk_part(world.a.tenant, supplier, item, is_active=False)
+    _deactivate(
+        world.a, Item if which == "item" else Supplier, (item if which == "item" else supplier).pk
+    )
+    before = event_count(world.a.tenant)
+    response = client(world.a).patch(
+        url("supplierpart-detail", pk=part.pk), {"is_active": True}, format="json", **ES
+    )
+    error = body(response)["errors"]["is_active"][0]
+    assert response.status_code == 400 and error["code"] == f"{which}_inactive"
+    assert "reactivar" in error["message"]
+    assert event_count(world.a.tenant) == before
+    with tenant_context(world.a.tenant):
+        assert SupplierPart.objects.get(pk=part.pk).is_active is False
+
+
+def test_reactivating_works_once_the_parents_are_active(world: World) -> None:
+    supplier, item = a_pair(world)
+    part = mk_part(world.a.tenant, supplier, item, is_active=False)
+    response = client(world.a).patch(
+        url("supplierpart-detail", pk=part.pk), {"is_active": True}, format="json"
+    )
+    assert response.status_code == 200 and body(response)["is_active"] is True
+
+
 # ---- audit atomicity --------------------------------------------------------------------------
 
 
