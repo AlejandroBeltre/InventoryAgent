@@ -99,6 +99,17 @@ Tick each; note what to change.
 - [ ] Look at: search, sort, filters, pagination, empty state, form errors (try empty SKU, pack size 0, received before ordered), deactivate confirmation, supplier part dialog, read-only view as viewer, tier badge column.
 - [ ] Decide: Q4 hidden vs disabled, Q5 who edits, Q14 (decided: no deletes, "contact support" note), default-location note. Open the Status column: text-only pills (Active, Inactive, Pending, Received). Units and pack size are intentionally unchanged (Q17 pending).
 
+**B2. Two-step verification (`mockups/login-mfa.html`, `mockups/security.html`)**
+- [ ] Verify screen: type 123456 (auto-advance, auto-submit); anything else shows the error with the clock hint; try Backspace, arrows and paste. Use a recovery code; locked; rate limited; expired step; the two session edge screens.
+- [ ] Forced setup: explanation, QR placeholder with setup key and Copy key, confirm code, ten recovery codes shown once with the "I saved them" box. Note the Open decision banner (Q20).
+- [ ] Account security: status, regenerate codes (step-up), turn off (blocked when required: switch role to Approver or open "enabled_required"), replace authenticator placeholder (open decision), step-up preview dialog (three wrong tries lock).
+- [ ] Decide Q20 to Q25.
+
+**D2. Units (decided Q17; items.html, parts.html, purchases.html, stock.html)**
+- [ ] Items list: stock unit and net content columns, stock-unit filter. Item form: stock unit select grouped by kind, net content quantity plus unit (try only one of the two to see the both-or-neither error).
+- [ ] Supplier parts (new nav entry): "10 bags per box" is always shown with its units; the live preview under the form; deactivate and reactivate, no delete.
+- [ ] Purchases and Stock show quantities with units ("200 bags"). Whole numbers only for now: decimals for kg or lb stock are open (Q19).
+
 **E. Stock (`mockups/stock.html`)**
 - [ ] Look at: overview with tier and stale badges, counts (negative blocked), adjustments (zero blocked, reason required), stockouts (ongoing).
 - [ ] Decide: is the overview tab the right size for Sprint 2?

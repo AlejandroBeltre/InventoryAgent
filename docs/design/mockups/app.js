@@ -47,6 +47,16 @@
     return '<button type="' + (o.type || 'button') + '" class="btn btn-icon ' + (o.kind ? 'btn-' + o.kind : 'btn-quiet') + '" title="' + esc(label) + '" aria-label="' + esc(label) + '"' + (o.pressed != null ? ' aria-pressed="' + o.pressed + '"' : '') +
       (o.act ? ' data-act="' + o.act + '"' : '') + (o.id ? ' id="' + o.id + '"' : '') + (dis ? ' aria-disabled="true"' : '') + (o.data || '') + '>' + icon(name) + '<span class="ibt" aria-hidden="true">' + esc(o.short || label) + '</span></button>';
   };
+  /* Units: controlled list (S2-21). The UI always shows a unit next to a quantity and "N stock units per pack unit", never a bare pack number. */
+  function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+  A.unit = function (code, count) { return t('unit.' + code, { count: count == null ? 1 : count }); };
+  A.unitName = function (code) { return cap(A.unit(code, 1)); };
+  A.unitGroups = function (kinds) {
+    return kinds.map(function (k) { return [t('unit.kind.' + k), A.data.units.filter(function (u) { return u.kind === k; }).map(function (u) { return [u.code, A.unitName(u.code) + (k === 'weight' || k === 'volume' ? ' (' + t('unit.' + u.code + '.abbr') + ')' : '')]; })]; });
+  };
+  A.netLabel = function (it) { return it.netQty ? t('net.label', { qty: A.num(it.netQty), unit: t('unit.' + it.netUnit + '.abbr') }) : '\u2014'; };
+  A.qty = function (itemId, n) { var it = A.data.itemById(itemId); return A.num(n) + ' ' + A.unit(it.stockUnit, n); };
+  A.packLabel = function (p) { var it = A.data.itemById(p.itemId); return t('pack.label', { qty: A.num(p.pack), stockUnit: A.unit(it.stockUnit, p.pack), packUnit: A.unit(p.packUnit, 1) }); };
   A.pill = function (kind, text) { return '<span class="badge badge-' + kind + '">' + text + '</span>'; };
   A.banner = function (kind, title, body, o) {
     o = o || {};
@@ -97,7 +107,9 @@
     if (f.type === 'checkbox') {
       return '<div class="field"><div class="check"><input type="checkbox"' + attrs + (v ? ' checked' : '') + '><div><label for="' + id + '">' + t(f.label) + '</label>' + (f.hint ? '<p class="hint" id="h-' + f.name + '">' + t(f.hint) + '</p>' : '') + '</div></div></div>';
     }
-    if (f.type === 'select') {
+    if (f.type === 'select' && f.groups) {
+      ctl = '<select class="input"' + attrs + '><option value="">\u2014</option>' + f.groups().map(function (g) { return '<optgroup label="' + esc(g[0]) + '">' + g[1].map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(v) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</optgroup>'; }).join('') + '</select>';
+    } else if (f.type === 'select') {
       ctl = '<select class="input"' + attrs + '><option value="">\u2014</option>' + f.opts().map(function (o) { return '<option value="' + esc(o[0]) + '"' + (String(v) === String(o[0]) ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select>';
     } else if (f.type === 'textarea') {
       ctl = '<textarea class="input" rows="3"' + attrs + '>' + esc(v) + '</textarea>';
@@ -118,7 +130,7 @@
       else if (f.type === 'decimal') { if (!/^\d*\.?\d+$|^-\d*\.?\d+$/.test(s)) e = ['val.number']; else if (f.min != null && +s < f.min) e = ['val.min_number', { min: f.min }]; }
       else if (f.type === 'date') { if (isNaN(Date.parse(s))) e = ['val.date_invalid']; }
       else if (f.type === 'text' || f.type === 'textarea') { if (f.max && s.length > f.max) e = ['val.max_length', { max: f.max }]; }
-      if (!e && f.check && s !== '') e = f.check(vals, s);
+      if (!e && f.check && (s !== '' || f.always)) e = f.check(vals, s);
       if (e) errs[f.name] = e;
     });
     return errs;
@@ -191,7 +203,7 @@
   };
 
   /* ---------- rendering ---------- */
-  var NAV = [['items', 'nav.items', 'items.html', false, 'inventory_2'], ['suppliers', 'nav.suppliers', 'other.html#suppliers', false, 'local_shipping'], ['sales', 'nav.sales', 'other.html#sales', false, 'point_of_sale'], ['purchases', 'nav.purchases', 'purchases.html', false, 'shopping_cart'], ['stock', 'nav.stock', 'stock.html', false, 'warehouse'], ['import', 'nav.import', 'import.html', true, 'upload_file']];
+  var NAV = [['items', 'nav.items', 'items.html', false, 'inventory_2'], ['suppliers', 'nav.suppliers', 'other.html#suppliers', false, 'local_shipping'], ['sales', 'nav.sales', 'other.html#sales', false, 'point_of_sale'], ['parts', 'nav.supplier_parts', 'parts.html', false, 'category'], ['purchases', 'nav.purchases', 'purchases.html', false, 'shopping_cart'], ['stock', 'nav.stock', 'stock.html', false, 'warehouse'], ['import', 'nav.import', 'import.html', true, 'upload_file']];
 
   /* ---------- logo concepts (inline SVG, system fonts only). a is recommended. ---------- */
   var BRAND = {
@@ -241,7 +253,7 @@
       langSwitch() +
       '<div class="menuwrap"><button type="button" class="btn" id="usermenu" aria-haspopup="menu" aria-expanded="false" aria-controls="umenu" data-act="usermenu" title="' + t('user.menu') + '">' + icon('account_circle') + '<span class="menulbl">' + t('user.menu') + '</span>' + icon('expand_more') + '</button>' +
       '<div class="menu" id="umenu" role="menu" hidden><div class="who" role="presentation">' + t('user.signed_in_as', { email: USER }) + '<br>' + t('role.' + S.role) + '</div>' +
-      '<button type="button" role="menuitem" data-act="go" data-href="login.html#changepw">' + icon('password') + t('user.change_password') + '</button><button type="button" role="menuitem" data-act="go" data-href="login.html#logged_out">' + icon('logout') + t('user.logout') + '</button></div></div></header>' +
+      '<button type="button" role="menuitem" data-act="go" data-href="security.html">' + icon('shield_lock') + t('user.security') + '</button><button type="button" role="menuitem" data-act="go" data-href="login.html#changepw">' + icon('password') + t('user.change_password') + '</button><button type="button" role="menuitem" data-act="go" data-href="login.html#logged_out">' + icon('logout') + t('user.logout') + '</button></div></div></header>' +
       '<nav class="sidebar" id="sidebar" aria-label="' + t('a11y.main_nav') + '"><h2>' + t('nav.group_data') + '</h2>' + nav + '</nav><main id="main" tabindex="-1"></main></div>';
   }
   function mainHtml() {

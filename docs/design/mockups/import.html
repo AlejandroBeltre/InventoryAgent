@@ -17,25 +17,26 @@
   var ENT = ['items', 'suppliers', 'supplier_parts', 'sales', 'purchases', 'stock'];
   /* Template headers are owned by the backend (S2-05). Inline here only so the mockup can download a template. */
   var HEAD = {
-    en: { items: ['sku', 'name', 'unit_of_measure', 'pack_size', 'is_active'], suppliers: ['name', 'is_active'], supplier_parts: ['supplier', 'sku', 'moq', 'pack_size', 'lead_time_days', 'unit_cost'], sales: ['date', 'sku', 'quantity', 'unit_price'], purchases: ['supplier', 'sku', 'ordered_date', 'received_date', 'quantity', 'unit_cost'], stock: ['sku', 'as_of_date', 'on_hand', 'source', 'is_stockout'] },
-    es: { items: ['sku', 'nombre', 'unidad_de_medida', 'tamano_empaque', 'activo'], suppliers: ['nombre', 'activo'], supplier_parts: ['proveedor', 'sku', 'cantidad_minima', 'tamano_empaque', 'plazo_entrega_dias', 'costo_unitario'], sales: ['fecha', 'sku', 'cantidad', 'precio_unitario'], purchases: ['proveedor', 'sku', 'fecha_pedido', 'fecha_recepcion', 'cantidad', 'costo_unitario'], stock: ['sku', 'fecha_conteo', 'existencias', 'origen', 'es_quiebre'] }
+    en: { items: ['sku', 'name', 'stock_unit', 'net_content_quantity', 'net_content_unit', 'is_active'], suppliers: ['name', 'is_active'], supplier_parts: ['supplier', 'sku', 'moq', 'pack_size', 'pack_unit', 'lead_time_days', 'unit_cost', 'is_active'], sales: ['date', 'sku', 'quantity', 'unit_price'], purchases: ['supplier', 'sku', 'ordered_date', 'received_date', 'quantity', 'unit_cost'], stock: ['sku', 'as_of_date', 'on_hand', 'source', 'is_stockout'] },
+    es: { items: ['sku', 'nombre', 'unidad_inventario', 'contenido_neto_cantidad', 'contenido_neto_unidad', 'activo'], suppliers: ['nombre', 'activo'], supplier_parts: ['proveedor', 'sku', 'cantidad_minima', 'unidades_por_empaque', 'unidad_empaque', 'plazo_entrega_dias', 'costo_unitario', 'activo'], sales: ['fecha', 'sku', 'cantidad', 'precio_unitario'], purchases: ['proveedor', 'sku', 'fecha_pedido', 'fecha_recepcion', 'cantidad', 'costo_unitario'], stock: ['sku', 'fecha_conteo', 'existencias', 'origen', 'es_quiebre'] }
   };
-  var SAMPLE = { items: 'ARR-001,Arroz selecto 5 lb,bolsa,10,1', suppliers: 'Molinos del Cibao,1', supplier_parts: 'Molinos del Cibao,ARR-001,20,10,7,245.50', sales: '2026-12-01,ARR-001,12,310', purchases: 'Molinos del Cibao,ARR-001,2026-11-03,2026-11-10,200,245.50', stock: 'ARR-001,2026-12-18,140,count,0' };
-  var KEYS = { items: { key: 0, num: 3 }, suppliers: { key: 0, num: -1 }, supplier_parts: { key: 1, num: 2, sup: 0 }, sales: { key: 1, num: 2, date: 0 }, purchases: { key: 1, num: 4, date: 2, sup: 0, recv: 3 }, stock: { key: 0, num: 2, date: 1 } };
+  var SAMPLE = { items: 'ARR-001,Arroz selecto 5 lb,bolsa,5,lb,1', suppliers: 'Molinos del Cibao,1', supplier_parts: 'Molinos del Cibao,ARR-001,20,10,caja,7,245.50,1', sales: '2026-12-01,ARR-001,12,310', purchases: 'Molinos del Cibao,ARR-001,2026-11-03,2026-11-10,200,245.50', stock: 'ARR-001,2026-12-18,140,count,0' };
+  var KEYS = { items: { key: 0, num: 3, unit: 2 }, suppliers: { key: 0, num: -1 }, supplier_parts: { key: 1, num: 2, sup: 0, unit: 4 }, sales: { key: 1, num: 2, date: 0 }, purchases: { key: 1, num: 4, date: 2, sup: 0, recv: 3 }, stock: { key: 0, num: 2, date: 1 } };
   var SCEN = ['mixed', 'clean', 'all_invalid', 'large', 'too_large', 'wrong_type', 'missing_columns', 'unreadable', 'commit_failed'];
   var W = { step: 1, entity: 'items', tpl: null, scenario: 'mixed', file: null, phase: 'idle', pct: 0, done: 0, total: 0, valid: 0, invalid: 0, errors: [], uploadErr: null, result: null, timer: null };
   var LIMITS = { size: '10 MB', rows: 50000 };
 
   function head(lang) { return HEAD[lang || W.tpl || S.lang][W.entity]; }
   function makeErrors(n) {
-    var h = head(), k = KEYS[W.entity], out = [], codes = ['required', 'not_integer', 'negative', 'invalid_date', 'duplicate_in_file', 'below_min', 'unknown_item', 'unknown_supplier', 'already_exists', 'too_long', 'invalid_choice', 'received_before_ordered'];
+    var h = head(), k = KEYS[W.entity], out = [], codes = ['required', 'not_integer', 'negative', 'invalid_date', 'duplicate_in_file', 'below_min', 'unknown_item', 'unknown_supplier', 'already_exists', 'too_long', 'invalid_choice', 'received_before_ordered', 'invalid_unit', 'net_content_both'];
     var ok = codes.filter(function (c) {
+      if (c === 'invalid_unit') return k.unit != null; if (c === 'net_content_both') return W.entity === 'items';
       if (c === 'invalid_date') return k.date != null; if (c === 'received_before_ordered') return k.recv != null;
       if (c === 'unknown_item') return W.entity !== 'items' && W.entity !== 'suppliers'; if (c === 'unknown_supplier') return k.sup != null;
       if (c === 'already_exists') return W.entity === 'items' || W.entity === 'suppliers'; if (c === 'not_integer' || c === 'negative' || c === 'below_min') return k.num >= 0; return true;
     });
-    var col = { required: k.key, not_integer: k.num, negative: k.num, invalid_date: k.date, duplicate_in_file: k.key, below_min: k.num, unknown_item: k.key, unknown_supplier: k.sup, already_exists: k.key, too_long: W.entity === 'items' ? 1 : 0, invalid_choice: h.length - 1, received_before_ordered: k.recv };
-    var val = { required: '', not_integer: '12,5x', negative: '-4', invalid_date: '31/12/2026', duplicate_in_file: 'ARR-001', below_min: '0', unknown_item: 'ZZZ-999', unknown_supplier: 'Proveedor Fantasma', already_exists: 'ARR-001', too_long: 'x'.repeat(215), invalid_choice: 'maybe', received_before_ordered: '2026-11-01' };
+    var col = { required: k.key, not_integer: k.num, negative: k.num, invalid_date: k.date, duplicate_in_file: k.key, below_min: k.num, unknown_item: k.key, unknown_supplier: k.sup, already_exists: k.key, too_long: W.entity === 'items' ? 1 : 0, invalid_choice: h.length - 1, received_before_ordered: k.recv, invalid_unit: k.unit, net_content_both: 3 };
+    var val = { required: '', not_integer: '12,5x', negative: '-4', invalid_date: '31/12/2026', duplicate_in_file: 'ARR-001', below_min: '0', unknown_item: 'ZZZ-999', unknown_supplier: 'Proveedor Fantasma', already_exists: 'ARR-001', too_long: 'x'.repeat(215), invalid_choice: 'maybe', received_before_ordered: '2026-11-01', invalid_unit: 'cajon', net_content_both: '5' };
     for (var i = 0; i < n; i++) { var c = ok[i % ok.length]; out.push({ row: 6 + i * 9 + (i % 3), col: h[col[c]], value: val[c], code: c, other: 5 + i, min: c === 'below_min' ? 1 : null, max: 200 }); }
     return out;
   }
