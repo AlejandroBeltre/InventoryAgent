@@ -19,12 +19,14 @@ Design (S2-01):
   other half of its key (the client network of a per account and IP lock). `refund` gives
   back one slot taken by an attempt that turned out to be correct (see accounts.lockout).
 * Client addresses (`client_bucket`): IPv6 counts by its /64 network (AUTH_IPV6_PREFIX), the
-  smallest block one subscriber usually gets, so one attacker cannot make 2^64 buckets.
+  smallest block one subscriber usually gets, so one attacker cannot make 2^64 buckets. An
+  address that does not parse is logged and counted in one shared bucket (fails closed).
 """
 
 from __future__ import annotations
 
 import ipaddress
+import logging
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -37,6 +39,8 @@ from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from .models import AuthThrottle
+
+logger = logging.getLogger(__name__)
 
 _STALE_AFTER = timedelta(hours=24)
 _PURGE_BATCH = 100
@@ -88,22 +92,64 @@ def client_ip(request: HttpRequest) -> str:
     return remote
 
 
+IPAddress = ipaddress.IPv4Address | ipaddress.IPv6Address
+
+# Every client address that could not be parsed shares ONE bucket (S2-27 review F2): an
+# unparseable value must never give each request a fresh bucket, which would silently disable
+# the per-network lock and the per-IP limits. Each occurrence is logged as a warning.
+UNPARSEABLE_BUCKET = "unparseable"
+
+
+def parse_client_address(value: str) -> IPAddress | None:
+    """The IP address in a client address value, or None when it is not one.
+
+    Accepted forms, explicitly: a bare address (``192.0.2.1``, ``2001:db8::1``), IPv4 with a
+    port (``192.0.2.1:8080``), and IPv6 in brackets with or without a port
+    (``[2001:db8::1]:8080``, ``[2001:db8::1]``), because some proxies append the port. An
+    IPv4-mapped IPv6 address (``::ffff:192.0.2.1``) is returned as its IPv4 address. Anything
+    else (a host name, an empty value, a bad port) is None.
+    """
+    text = value.strip()
+    host = text
+    if text.startswith("["):
+        end = text.find("]")
+        rest = text[end + 1 :] if end > 0 else "x"
+        if end < 0 or (rest and not (rest.startswith(":") and rest[1:].isdigit())):
+            return None
+        host = text[1:end]
+    elif text.count(":") == 1:  # IPv4 with a port (a bare IPv6 address has 2+ colons)
+        host, port = text.split(":")
+        if not port.isdigit():
+            return None
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return ip.ipv4_mapped
+    if text.startswith("[") and not isinstance(ip, ipaddress.IPv6Address):
+        return None  # brackets are only for IPv6
+    return ip
+
+
 def network_bucket(address: str) -> str:
     """The key a client address is counted under.
 
     IPv4: the address itself. IPv6: its /AUTH_IPV6_PREFIX network (64 by default), so the
-    addresses one subscriber controls share one bucket. An IPv4-mapped IPv6 address
-    (::ffff:192.0.2.1) counts as its IPv4 address. A value that is not an IP address (only
-    possible when AUTH_TRUSTED_PROXY_COUNT is wrong, or REMOTE_ADDR is missing) is used as an
-    opaque key, marked as such; it is never rewritten into an address.
+    addresses one subscriber controls share one bucket. Forms with a port are parsed
+    (`parse_client_address`). A value that is not an IP address (only possible when
+    AUTH_TRUSTED_PROXY_COUNT is wrong, the proxy writes something unexpected, or REMOTE_ADDR is
+    missing) is logged as a warning (without the value) and counted in the single shared
+    UNPARSEABLE_BUCKET: it fails closed, never open.
     """
-    try:
-        ip = ipaddress.ip_address(address)
-    except ValueError:
-        return f"raw:{address}"
+    ip = parse_client_address(address)
+    if ip is None:
+        logger.warning(
+            "client address could not be parsed; counted in the shared bucket "
+            "(check AUTH_TRUSTED_PROXY_COUNT and the proxy's X-Forwarded-For format)"
+        )
+        return UNPARSEABLE_BUCKET
     if isinstance(ip, ipaddress.IPv6Address):
-        if ip.ipv4_mapped is not None:
-            return str(ip.ipv4_mapped)
         prefix = int(settings.AUTH_IPV6_PREFIX)
         return str(ipaddress.IPv6Network((ip, prefix), strict=False))
     return str(ip)

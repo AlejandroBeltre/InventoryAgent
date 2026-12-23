@@ -90,9 +90,44 @@ def test_no_listed_key_looks_like_a_secret_or_personal_data() -> None:
     }
     assert [k for k in keys if _key_problem(k)] == []
     assert not any(word in k for k in keys for word in ("email", "name", "token"))
-    # The ONE network key, asked for by the owner (S2-27): a truncated prefix (/24, /48) built
-    # by accounts.login_failures.ip_prefix, never a full address (test_login_failure_aggregation).
+    # The ONE network key (S2-27): a truncated prefix, /24 or /48, never a full address. The
+    # owner accepted the PR #36 defaults, including these prefixes in the audit summary, on
+    # 2026-12-23 ("Usemos las decisiones default"). Its form is enforced at write time
+    # (audit.payloads.VALUE_RULES; test below).
     assert [k for k in keys if "ip" in k] == ["ip_prefix"]
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "203.0.113.7",  # an address
+        "203.0.113.7/32",
+        "203.0.113.0/25",
+        "203.0.0.0/16",
+        "203.0.113.5/24",  # host bits set
+        "2001:db8::1",
+        "2001:db8::1/128",
+        "2001:db8::/64",
+        "2001:DB8:1::/48",  # not canonical
+        "unknown ",
+        "",
+        7,
+    ],
+)
+def test_ip_prefix_values_other_than_a_24_or_48_network_are_refused(value: Any) -> None:
+    with transaction.atomic(), pytest.raises(InvalidAuditEvent):
+        record_platform_event(
+            event_type="auth.login_failed", actor=None, payload={**FAILED, "ip_prefix": value}
+        )
+
+
+@pytest.mark.parametrize("value", ["unknown", "203.0.113.0/24", "2001:db8:1::/48"])
+def test_ip_prefix_accepts_exactly_the_three_forms(value: str) -> None:
+    with transaction.atomic():
+        event = record_platform_event(
+            event_type="auth.login_failed", actor=None, payload={**FAILED, "ip_prefix": value}
+        )
+    assert event.payload["ip_prefix"] == value
 
 
 def test_every_event_type_is_dotted_lowercase_and_listed_once() -> None:

@@ -180,9 +180,9 @@ AUTH_THROTTLES = {
     "reset_ip": {"limit": 10, "window": 60 * 60},
     "reset_account": {"limit": 3, "window": 60 * 60},
     "confirm_ip": {"limit": 20, "window": 60 * 60},
-    # S2-02. Wrong MFA codes ALSO count against `login_account` (one lockout per account for
-    # every guessable secret); these two are the per-IP cap and the password re-check that
-    # starts an enrolment from a logged-in session.
+    # S2-02 / S2-27. Wrong MFA codes ALSO count in `login_pair` and `login_account` (the same
+    # per-network lock and account-wide ceiling as passwords); these two are the per-IP cap and
+    # the password re-check that starts an enrolment from a logged-in session.
     "mfa_ip": {"limit": 20, "window": 15 * 60},
     "mfa_password": {"limit": 5, "window": 15 * 60},
 }
@@ -201,6 +201,19 @@ if not (
 # (/24 or /48) and window, with the count and the first and last failure times.
 AUTH_LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60
 AUTH_LOGIN_FAILURE_FLUSH_BATCH = 50  # rows summarised per sweep
+# S2-27 review F3: a zero or negative value would divide by zero, or summarise nothing and let
+# failures pile up unaudited. Every throttle limit and window must be positive too.
+if not (
+    isinstance(AUTH_LOGIN_FAILURE_WINDOW_SECONDS, int)
+    and AUTH_LOGIN_FAILURE_WINDOW_SECONDS > 0
+    and isinstance(AUTH_LOGIN_FAILURE_FLUSH_BATCH, int)
+    and AUTH_LOGIN_FAILURE_FLUSH_BATCH > 0
+    and all(int(rule["limit"]) > 0 and int(rule["window"]) > 0 for rule in AUTH_THROTTLES.values())
+):
+    raise RuntimeError(
+        "AUTH_LOGIN_FAILURE_WINDOW_SECONDS, AUTH_LOGIN_FAILURE_FLUSH_BATCH and every "
+        "AUTH_THROTTLES limit and window must be positive integers"
+    )
 # How many trusted proxies sit in front of the app (0: use REMOTE_ADDR). REQUIRED when
 # DJANGO_DEBUG is off (no default: a wrong value silently breaks every per-IP limit); the human
 # sets it for Railway after confirming the hop count. 0 is legal when set on purpose.
