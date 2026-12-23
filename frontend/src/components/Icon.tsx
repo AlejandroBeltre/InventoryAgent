@@ -1,0 +1,33 @@
+import type React from "react";
+
+/** Material Symbols Outlined glyph names used by the app (components.md icon table). */
+export type IconName =
+  | "visibility"
+  | "visibility_off"
+  | "language"
+  | "account_circle"
+  | "expand_more"
+  | "password"
+  | "logout"
+  | "menu"
+  | "inventory_2"
+  | "local_shipping"
+  | "point_of_sale"
+  | "shopping_cart"
+  | "warehouse"
+  | "upload_file"
+  | "error"
+  | "warning"
+  | "check_circle"
+  | "info"
+  | "arrow_back"
+  | "construction";
+
+/** Decorative glyph. The accessible name always comes from visible text or an aria-label. */
+export function Icon({ name, className }: { name: IconName; className?: string }): React.JSX.Element {
+  return (
+    <span className={className === undefined ? "mi" : `mi ${className}`} aria-hidden="true">
+      {name}
+    </span>
+  );
+}
