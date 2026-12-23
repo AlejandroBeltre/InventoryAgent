@@ -8,7 +8,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
-from accounts import tokens
+from accounts import login_failures, tokens
 from accounts._write_guard import service_writes
 from accounts.models import AuthThrottle, Membership, RefreshTokenRecord, User
 from django.core import mail
@@ -216,10 +216,13 @@ def test_lockout_of_an_unknown_email_looks_exactly_the_same(world: World) -> Non
     assert unknown[4]["code"] == "account_locked"
 
 
-def test_lockout_is_per_account_not_per_ip(world: World) -> None:
+def test_lockout_does_not_spill_onto_other_accounts_of_the_same_ip(world: World) -> None:
     _fail(ADMIN_A, 5, REMOTE_ADDR="10.0.0.1")
     other = login(world.b.users["admin"].email, REMOTE_ADDR="10.0.0.1")
     assert other.status_code == 200
+    # S2-27: the lock is per account AND network; the same account elsewhere is not locked
+    # (tests/test_lockout_policy.py covers the pair, the ceiling and the reset).
+    assert login(ADMIN_A, REMOTE_ADDR="10.0.0.2").status_code == 200
 
 
 def test_per_ip_rate_limit(world: World) -> None:
@@ -250,21 +253,31 @@ def test_counters_store_only_hashes(world: World) -> None:
 
 def test_old_throttle_rows_are_purged(world: World, clock: Clock) -> None:
     login(UNKNOWN, "wrong")
-    assert AuthThrottle.objects.count() == 2  # the IP key and the account key
+    assert AuthThrottle.objects.count() == 3  # the IP, account-and-IP and account keys
     clock.advance(25 * 3600)
     login("another@example.com", "wrong")  # creating a row purges stale ones
-    assert AuthThrottle.objects.count() == 2
+    assert AuthThrottle.objects.count() == 3
 
 
 # ---- audit of failures ------------------------------------------------------------------
+# S2-27: failed logins are summarised per window (accounts.login_failures), so these tests
+# close the window and run the sweep before reading the log.
 
 
-def test_failed_login_of_an_unknown_email_stores_nothing_identifying(world: World) -> None:
+def _summarise(clock: Clock) -> None:
+    clock.advance(901)
+    login_failures.flush_all()
+
+
+def test_failed_login_of_an_unknown_email_stores_nothing_identifying(
+    world: World, clock: Clock
+) -> None:
     login(UNKNOWN, "wrong-password-1")
+    _summarise(clock)
     events = platform_events("auth.login_failed")
     assert len(events) == 1
     event = events[0]
-    assert event.payload == {"reason": "invalid_credentials"}
+    assert event.payload["reason"] == "invalid_credentials" and event.payload["count"] == 1
     assert event.actor_id is None and event.target_id == ""
     blob = json.dumps(
         [event.payload, event.target_model, event.target_id, event.correlation_id]
@@ -272,16 +285,18 @@ def test_failed_login_of_an_unknown_email_stores_nothing_identifying(world: Worl
     assert "ghost" not in blob and "example" not in blob and "wrong-password" not in blob
 
 
-def test_failed_login_of_a_member_is_a_tenant_event(world: World) -> None:
+def test_failed_login_of_a_member_is_a_tenant_event(world: World, clock: Clock) -> None:
     login(ADMIN_A, "wrong")
+    _summarise(clock)
     events = tenant_events(world.a.tenant, "auth.login_failed")
-    assert len(events) == 1 and events[0].payload == {"reason": "invalid_credentials"}
+    assert len(events) == 1 and events[0].payload["reason"] == "invalid_credentials"
     assert events[0].target_id == str(world.a.users["admin"].pk) and events[0].actor_id is None
     assert tenant_events(world.b.tenant, "auth.login_failed") == []
 
 
-def test_failed_login_of_a_tenantless_user_is_a_platform_event(world: World) -> None:
+def test_failed_login_of_a_tenantless_user_is_a_platform_event(world: World, clock: Clock) -> None:
     login(NOBODY, "wrong")
+    _summarise(clock)
     events = platform_events("auth.login_failed")
     assert len(events) == 1 and events[0].target_id == str(world.no_membership.pk)
 
@@ -291,21 +306,25 @@ def test_lockout_is_audited_once(world: World) -> None:
     login(ADMIN_A, "wrong")  # refused while locked: no new lock event
     login(ADMIN_A)
     events = tenant_events(world.a.tenant, "auth.account_locked")
-    assert len(events) == 1 and events[0].payload == {"lockout_seconds": 900}
+    assert len(events) == 1
+    assert events[0].payload == {"lockout_seconds": 900, "scope": "account_ip"}
 
 
-def test_inactive_account_failure_names_the_reason_only_in_the_audit_log(world: World) -> None:
+def test_inactive_account_failure_names_the_reason_only_in_the_audit_log(
+    world: World, clock: Clock
+) -> None:
     User.objects.create_user("inactive@example.com", PASSWORD, is_active=False)
-    login("inactive@example.com")
-    assert [e.payload for e in platform_events("auth.login_failed")] == [
-        {"reason": "user_inactive"}
-    ]
+    response = login("inactive@example.com")
+    assert response.json()["code"] == "invalid_credentials"
+    _summarise(clock)
+    assert [e.payload["reason"] for e in platform_events("auth.login_failed")] == ["user_inactive"]
 
 
-def test_no_audit_payload_anywhere_contains_a_secret(world: World) -> None:
+def test_no_audit_payload_anywhere_contains_a_secret(world: World, clock: Clock) -> None:
     login(ADMIN_A, "S3cret-Wrong-Pw")
     login(ADMIN_A)
     login(UNKNOWN, "S3cret-Wrong-Pw")
+    _summarise(clock)
     everything = json.dumps(
         [e.payload for e in tenant_events(world.a.tenant, "auth.login_failed")]
         + [e.payload for e in platform_events("auth.login_failed")]
@@ -820,12 +839,12 @@ def test_reset_confirm_is_rate_limited_per_ip(world: World) -> None:
 def test_email_failure_is_logged_audited_and_does_not_change_the_answer(
     world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    import accounts.views as views
+    import accounts.tasks as tasks  # S2-27: the email is sent by a Celery task (eager in tests)
 
     def broken(*args: Any, **kwargs: Any) -> None:
         raise ConnectionRefusedError(f"cannot reach smtp for {ADMIN_A}")
 
-    monkeypatch.setattr(views, "send_mail", broken)
+    monkeypatch.setattr(tasks, "send_mail", broken)
     response = reset_request(ADMIN_A)
     assert response.status_code == 202 and response.json() == {"status": "accepted"}
     assert len(platform_events("auth.password_reset_email_failed")) == 1
