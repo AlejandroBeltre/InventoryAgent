@@ -8,7 +8,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from catalog.models import Item
+from catalog.models import Item, SupplierPart
 from catalog.units import (
     ALL_CODES,
     NET_CONTENT_CODES,
@@ -379,9 +379,21 @@ def test_creating_a_part_locks_its_item_and_supplier_against_a_racing_deactivati
     thread.start()
     try:
         assert checked.wait(20)
+        # a child insert (a supplier part takes FOR KEY SHARE on item and supplier) is NOT blocked
+        with tenant_context(tenant), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '3s'")
+            SupplierPart.objects.create(
+                supplier=supplier,
+                item=item,
+                pack_unit="box",
+                lead_time_days=1,
+                unit_cost="1",
+            )
+        # but a deactivation (FOR NO KEY UPDATE) of either parent still is
         for model, pk in ((Item, item.pk), (Supplier, supplier.pk)):
             with tenant_context(tenant), pytest.raises(DatabaseError), transaction.atomic():
-                model.objects.select_for_update(nowait=True, of=("self",)).get(pk=pk)
+                model.objects.select_for_update(nowait=True, no_key=True, of=("self",)).get(pk=pk)
     finally:
         release.set()
         thread.join(30)

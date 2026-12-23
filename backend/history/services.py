@@ -78,7 +78,9 @@ def check_purchase_references(
     The supplier is also checked when the supplier part is new, because that part's supplier is
     the purchase's supplier.
 
-    Race: the related rows are read with a row lock (select_for_update), inside the caller's
+    Race: the related rows are read with a no-key row lock (select_for_update with
+    no_key=True: it must not conflict with the key-share lock that a child insert, such as
+    a sale or a stock record of the item, takes; see accounts/locking.py), inside the caller's
     transaction, always in the order supplier part, item, supplier (the catalog checks for a new
     supplier part use item, supplier, and a part update already holds its own part first, so the
     order is the same everywhere). Deactivation (an update through the catalog API) takes the
@@ -97,7 +99,7 @@ def check_purchase_references(
     )
     if new_part:
         part = (
-            SupplierPart.objects.select_for_update(of=("self",))
+            SupplierPart.objects.select_for_update(no_key=True, of=("self",))
             .filter(pk=purchase.supplier_part_id)
             .first()
         )
@@ -107,7 +109,11 @@ def check_purchase_references(
                 code="supplier_part_inactive",
             )
     if purchase.item_id is not None and purchase.item_id != previous_item_id:
-        item = Item.objects.select_for_update(of=("self",)).filter(pk=purchase.item_id).first()
+        item = (
+            Item.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk=purchase.item_id)
+            .first()
+        )
         if item is not None and not item.is_active:
             errors["item"] = ValidationError(
                 _("This item is inactive: new purchases cannot use it."), code="item_inactive"
@@ -116,7 +122,9 @@ def check_purchase_references(
         purchase.supplier_id != previous_supplier_id or new_part
     ):
         supplier = (
-            Supplier.objects.select_for_update(of=("self",)).filter(pk=purchase.supplier_id).first()
+            Supplier.objects.select_for_update(no_key=True, of=("self",))
+            .filter(pk=purchase.supplier_id)
+            .first()
         )
         if supplier is not None and not supplier.is_active:
             errors["supplier"] = ValidationError(
