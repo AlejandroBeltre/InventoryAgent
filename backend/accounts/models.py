@@ -325,10 +325,14 @@ class AuthThrottle(models.Model):
     web process, survives restarts and needs no new infrastructure. Written only by
     accounts.throttle, outside any surrounding transaction so counts survive a failed
     request.
+
+    `subject_hash` (S2-27) is an HMAC of the account a row is about ("" when none), so the
+    per account and IP rows of one account can all be cleared when its password is reset.
     """
 
     scope = models.CharField(max_length=32)
     key_hash = models.CharField(max_length=64)
+    subject_hash = models.CharField(max_length=64, blank=True, default="")
     window_started_at = models.DateTimeField()
     count = models.PositiveIntegerField(default=0)
     locked_until = models.DateTimeField(null=True, blank=True)
@@ -338,10 +342,48 @@ class AuthThrottle(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["scope", "key_hash"], name="accounts_throttle_unique")
         ]
-        indexes = [models.Index(fields=["updated_at"], name="accounts_throttle_updated")]
+        indexes = [
+            models.Index(fields=["updated_at"], name="accounts_throttle_updated"),
+            models.Index(fields=["scope", "subject_hash"], name="accounts_throttle_subject"),
+        ]
 
     def __str__(self) -> str:
         return f"{self.scope}:{self.key_hash[:8]}"
+
+
+class LoginFailureWindow(models.Model):
+    """Failed password logins counted per fixed window before they reach the audit log (S2-27,
+    S2-01 review F4). Not tenant data, not an audit table: rows are deleted once summarised.
+
+    One row per (account, reason, client network, window). `user_id` is the account's id, or 0
+    for an email that matches no account (nothing about an unknown email is stored, not even a
+    hash). `ip_prefix` is the client's network truncated to /24 (IPv4) or /48 (IPv6), or
+    "unknown" when the address could not be parsed. Written only by accounts.login_failures:
+    each failure adds to its row; once the window has ended the row becomes ONE
+    `auth.login_failed` event with the count and the first and last failure times, and the
+    row is deleted in the same transaction.
+    """
+
+    user_id = models.BigIntegerField()  # 0: no such account. Not a foreign key on purpose.
+    reason = models.CharField(max_length=32)
+    ip_prefix = models.CharField(max_length=64)
+    window_started_at = models.DateTimeField()
+    window_ends_at = models.DateTimeField()
+    count = models.PositiveIntegerField(default=0)
+    first_failed_at = models.DateTimeField()
+    last_failed_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user_id", "reason", "ip_prefix", "window_started_at"],
+                name="accounts_loginfailure_unique",
+            )
+        ]
+        indexes = [models.Index(fields=["window_ends_at"], name="accounts_loginfailure_ends")]
+
+    def __str__(self) -> str:
+        return f"{self.user_id}:{self.reason}:{self.ip_prefix}:{self.count}"
 
 
 class RefreshTokenRecord(models.Model):

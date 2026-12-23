@@ -10,13 +10,15 @@ Failure rules:
 * every failure is {"code", "detail"} with a stable code (accounts.errors);
 * known and unknown emails get the same status, body and work (no enumeration);
 * failed attempts are counted BEFORE the password is checked and persist (accounts.throttle);
+* login lockout is per (account, client network) plus an account-wide ceiling (accounts.lockout);
+* failed logins reach the audit log as one summary per window (accounts.login_failures);
+* the reset email is sent by a Celery task (accounts.tasks), never inside the request;
 * a failure writes its audit event inside its own atomic block and then RETURNS a response
   (never raises afterwards), so the event survives the failed request.
 """
 
 from __future__ import annotations
 
-import logging
 from typing import Any, cast
 
 from django.conf import settings
@@ -24,12 +26,10 @@ from django.contrib.auth import authenticate
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.tokens import default_token_generator
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.core.mail import send_mail
 from django.db import transaction
-from django.utils import timezone, translation
-from django.utils.encoding import force_bytes, force_str
-from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
-from django.utils.translation import gettext
+from django.utils import timezone
+from django.utils.encoding import force_str
+from django.utils.http import urlsafe_base64_decode
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema
 from rest_framework import status
@@ -38,7 +38,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from tenants.api import TenantAPIView
 
-from . import jwt, locking, mfa, throttle, tokens
+from . import jwt, locking, lockout, login_failures, mfa, tasks, throttle, tokens
 from .audit_events import emit
 from .errors import error_response
 from .hooks import run_post_password_hooks
@@ -61,8 +61,6 @@ from .serializers import (
     PasswordResetRequestSerializer,
 )
 from .step_up import ensure_step_up
-
-logger = logging.getLogger(__name__)
 
 REFRESH_COOKIE_PATH = "/api/auth/token/"
 
@@ -145,6 +143,47 @@ def rate_limited(verdict: throttle.Verdict) -> Response:
     )
 
 
+def note_locks(user: User | None, address: str, *, pair: bool, account: bool) -> None:
+    """Record the locks a login attempt put on (S2-27 review F1).
+
+    For a real account (active or not): `emit_locks`, an immediate `auth.account_locked`
+    (bounded by the number of users). For an email that matches no account: one count each in
+    the per-window summary (accounts.login_failures, reasons locked_account_ip /
+    locked_account), so random unknown emails cannot grow the platform log. Both paths make
+    one write per lock; the response is the same.
+    """
+    if user is not None:
+        emit_locks(user, pair=pair, account=account)
+        return
+    if pair:
+        login_failures.record(None, "locked_account_ip", address)
+    if account:
+        login_failures.record(None, "locked_account", address)
+
+
+def emit_locks(user: User | None, *, pair: bool, account: bool) -> None:
+    """One `auth.account_locked` per lock this call put on (own transaction; S2-27).
+
+    `scope` says which: `account_ip` (this account, from one client network) or `account`
+    (the account-wide ceiling: locked everywhere). Nothing about the network is stored here.
+    """
+    if not (pair or account):
+        return
+    with transaction.atomic():
+        if pair:
+            emit(
+                "auth.account_locked",
+                user=user,
+                payload={"lockout_seconds": lockout.pair_lockout(), "scope": "account_ip"},
+            )
+        if account:
+            emit(
+                "auth.account_locked",
+                user=user,
+                payload={"lockout_seconds": lockout.account_lockout(), "scope": "account"},
+            )
+
+
 def password_problems(password: str, user: User) -> list[dict[str, str]]:
     try:
         validate_password(password, user)
@@ -194,25 +233,41 @@ class LoginView(TenantAPIView):
         data.is_valid(raise_exception=True)
         email: str = data.validated_data["email"]
         password: str = data.validated_data["password"]
-        lockout = int(settings.AUTH_LOCKOUT_SECONDS)
+        address = throttle.client_ip(request)  # trusted-proxy rule, never raw X-Forwarded-For
+        bucket = throttle.network_bucket(address)
 
-        ip_verdict = throttle.attempt("login_ip", throttle.client_ip(request))
+        ip_verdict = throttle.attempt("login_ip", bucket)
         if not ip_verdict.allowed:
             return rate_limited(ip_verdict)
-        account = throttle.attempt("login_account", email, lockout=lockout)
-        if not account.allowed:
-            if account.just_locked:
-                self._record_failure(email, lockout, locked=True)
-            return rate_limited(account)
+        gate = lockout.begin(email, bucket)
+        if not gate.allowed:
+            if gate.pair_just_locked or gate.account_just_locked:
+                note_locks(
+                    User.objects.filter(email=email).first(),
+                    address,
+                    pair=gate.pair_just_locked,
+                    account=gate.account_just_locked,
+                )
+            return rate_limited(gate.verdict)
 
         # Django's backend hashes a dummy password when the user does not exist, and
         # returns None for an inactive user after checking the password: same work either way.
         user = authenticate(request, username=email, password=password)
         if user is None:
-            verdict = throttle.register_failure("login_account", email, lockout=lockout)
-            self._record_failure(email, lockout, locked=verdict.just_locked)
-            if verdict.locked:
-                return rate_limited(verdict)
+            failure = lockout.fail(email, bucket)
+            known = User.objects.filter(email=email).first()
+            reason = (
+                "user_inactive"
+                if known is not None and not known.is_active
+                else "invalid_credentials"
+            )
+            # The locks first (immediate for a real account, summarised for an unknown email).
+            note_locks(
+                known, address, pair=failure.pair_just_locked, account=failure.account_just_locked
+            )
+            login_failures.record(known, reason, address)  # summarised per window (review F4)
+            if failure.verdict.locked:
+                return rate_limited(failure.verdict)
             return error_response(
                 "invalid_credentials",
                 _("The email or password is not correct."),
@@ -220,26 +275,14 @@ class LoginView(TenantAPIView):
             )
 
         assert isinstance(user, User)  # noqa: S101 - narrows the type for mypy
+        lockout.factor_ok(email, gate)  # the ceiling counts failures only
         run_post_password_hooks(request, user)  # MFA extension point (S2-02)
         with transaction.atomic():
             pair = tokens.issue_token_pair(user)
             User.objects.filter(pk=user.pk).update(last_login=timezone.now())
             emit("auth.login_succeeded", user=user, actor=user)
-        throttle.clear("login_account", email)
+        lockout.succeeded(email, bucket)
         return token_response(pair, user)
-
-    @staticmethod
-    def _record_failure(email: str, lockout: int, *, locked: bool) -> None:
-        known = User.objects.filter(email=email).first()
-        reason = (
-            "user_inactive"
-            if known is not None and not known.is_active
-            else ("invalid_credentials")
-        )
-        with transaction.atomic():
-            emit("auth.login_failed", user=known, payload={"reason": reason})
-            if locked:
-                emit("auth.account_locked", user=known, payload={"lockout_seconds": lockout})
 
 
 # ---- refresh ------------------------------------------------------------------
@@ -297,7 +340,7 @@ class TokenRefreshView(TenantAPIView):
                 _("This request is not allowed from this origin."),
                 status.HTTP_403_FORBIDDEN,
             )
-        verdict = throttle.attempt("refresh_ip", throttle.client_ip(request))
+        verdict = throttle.attempt("refresh_ip", throttle.client_bucket(request))
         if not verdict.allowed:
             return rate_limited(verdict)
         cookie = request.COOKIES.get(settings.AUTH_REFRESH_COOKIE_NAME)
@@ -398,13 +441,13 @@ class PasswordChangeView(TenantAPIView):
         has_mfa = mfa.is_enabled(user)
         if has_mfa:
             ensure_step_up(request)
-        lockout = int(settings.AUTH_LOCKOUT_SECONDS)
+        lock_seconds = int(settings.AUTH_LOCKOUT_SECONDS)
         identifier = str(user.pk)
-        verdict = throttle.attempt("pwchange_account", identifier, lockout=lockout)
+        verdict = throttle.attempt("pwchange_account", identifier, lockout=lock_seconds)
         if not verdict.allowed:
             return rate_limited(verdict)
         if not user.check_password(data.validated_data["current_password"]):
-            lock = throttle.register_failure("pwchange_account", identifier, lockout=lockout)
+            lock = throttle.register_failure("pwchange_account", identifier, lockout=lock_seconds)
             with transaction.atomic():
                 emit("auth.password_change_failed", user=user, actor=user)
             if lock.locked:
@@ -440,28 +483,14 @@ class PasswordChangeView(TenantAPIView):
 # ---- password reset -----------------------------------------------------------
 
 
-def _reset_url(user: User) -> str:
-    uid = urlsafe_base64_encode(force_bytes(user.pk))
-    token = default_token_generator.make_token(user)
-    url: str = settings.PASSWORD_RESET_URL_TEMPLATE.format(uid=uid, token=token)
-    return url
-
-
-def _send_reset_email(user: User) -> None:
-    """Send through Django's configured EMAIL_BACKEND (the provider is the owner's choice)."""
-    minutes = int(settings.PASSWORD_RESET_TIMEOUT) // 60
-    with translation.override(user.locale):
-        subject = gettext("Reset your password")
-        body = gettext(
-            "We received a request to reset your password. Open this link to choose a new "
-            "one: %(url)s\n\nThe link works once and expires in %(minutes)d minutes. If you "
-            "did not ask for this, you can ignore this message."
-        ) % {"url": _reset_url(user), "minutes": minutes}
-    send_mail(subject, body, None, [user.email], fail_silently=False)
-
-
 class PasswordResetRequestView(TenantAPIView):
     """Always answers 202 with the same body, whether or not the email exists."""
+
+    # S2-27 (review F5): the email is sent by the Celery task `accounts.send_password_reset_email`.
+    # Known and unknown emails do the same synchronous work here: one audit event in its own
+    # transaction, then one enqueue (`user_id=None` for an unknown or inactive email). A broker
+    # failure raises for both alike (loud, and still no difference between them). Kept as a
+    # comment, not in the docstring, because the docstring is the public OpenAPI description.
 
     authentication_classes: list[Any] = []
     permission_classes = [AllowAny]
@@ -481,7 +510,7 @@ class PasswordResetRequestView(TenantAPIView):
         data = PasswordResetRequestSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         email: str = data.validated_data["email"]
-        ip_verdict = throttle.attempt("reset_ip", throttle.client_ip(request))
+        ip_verdict = throttle.attempt("reset_ip", throttle.client_bucket(request))
         if not ip_verdict.allowed:
             return rate_limited(ip_verdict)
         account = throttle.attempt("reset_account", email)  # counted whether or not it exists
@@ -498,15 +527,7 @@ class PasswordResetRequestView(TenantAPIView):
         else:
             with transaction.atomic():
                 emit("auth.password_reset_requested", user=user)
-            try:
-                _send_reset_email(user)
-            except Exception as exc:  # noqa: BLE001 - logged and audited; the reply must not differ
-                # Same reply for known and unknown emails is a security requirement, so the
-                # failure cannot be reported to the caller. It is logged (class name only: SMTP
-                # messages can contain the address) and written to the audit log.
-                logger.error("password reset email failed: %s", type(exc).__name__)
-                with transaction.atomic():
-                    emit("auth.password_reset_email_failed", user=user)
+        tasks.send_password_reset_email.delay(user.pk if user is not None else None)
         return Response({"status": "accepted"}, status=status.HTTP_202_ACCEPTED)
 
 
@@ -530,7 +551,7 @@ class PasswordResetConfirmView(TenantAPIView):
             return origin_refused()
         data = PasswordResetConfirmSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        verdict = throttle.attempt("confirm_ip", throttle.client_ip(request))
+        verdict = throttle.attempt("confirm_ip", throttle.client_bucket(request))
         if not verdict.allowed:
             return rate_limited(verdict)
         user = self._user_for(data.validated_data["uid"])
@@ -566,7 +587,7 @@ class PasswordResetConfirmView(TenantAPIView):
             locked.save(update_fields=["password"])
             tokens.invalidate_all_tokens(locked, "password_reset")
             emit("auth.password_reset_completed", user=locked)
-        throttle.clear("login_account", locked.email)  # a completed reset lifts a login lock
+        lockout.clear_account(locked.email)  # a completed reset lifts every login lock (S2-27)
         return Response({"status": "password_reset"})
 
     @staticmethod

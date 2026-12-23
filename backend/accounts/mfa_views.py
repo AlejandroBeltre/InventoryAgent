@@ -9,8 +9,9 @@
   disabling is refused where policy requires MFA.
 
 Failure rules are the S2-01 ones: {"code","detail"} bodies; every attempt is COUNTED before the
-code is checked (per IP in `mfa_ip`, per account in `login_account`, the same counter the
-password uses, so a correct password plus wrong codes locks the account); a failed attempt
+code is checked (per IP in `mfa_ip`, and in the same per account and network lock and
+account-wide ceiling the password uses, accounts.lockout, so a correct password plus wrong
+codes locks the account for that network, or everywhere at the ceiling); a failed attempt
 writes its audit event in its own atomic block and then RETURNS a response; a wrong code never
 says which kind of code it was.
 """
@@ -30,7 +31,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from tenants.api import TenantAPIView
 
-from . import jwt, locking, mfa, throttle, tokens
+from . import jwt, locking, lockout, mfa, throttle, tokens
 from .audit_events import emit
 from .authentication import MfaEnrolAuthentication
 from .errors import error_response
@@ -53,7 +54,7 @@ from .serializers import (
     MfaVerifySerializer,
 )
 from .step_up import FreshMfa, step_up_required
-from .views import _origin_allowed, origin_refused, rate_limited, token_response
+from .views import _origin_allowed, emit_locks, origin_refused, rate_limited, token_response
 
 CHALLENGE_MESSAGES = {
     "mfa_challenge_expired": _("This sign-in step has expired. Sign in again."),
@@ -79,32 +80,36 @@ def _unavailable() -> Response:
 
 
 def _ip_gate(request: Request) -> Response | None:
-    verdict = throttle.attempt("mfa_ip", throttle.client_ip(request))
+    verdict = throttle.attempt("mfa_ip", throttle.client_bucket(request))
     return None if verdict.allowed else rate_limited(verdict)
 
 
-def _account_gate(user: User) -> Response | None:
-    """Take an attempt slot on the account's login counter BEFORE any code is checked."""
-    lockout = int(settings.AUTH_LOCKOUT_SECONDS)
-    verdict = throttle.attempt("login_account", user.email, lockout=lockout)
-    if verdict.allowed:
-        return None
-    if verdict.just_locked:
-        with transaction.atomic():
-            emit("auth.account_locked", user=user, payload={"lockout_seconds": lockout})
-    return rate_limited(verdict)
+def _account_gate(request: Request, user: User) -> tuple[Response | None, lockout.Gate]:
+    """Take a slot on the account's login lock for this network, and on its account-wide
+    ceiling, BEFORE any code is checked (accounts.lockout)."""
+    gate = lockout.begin(user.email, throttle.client_bucket(request))
+    if gate.allowed:
+        return None, gate
+    emit_locks(user, pair=gate.pair_just_locked, account=gate.account_just_locked)
+    return rate_limited(gate.verdict), gate
 
 
-def _wrong_code(user: User, event: str, reason: str, status_code: int) -> Response:
+def _code_ok(request: Request, user: User, gate: lockout.Gate) -> None:
+    """A correct code: give the ceiling slot back and clear this network's failures."""
+    lockout.factor_ok(user.email, gate)
+    lockout.succeeded(user.email, throttle.client_bucket(request))
+
+
+def _wrong_code(
+    request: Request, user: User, event: str, reason: str, status_code: int
+) -> Response:
     """Count the failure, record it (own transaction), and answer; never says which factor."""
-    lockout = int(settings.AUTH_LOCKOUT_SECONDS)
-    verdict = throttle.register_failure("login_account", user.email, lockout=lockout)
+    failure = lockout.fail(user.email, throttle.client_bucket(request))
     with transaction.atomic():
         emit(event, user=user, actor=user, payload={"reason": reason})
-        if verdict.just_locked:
-            emit("auth.account_locked", user=user, payload={"lockout_seconds": lockout})
-    if verdict.locked:
-        return rate_limited(verdict)
+    emit_locks(user, pair=failure.pair_just_locked, account=failure.account_just_locked)
+    if failure.verdict.locked:
+        return rate_limited(failure.verdict)
     return error_response(
         "invalid_mfa_code", _("The verification code is not correct."), status_code
     )
@@ -158,7 +163,7 @@ class MfaVerifyView(TenantAPIView):
             )
         except mfa.MfaChallengeError as exc:
             return _challenge_error(exc.code)
-        blocked = _account_gate(user)
+        blocked, gate = _account_gate(request, user)
         if blocked is not None:
             return blocked
         try:
@@ -177,8 +182,8 @@ class MfaVerifyView(TenantAPIView):
         except mfa.MfaChallengeError as exc:  # the challenge was used by a parallel request
             return _challenge_error(exc.code)
         if not result.ok:
-            return _wrong_code(user, "mfa.verify_failed", result.reason, 401)
-        throttle.clear("login_account", user.email)
+            return _wrong_code(request, user, "mfa.verify_failed", result.reason, 401)
+        _code_ok(request, user, gate)
         return token_response(pair, user)
 
 
@@ -218,13 +223,13 @@ class MfaEnrolBeginView(TenantAPIView):
         if blocked is not None:
             return blocked
         if not via_challenge:
-            lockout = int(settings.AUTH_LOCKOUT_SECONDS)
+            lock_seconds = int(settings.AUTH_LOCKOUT_SECONDS)
             identifier = str(user.pk)
-            verdict = throttle.attempt("mfa_password", identifier, lockout=lockout)
+            verdict = throttle.attempt("mfa_password", identifier, lockout=lock_seconds)
             if not verdict.allowed:
                 return rate_limited(verdict)
             if not user.check_password(data.validated_data["password"]):
-                lock = throttle.register_failure("mfa_password", identifier, lockout=lockout)
+                lock = throttle.register_failure("mfa_password", identifier, lockout=lock_seconds)
                 with transaction.atomic():
                     emit(
                         "mfa.enroll_failed",
@@ -282,7 +287,10 @@ class MfaEnrolConfirmView(TenantAPIView):
         assert isinstance(user, User)  # noqa: S101
         data = MfaEnrolConfirmSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        blocked = _ip_gate(request) or _account_gate(user)
+        blocked = _ip_gate(request)
+        if blocked is not None:
+            return blocked
+        blocked, gate = _account_gate(request, user)
         if blocked is not None:
             return blocked
         auth = request.auth
@@ -312,8 +320,8 @@ class MfaEnrolConfirmView(TenantAPIView):
         except mfa.MfaAccountUnavailable:
             return _unavailable()
         if codes is None:
-            return _wrong_code(user, "mfa.enroll_failed", "invalid_code", 400)
-        throttle.clear("login_account", user.email)
+            return _wrong_code(request, user, "mfa.enroll_failed", "invalid_code", 400)
+        _code_ok(request, user, gate)
         if issued:
             response = token_response(issued[0], user)
             response.data["recovery_codes"] = codes
@@ -372,7 +380,10 @@ class MfaStepUpView(TenantAPIView):
         data.is_valid(raise_exception=True)
         if not mfa.is_enabled(user):
             return _conflict(mfa.MfaNotEnabled("MFA is not enabled"))
-        blocked = _ip_gate(request) or _account_gate(user)
+        blocked = _ip_gate(request)
+        if blocked is not None:
+            return blocked
+        blocked, gate = _account_gate(request, user)
         if blocked is not None:
             return blocked
         try:
@@ -384,8 +395,8 @@ class MfaStepUpView(TenantAPIView):
         except mfa.MfaAccountUnavailable:
             return _unavailable()
         if not result.ok:
-            return _wrong_code(user, "mfa.step_up_failed", result.reason, 400)
-        throttle.clear("login_account", user.email)
+            return _wrong_code(request, user, "mfa.step_up_failed", result.reason, 400)
+        _code_ok(request, user, gate)
         return _no_store(
             Response(
                 {
