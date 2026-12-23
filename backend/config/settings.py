@@ -25,6 +25,7 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "rest_framework",
+    "drf_spectacular",  # S2-25: OpenAPI schema generation (BSD-3-Clause)
     "tenants",
     "accounts",
     "audit",
@@ -78,7 +79,37 @@ REST_FRAMEWORK = {
     # JSON only: no form or multipart bodies, so a cross-site HTML form cannot POST to the API
     # without a CORS preflight.
     "DEFAULT_PARSER_CLASSES": ["accounts.parsers.StrictJSONParser"],
+    # S2-25: OpenAPI 3 schema (drf-spectacular) with the project's error body and parameters.
+    "DEFAULT_SCHEMA_CLASS": "core.openapi.ProjectAutoSchema",
 }
+
+# ---- OpenAPI schema (S2-25). --------------------------------------------------------------
+# The committed backend/openapi.yaml is the contract; tests/test_openapi_schema.py fails when it
+# drifts. Regenerate with `python -m core.export_openapi` from backend/.
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Inventory Decision Engine API",
+    "DESCRIPTION": (
+        "Multi-tenant API for the Inventory Decision Engine MVP. Every failure body is the Error "
+        "schema ({code, detail} plus optional keys). Authentication is a JWT access token in "
+        "`Authorization: Bearer <token>`; the refresh token lives in an HttpOnly cookie."
+    ),
+    "VERSION": "0.1.0",
+    "SERVE_INCLUDE_SCHEMA": False,
+    # Separate request and response components, so read-only and write-only fields are exact.
+    "COMPONENT_SPLIT_REQUEST": True,
+    "SCHEMA_PATH_PREFIX": r"/api/",
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "core.openapi.postprocess_error_responses",
+    ],
+    "ENUM_NAME_OVERRIDES": {},
+}
+# Who may fetch GET /api/schema/ (see core/schema_view.py). Off unless DJANGO_DEBUG is on; even
+# when on, the caller must be an authenticated member of a tenant. Parsed strictly, like every
+# flag that guards exposure.
+API_SCHEMA_ENABLED = parse_strict_bool(
+    "API_SCHEMA_ENABLED", os.environ.get("API_SCHEMA_ENABLED", "1" if DEBUG else "0")
+)
 
 # ---- JSON request body hardening (S2-19). Validated at startup, in every environment. ------
 # The size cap is checked before the body is read; the depth cap before json.loads runs.

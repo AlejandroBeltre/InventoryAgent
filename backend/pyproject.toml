@@ -13,6 +13,9 @@ dependencies = [
   "PyJWT>=2.8,<3",  # MIT, pure Python; used only behind accounts/jwt.py
   # Apache-2.0 OR BSD-3-Clause; used only in accounts/mfa_crypto.py (Fernet, TOTP secrets at rest)
   "cryptography>=43,<52",
+  # BSD-3-Clause; OpenAPI schema generation (S2-25). Upper bound: core/openapi.py overrides one
+  # private AutoSchema method (_map_basic_serializer), so a new minor version is reviewed first.
+  "drf-spectacular>=0.28,<0.31",
 ]
 
 [project.optional-dependencies]
@@ -37,6 +40,8 @@ strict = true
 python_version = "3.12"
 plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
 exclude = ["^\\.venv/"]
+# drf-spectacular ships partial type hints; calling its untyped functions is allowed (S2-25).
+untyped_calls_exclude = ["drf_spectacular"]
 
 [tool.django-stubs]
 django_settings_module = "config.settings"
