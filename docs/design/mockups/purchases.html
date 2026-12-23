@@ -18,9 +18,9 @@
   function fields() {
     var d = ro();
     return [
-      { name: 'item', label: 'field.item', type: 'select', req: true, disabled: d, opts: function () { return D.items.map(function (i) { return [i.id, i.sku + ' \u00B7 ' + i.name]; }); } },
+      { name: 'item', label: 'field.item', type: 'select', req: true, disabled: d, opts: function () { return D.items.map(function (i) { return [i.id, i.sku + ' \u00B7 ' + i.name + ' (' + A.unitName(i.stockUnit) + ')']; }); } },
       { name: 'supplier', label: 'field.supplier', type: 'select', req: true, disabled: d, opts: function () { return D.suppliers.map(function (s) { return [s.id, s.name]; }); } },
-      { name: 'part', label: 'field.supplier_part', type: 'select', hint: 'hint.supplier_part', disabled: d, opts: function () { return D.parts.map(function (p) { return [p.id, D.itemById(p.itemId).sku + ' \u00B7 ' + D.supplierById(p.supplierId).name]; }); },
+      { name: 'part', label: 'field.supplier_part', type: 'select', hint: 'hint.supplier_part', disabled: d, opts: function () { return D.parts.filter(function (p) { return p.active !== false; }).map(function (p) { return [p.id, D.itemById(p.itemId).sku + ' \u00B7 ' + D.supplierById(p.supplierId).name + ' \u00B7 ' + A.packLabel(p)]; }); },
         check: function (v, s) { var p = D.parts.filter(function (x) { return String(x.id) === s; })[0]; return p && (String(p.itemId) !== String(v.item) || String(p.supplierId) !== String(v.supplier)) ? ['val.part_mismatch'] : null; } },
       { name: 'ordered', label: 'field.ordered_date', type: 'date', req: true, disabled: d },
       { name: 'received', label: 'field.received_date', type: 'date', hint: 'hint.received_date', disabled: d, check: function (v, s) { return v.ordered && s < v.ordered ? ['val.received_before_ordered'] : null; } },
@@ -45,7 +45,7 @@
         { k: 'ordered', label: 'field.ordered_date', sort: true, html: function (r) { return A.date(r.ordered); } },
         { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return A.esc(D.itemById(r.itemId).name); } },
         { k: 'supplier', label: 'field.supplier', sort: true, val: function (r) { return D.supplierById(r.supplierId).name; }, html: function (r) { return A.esc(D.supplierById(r.supplierId).name); } },
-        { k: 'qty', label: 'field.quantity', sort: true, num: true, html: function (r) { return A.num(r.qty); } },
+        { k: 'qty', label: 'field.quantity', sort: true, num: true, html: function (r) { return A.qty(r.itemId, r.qty); } },
         { k: 'cost', label: 'field.unit_cost', sort: true, num: true, html: function (r) { return A.money(r.cost); } },
         { k: 'total', label: 'field.total', num: true, html: function (r) { return A.money(r.qty * r.cost); } },
         { k: 'received', label: 'field.received_date', sort: true, val: function (r) { return r.received || '9999'; }, html: function (r) { return r.received ? A.date(r.received) : '\u2014'; } },

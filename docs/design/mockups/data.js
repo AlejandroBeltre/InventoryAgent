@@ -1,30 +1,41 @@
-/* Fake data for the mockups. Invented businesses and products; no real people. Product and supplier names are user data, so they are not translated. */
+/* Fake data for the mockups. Invented businesses and products; no real people. Product and supplier names are user data, so they are not translated.
+   Units follow the controlled list (S2-21): kinds weight, volume, count, packaging. Quantities stay whole numbers (decimals are an open question). */
 window.DATA = {
+  units: [
+    { code: 'g', kind: 'weight' }, { code: 'kg', kind: 'weight' }, { code: 'oz', kind: 'weight' }, { code: 'lb', kind: 'weight' },
+    { code: 'mL', kind: 'volume' }, { code: 'L', kind: 'volume' }, { code: 'gal', kind: 'volume' },
+    { code: 'unidad', kind: 'count' }, { code: 'docena', kind: 'count' },
+    { code: 'bolsa', kind: 'packaging' }, { code: 'saco', kind: 'packaging' }, { code: 'caja', kind: 'packaging' }, { code: 'botella', kind: 'packaging' },
+    { code: 'lata', kind: 'packaging' }, { code: 'paquete', kind: 'packaging' }, { code: 'barra', kind: 'packaging' }, { code: 'frasco', kind: 'packaging' }, { code: 'pallet', kind: 'packaging' }
+  ],
   suppliers: [
     { id: 1, name: 'Distribuidora Caribe SRL' }, { id: 2, name: 'Molinos del Cibao' },
     { id: 3, name: 'L\u00E1cteos del Yaque' }, { id: 4, name: 'Importadora Santo Domingo' }
   ],
   items: [
-    { id: 1, sku: 'ARR-001', name: 'Arroz selecto 5 lb', uom: 'bolsa', pack: 10, active: true, tier: 2 },
-    { id: 2, sku: 'ARR-002', name: 'Arroz selecto 25 lb', uom: 'saco', pack: 1, active: true, tier: 1 },
-    { id: 3, sku: 'ACE-010', name: 'Aceite de soya 1 L', uom: 'botella', pack: 12, active: true, tier: 2, stale: true, lastData: '2026-10-02', demotedFrom: 3 },
-    { id: 4, sku: 'LEC-020', name: 'Leche entera 1 L', uom: 'caja', pack: 12, active: true, tier: 1 },
-    { id: 5, sku: 'HAB-031', name: 'Habichuelas rojas 1 lb', uom: 'bolsa', pack: 24, active: true, tier: 0 },
-    { id: 6, sku: 'AZU-040', name: 'Az\u00FAcar crema 5 lb', uom: 'bolsa', pack: 10, active: true, tier: 2 },
-    { id: 7, sku: 'CAF-050', name: 'Caf\u00E9 molido 454 g', uom: 'paquete', pack: 20, active: true, tier: 3 },
-    { id: 8, sku: 'SAL-060', name: 'Sal yodada 1 kg', uom: 'bolsa', pack: 20, active: true, tier: 1 },
-    { id: 9, sku: 'HAR-070', name: 'Harina de trigo 2 lb', uom: 'bolsa', pack: 20, active: true, tier: 1, stale: true, lastData: '2026-09-28', demotedFrom: 2 },
-    { id: 10, sku: 'ATU-090', name: 'At\u00FAn en aceite 140 g', uom: 'lata', pack: 48, active: true, tier: 0 },
-    { id: 11, sku: 'PAS-100', name: 'Espagueti 400 g', uom: 'paquete', pack: 24, active: true, tier: 2 },
-    { id: 12, sku: 'JAB-110', name: 'Jab\u00F3n de cuaba 200 g', uom: 'barra', pack: 36, active: false, tier: 1 },
-    { id: 13, sku: 'TOM-120', name: 'Salsa de tomate 8 oz', uom: 'lata', pack: 24, active: true, tier: 1 },
-    { id: 14, sku: 'AGU-130', name: 'Agua 5 galones', uom: 'botell\u00F3n', pack: 1, active: true, tier: 3 }
+    { id: 1, sku: 'ARR-001', name: 'Arroz selecto 5 lb', stockUnit: 'bolsa', netQty: 5, netUnit: 'lb', active: true, tier: 2 },
+    { id: 2, sku: 'ARR-002', name: 'Arroz selecto 25 lb', stockUnit: 'saco', netQty: 25, netUnit: 'lb', active: true, tier: 1 },
+    { id: 3, sku: 'ACE-010', name: 'Aceite de soya 1 L', stockUnit: 'botella', netQty: 1, netUnit: 'L', active: true, tier: 2, stale: true, lastData: '2026-10-02', demotedFrom: 3 },
+    { id: 4, sku: 'LEC-020', name: 'Leche entera 1 L', stockUnit: 'unidad', netQty: 1, netUnit: 'L', active: true, tier: 1 },
+    { id: 5, sku: 'HAB-031', name: 'Habichuelas rojas 1 lb', stockUnit: 'bolsa', netQty: 1, netUnit: 'lb', active: true, tier: 0 },
+    { id: 6, sku: 'AZU-040', name: 'Az\u00FAcar crema 5 lb', stockUnit: 'bolsa', netQty: 5, netUnit: 'lb', active: true, tier: 2 },
+    { id: 7, sku: 'CAF-050', name: 'Caf\u00E9 molido 454 g', stockUnit: 'paquete', netQty: 454, netUnit: 'g', active: true, tier: 3 },
+    { id: 8, sku: 'SAL-060', name: 'Sal yodada 1 kg', stockUnit: 'bolsa', netQty: 1, netUnit: 'kg', active: true, tier: 1 },
+    { id: 9, sku: 'HAR-070', name: 'Harina de trigo 2 lb', stockUnit: 'bolsa', netQty: 2, netUnit: 'lb', active: true, tier: 1, stale: true, lastData: '2026-09-28', demotedFrom: 2 },
+    { id: 10, sku: 'ATU-090', name: 'At\u00FAn en aceite 140 g', stockUnit: 'lata', netQty: 140, netUnit: 'g', active: true, tier: 0 },
+    { id: 11, sku: 'PAS-100', name: 'Espagueti 400 g', stockUnit: 'paquete', netQty: 400, netUnit: 'g', active: true, tier: 2 },
+    { id: 12, sku: 'JAB-110', name: 'Jab\u00F3n de cuaba 200 g', stockUnit: 'barra', netQty: 200, netUnit: 'g', active: false, tier: 1 },
+    { id: 13, sku: 'TOM-120', name: 'Salsa de tomate 8 oz', stockUnit: 'lata', netQty: 8, netUnit: 'oz', active: true, tier: 1 },
+    { id: 14, sku: 'AGU-130', name: 'Agua 5 galones', stockUnit: 'botella', netQty: 5, netUnit: 'gal', active: true, tier: 3 },
+    { id: 15, sku: 'FUN-140', name: 'Fundas pl\u00E1sticas', stockUnit: 'docena', netQty: null, netUnit: null, active: true, tier: 0 }
   ],
   parts: [
-    { id: 1, itemId: 1, supplierId: 2, moq: 20, pack: 10, lead: 7, cost: 245.5 },
-    { id: 2, itemId: 1, supplierId: 1, moq: 50, pack: 10, lead: 4, cost: 252 },
-    { id: 3, itemId: 4, supplierId: 3, moq: 24, pack: 12, lead: 3, cost: 68.25 },
-    { id: 4, itemId: 6, supplierId: 1, moq: 30, pack: 10, lead: 5, cost: 198 }
+    { id: 1, itemId: 1, supplierId: 2, moq: 20, pack: 10, packUnit: 'caja', lead: 7, cost: 245.5, active: true },
+    { id: 2, itemId: 1, supplierId: 1, moq: 50, pack: 10, packUnit: 'caja', lead: 4, cost: 252, active: true },
+    { id: 3, itemId: 4, supplierId: 3, moq: 24, pack: 12, packUnit: 'caja', lead: 3, cost: 68.25, active: true },
+    { id: 4, itemId: 6, supplierId: 1, moq: 30, pack: 10, packUnit: 'caja', lead: 5, cost: 198, active: true },
+    { id: 5, itemId: 14, supplierId: 4, moq: 4, pack: 4, packUnit: 'caja', lead: 4, cost: 118, active: true },
+    { id: 6, itemId: 2, supplierId: 2, moq: 40, pack: 40, packUnit: 'pallet', lead: 6, cost: 980, active: false }
   ],
   purchases: [
     { id: 1, itemId: 1, supplierId: 2, ordered: '2026-11-03', received: '2026-11-10', qty: 200, cost: 245.5 },

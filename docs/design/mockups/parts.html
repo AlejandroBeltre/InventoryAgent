@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supplier parts</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var D = A.data, t = A.t, L = A.L, view = 'list', editId = null;
+  function ro() { return !A.ctx().canEdit; }
+  function fields() {
+    var d = ro();
+    return [
+      { name: 'supplier', label: 'field.supplier', type: 'select', req: true, disabled: d, opts: function () { return D.suppliers.map(function (s) { return [s.id, s.name]; }); } },
+      { name: 'item', label: 'field.item', type: 'select', req: true, disabled: d, opts: function () { return D.items.map(function (i) { return [i.id, i.sku + ' \u00B7 ' + i.name + ' (' + A.unitName(i.stockUnit) + ')']; }); },
+        check: function (v, s) { return D.parts.some(function (p) { return p.id !== editId && String(p.itemId) === s && String(p.supplierId) === String(v.supplier); }) ? ['val.unique_supplier_part'] : null; } },
+      { name: 'moq', label: 'field.moq', type: 'int', req: true, min: 1, hint: 'hint.moq', disabled: d },
+      { name: 'pack', label: 'field.units_per_pack', type: 'int', req: true, min: 1, hint: 'hint.units_per_pack', disabled: d },
+      { name: 'unit', label: 'field.pack_unit', type: 'select', req: true, hint: 'hint.pack_unit', disabled: d, groups: function () { return A.unitGroups(['packaging']); } },
+      { name: 'lead', label: 'field.lead_time', type: 'int', req: true, min: 0, hint: 'hint.lead_time', disabled: d },
+      { name: 'cost', label: 'field.unit_cost', type: 'decimal', req: true, min: 0, hint: 'hint.unit_cost', disabled: d },
+      { name: 'active', label: 'field.is_active', type: 'checkbox', disabled: d }
+    ];
+  }
+  function previewText() {
+    var it = L.form.item ? D.itemById(+L.form.item) : null, q = parseInt(L.form.pack, 10), u = L.form.unit;
+    if (!it || !u || !(q >= 1)) return t('pack.preview_empty');
+    return t('pack.label', { qty: A.num(q), stockUnit: A.unit(it.stockUnit, q), packUnit: A.unit(u, 1) });
+  }
+  function list(c) {
+    var base = c.empty ? [] : D.parts, q = (L.filters.q || '').toLowerCase(), st = L.filters.status || '', sp = L.filters.supplier || '';
+    var head = '<div class="pagehead"><h1>' + t('parts.title') + '</h1>' + (c.canEdit ? A.btn(t('parts.add'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) : '') + '</div>' + A.readonlyNotice();
+    if (!base.length) return head + A.empty(t('parts.empty_title'), c.canEdit ? t('parts.empty_body') : t('common.empty_read_only'), c.canEdit ? A.btn(t('parts.add'), { kind: 'primary', act: 'new', write: true, icon: 'add' }) + ' <a class="btn" href="import.html">' + A.icon('upload_file') + t('nav.import') + '</a>' : '');
+    var rows = base.filter(function (p) { var i = D.itemById(p.itemId), s = D.supplierById(p.supplierId); return (!q || (i.sku + ' ' + i.name + ' ' + s.name).toLowerCase().indexOf(q) >= 0) && (!st || (st === 'active') === (p.active !== false)) && (!sp || String(p.supplierId) === sp); });
+    var tb = '<div class="toolbar">' + A.search('q', 'parts.search_placeholder') + A.filterSelect('supplier', 'field.supplier', D.suppliers.map(function (s) { return [String(s.id), s.name]; })) + A.filterSelect('status', 'common.filter_status', [['active', t('common.active')], ['inactive', t('common.inactive')]]) + (L.filters.q || L.filters.status || L.filters.supplier ? A.clearBtn() : '') + '</div>';
+    var tbl = rows.length ? A.table({
+      id: 'parts', label: t('parts.title'), rows: rows, cols: [
+        { k: 'supplier', label: 'field.supplier', sort: true, val: function (r) { return D.supplierById(r.supplierId).name; }, html: function (r) { return A.esc(D.supplierById(r.supplierId).name); } },
+        { k: 'item', label: 'field.item', sort: true, val: function (r) { return D.itemById(r.itemId).name; }, html: function (r) { return '<span class="mono">' + A.esc(D.itemById(r.itemId).sku) + '</span> ' + A.esc(D.itemById(r.itemId).name); } },
+        { k: 'moq', label: 'field.moq', sort: true, num: true, html: function (r) { return A.qty(r.itemId, r.moq); } },
+        { k: 'pack', label: 'field.pack', html: function (r) { return A.esc(A.packLabel(r)); } },
+        { k: 'lead', label: 'field.lead_time', sort: true, num: true, html: function (r) { return A.num(r.lead); } },
+        { k: 'cost', label: 'field.unit_cost', sort: true, num: true, html: function (r) { return A.money(r.cost); } },
+        { k: 'active', label: 'field.status', sort: true, val: function (r) { return r.active === false ? 1 : 0; }, html: function (r) { return r.active === false ? A.pill('neutral', t('common.inactive')) : A.pill('success', t('common.active')); } },
+        { k: 'act', html: function (r) {
+          var ed = t(c.canEdit ? 'common.edit' : 'common.view'), da = t(r.active === false ? 'items.reactivate' : 'items.deactivate'), nm = D.supplierById(r.supplierId).name + ' / ' + D.itemById(r.itemId).name;
+          return '<div class="rowactions">' + A.iconBtn(c.canEdit ? 'edit' : 'visibility', ed + ': ' + nm, { act: 'edit', short: ed, data: ' data-id="' + r.id + '"' }) + (c.canEdit ? A.iconBtn(r.active === false ? 'check_circle' : 'block', da + ': ' + nm, { act: 'toggle', short: da, write: true, data: ' data-id="' + r.id + '"' }) : '') + '</div>';
+        } }
+      ]
+    }) : '<p role="status">' + t('common.no_results') + '</p>';
+    return head + tb + tbl;
+  }
+  function form(c) {
+    return '<p class="crumb">' + A.btn(t('common.back'), { act: 'back', kind: 'quiet', icon: 'arrow_back' }) + '</p><h1>' + t(editId ? 'parts.edit_title' : 'parts.new_title') + '</h1>' + A.readonlyNotice() +
+      '<form data-form="part" novalidate>' + A.formBlock(fields(), L.form) + '<p class="banner banner-info" style="display:block" id="packprev" aria-live="polite">' + A.esc(previewText()) + '</p>' +
+      (c.canEdit ? '<div class="actions">' + A.btn(t('common.save'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'back' }) + '</div>' : '') + '</form>';
+  }
+  function open(id) {
+    editId = id; view = 'form'; var p = id ? D.parts.filter(function (x) { return x.id === id; })[0] : null;
+    A.resetForm(p ? { supplier: String(p.supplierId), item: String(p.itemId), moq: String(p.moq), pack: String(p.pack), unit: p.packUnit, lead: String(p.lead), cost: String(p.cost), active: p.active !== false } : { moq: '1', pack: '1', active: true });
+    A.rerender('main');
+  }
+  A.init({
+    titleKey: 'parts.title', nav: 'parts', render: function (c) { return view === 'form' ? form(c) : list(c); },
+    onAct: function (a, el, c) {
+      var id = +el.dataset.id;
+      if (a === 'new') open(null); else if (a === 'edit') open(id);
+      else if (a === 'clear') { L.filters = {}; A.rerender(); }
+      else if (a === 'back') { var go = function () { view = 'list'; A.resetForm(); A.rerender('main'); }; if (L.dirty && c.canEdit) A.confirm(t('dialog.unsaved_title'), t('dialog.unsaved_body'), t('dialog.discard'), go, true, t('dialog.keep_editing')); else go(); }
+      else if (a === 'toggle') {
+        var p = D.parts.filter(function (x) { return x.id === id; })[0];
+        if (p.active === false) { p.active = true; A.toast('toast.reactivated'); A.rerender(); }
+        else A.confirm(t('parts.deactivate_title'), t('parts.deactivate_body'), t('items.deactivate'), function () { p.active = false; A.toast('toast.deactivated'); A.rerender('main'); }, true);
+      }
+    },
+    onSubmit: function () {
+      A.submit(fields(), L.form, function () {
+        var v = L.form, r = editId ? D.parts.filter(function (x) { return x.id === editId; })[0] : { id: 100 + D.parts.length };
+        r.supplierId = +v.supplier; r.itemId = +v.item; r.moq = +v.moq; r.pack = +v.pack; r.packUnit = v.unit; r.lead = +v.lead; r.cost = +v.cost; r.active = !!v.active; if (!editId) D.parts.push(r);
+        view = 'list'; A.resetForm(); A.toast('common.saved'); A.rerender('main');
+      });
+    },
+    onField: function (n) { var el = document.getElementById('packprev'); if (el && (n === 'pack' || n === 'unit' || n === 'item')) el.textContent = previewText(); }
+  });
+}());
+</script>
+</body>
+</html>
