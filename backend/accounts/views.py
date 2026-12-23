@@ -484,13 +484,13 @@ class PasswordChangeView(TenantAPIView):
 
 
 class PasswordResetRequestView(TenantAPIView):
-    """Always answers 202 with the same body, whether or not the email exists.
+    """Always answers 202 with the same body, whether or not the email exists."""
 
-    S2-27 (review F5): the email is sent by the Celery task `accounts.send_password_reset_email`.
-    Known and unknown emails do the same synchronous work here: one audit event in its own
-    transaction, then one enqueue (`user_id=None` for an unknown or inactive email). A broker
-    failure raises for both alike (loud, and still no difference between them).
-    """
+    # S2-27 (review F5): the email is sent by the Celery task `accounts.send_password_reset_email`.
+    # Known and unknown emails do the same synchronous work here: one audit event in its own
+    # transaction, then one enqueue (`user_id=None` for an unknown or inactive email). A broker
+    # failure raises for both alike (loud, and still no difference between them). Kept as a
+    # comment, not in the docstring, because the docstring is the public OpenAPI description.
 
     authentication_classes: list[Any] = []
     permission_classes = [AllowAny]
