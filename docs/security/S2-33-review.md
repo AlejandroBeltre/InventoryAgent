@@ -169,3 +169,47 @@ The component is older than S2-33, so this can be fixed here or in its own task.
 ## Status
 
 Only the F4 fix (and F5, if fixed here) needs a re-review. The human's line-by-line review still applies.
+
+---
+
+# Re-review 3: commit `06c3f03` (2026-12-26)
+
+Scope: `06c3f03` ("S2-33: do not offer Cancel or Back while a request runs"), read in full, with the three users of `ConfirmDialog` and the three users of `MfaCodeForm`.
+
+Checks I ran, on a copy of `06c3f03` outside the repo: `tsc`, ESLint on `src` and the build pass; Vitest 438 passed, 0 failed. With the two components put back to the previous commit, exactly the three new tests fail. I also ran the built app in Chromium 159 with a mocked API and delayed answers. No other browser was tested.
+
+## Verdict
+
+**APPROVED for security. The PR is not blocked. F4 and F5 are fixed.** The browser check found one new Low finding, F6. This commit makes it reachable, so it should be fixed in this PR before S2-33 is Done.
+
+## Status of the findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| F4: MFA turned off after Cancel | Fixed | `ConfirmDialog.tsx` ignores Cancel and Esc while `busy`, and Cancel is `aria-disabled`. After an error, Cancel works again. The exception is a second Esc in Chromium: see F6. |
+| F5: Back during a sign-in code check | Fixed | `MfaCodeForm.tsx` ignores Back while `busy`. This also covers `SessionExpiredDialog`, which uses the same button (read, not tested there). |
+
+## Other users of `ConfirmDialog`
+
+- `ListScreen.tsx:330` passes `busy` correctly: it is set for the whole request and cleared in `finally`. It gains the same protection for deactivation, but is also affected by F6.
+- `RecordScreen.tsx:150` does not pass `busy`. That is right for this dialog: "Discard" sends no request, so its behaviour is unchanged.
+
+## F6 (Low): a second Esc hides the dialog, and then the failure
+
+`frontend/src/components/Dialog.tsx`, `onCancel`. Chromium lets a page refuse the first Esc on a modal, but closes the modal itself on the next one. React still considers the dialog open. jsdom does not show this, so the tests pass. Before this commit the first Esc closed the confirmation properly. Confirmed in the browser:
+
+- Turn off MFA, or deactivate a supplier, then press Esc twice while the request runs: the dialog disappears. If the request fails, no error is visible, because the page shows it only inside the dialog. This breaks the loud-failure rule (CLAUDE.md, rule 3).
+- On the list, the next click on Deactivate then shows no dialog at all.
+- The same flaw, older than S2-33, lets two Esc presses dismiss the session-expired dialog, which should not be dismissible. The page underneath becomes usable again, but the session is over, so this gives no access to the API.
+
+Required fix, in `Dialog.tsx`: the browser must never close the dialog by itself. I tried handling the Escape `keydown` there (`preventDefault`, then `onClose` unless `sticky`), in my copy only. All three cases were then correct in Chromium and the 438 tests still passed. The owning agent should also consider close requests that send no `keydown`, such as the Android back gesture; I did not test those. Add a test that Escape's `keydown` is prevented.
+
+## Notes (Info, no fix required)
+
+- `RecordScreen.tsx`: a member can choose "Discard" while a save is running, and the save still completes. The "saved" message appears. This is older than S2-33.
+- Requests other than the token refresh have no timeout in the client, so a request that never answers keeps the confirmation open until the page is reloaded.
+- The notes of re-review 2 are unchanged.
+
+## Status
+
+Only the F6 fix needs a re-review. The human's line-by-line review still applies.
