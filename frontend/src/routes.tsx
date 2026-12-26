@@ -3,6 +3,10 @@ import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 
 import { useAuth } from "./auth/AuthContext";
 import { canEditData, navItemFor } from "./auth/roles";
+import { ItemPage, NewItemPage } from "./data/ItemPage";
+import { ItemsPage } from "./data/ItemsPage";
+import { NewSupplierPage, SupplierPage } from "./data/SupplierPage";
+import { SuppliersPage } from "./data/SuppliersPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -43,7 +47,9 @@ function RequireTenant(): React.JSX.Element {
   if (state.status === "no_tenant") {
     return <Navigate to="/no-organisation" replace />;
   }
-  return <AppShell />;
+  // The key drops every list, form and toast when the user or the organisation changes, so nothing
+  // of one is ever shown to, or saved by, the next (S2-08 review F5).
+  return <AppShell key={`${String(state.user?.id)}:${String(state.user?.tenant?.id)}`} />;
 }
 
 function RequireNoTenant(): React.JSX.Element {
@@ -77,7 +83,7 @@ function PublicPage({ children }: { children: React.ReactNode }): React.JSX.Elem
   return <AuthLayout>{children}</AuthLayout>;
 }
 
-function Placeholder({ id }: { id: "items" | "suppliers" | "sales" | "purchases" | "stock" | "import" }): React.JSX.Element {
+function Placeholder({ id }: { id: "sales" | "purchases" | "stock" | "import" }): React.JSX.Element {
   const item = navItemFor(id);
   return <ComingSoonState titleKey={item.labelKey} />;
 }
@@ -99,8 +105,12 @@ export function AppRoutes(): React.JSX.Element {
         <Route path="/no-organisation" element={<RequireNoTenant />} />
         <Route element={<RequireTenant />}>
           <Route index element={<Navigate to="/items" replace />} />
-          <Route path="/items" element={<Placeholder id="items" />} />
-          <Route path="/suppliers" element={<Placeholder id="suppliers" />} />
+          <Route path="/items" element={<ItemsPage />} />
+          <Route path="/items/new" element={<NewItemPage />} />
+          <Route path="/items/:id" element={<ItemPage />} />
+          <Route path="/suppliers" element={<SuppliersPage />} />
+          <Route path="/suppliers/new" element={<NewSupplierPage />} />
+          <Route path="/suppliers/:id" element={<SupplierPage />} />
           <Route path="/sales" element={<Placeholder id="sales" />} />
           <Route path="/purchases" element={<Placeholder id="purchases" />} />
           <Route path="/stock" element={<Placeholder id="stock" />} />
