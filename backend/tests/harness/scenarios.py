@@ -801,6 +801,10 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
                 assert_foreign_fk_refused_on_update(endpoint, client, own, other, who)
         else:
             list_url = url_for(endpoint, other)
+            may_read = role in endpoint.reader_roles
+            if not may_read:
+                got = send(client, "GET", list_url).status_code
+                assert got == 403, f"{who}: not in reader_roles, so GET must be 403, got {got}"
             assert_list_excludes_other_tenant(endpoint, client, victim.tenant, list_url, who)
             assert_list_independent_of_victim(
                 endpoint,
@@ -810,7 +814,7 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
                 list_url,
                 who,
                 victim_client=World.client_for(victim.users[Role.ADMIN.value]),
-                expect_ok=True,
+                expect_ok=may_read,
             )
             if endpoint.readable:
                 assert_list_counts_own(endpoint, client, actor.tenant, list_url, who)
