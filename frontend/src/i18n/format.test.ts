@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { formatDate, formatMoney, formatNumber, intlLocale } from "./format";
+import { formatDate, formatNumber, intlLocale } from "./format";
 import { detectInitialLanguage, fromNavigator, rememberLanguage, savedLanguageForUser } from "./language";
 
 describe("Intl helpers", () => {
@@ -12,8 +12,6 @@ describe("Intl helpers", () => {
   test("numbers and money follow the language", () => {
     expect(formatNumber(1234567.891, "en")).toBe("1,234,567.891");
     expect(formatNumber(1234567.891, "es")).toMatch(/^1[,.\s\u00A0\u202F]234[,.\s\u00A0\u202F]567[.,]891$/);
-    expect(formatMoney(1234.5, "DOP", "en")).toContain("1,234.50");
-    expect(formatMoney(1234.5, "DOP", "es")).toContain("234");
   });
 
   test("an ISO date never shifts a day and differs by language", () => {

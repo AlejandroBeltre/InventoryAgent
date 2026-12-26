@@ -2778,6 +2778,16 @@ paths:
           $ref: '#/components/responses/Forbidden'
 components:
   schemas:
+    CurrencyCodeEnum:
+      enum:
+      - DOP
+      - USD
+      - EUR
+      type: string
+      description: |-
+        * `DOP` - DOP
+        * `USD` - USD
+        * `EUR` - EUR
     CurrentUser:
       type: object
       description: The caller, read from the database (never from the token).
@@ -4459,7 +4469,19 @@ components:
           type: string
         slug:
           type: string
+        currency_code:
+          nullable: true
+          description: |-
+            ISO 4217 code of every cost and price; null until the tenant has chosen one.
+
+            * `DOP` - DOP
+            * `USD` - USD
+            * `EUR` - EUR
+          oneOf:
+          - $ref: '#/components/schemas/CurrencyCodeEnum'
+          - $ref: '#/components/schemas/NullEnum'
       required:
+      - currency_code
       - id
       - name
       - slug

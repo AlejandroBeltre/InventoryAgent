@@ -75,7 +75,8 @@ class BootstrapRefused(MembershipError):
     """The bootstrap command refused; `code` says why (machine-readable), nothing was written.
 
     Codes: tenant_not_found, tenant_ambiguous, tenant_inactive, user_not_found,
-    user_inactive, tenant_administered, user_already_member, conflict.
+    user_inactive, tenant_administered, user_already_member, conflict; from set_tenant_currency also
+    currency_unknown, currency_already_set and no_change.
     """
 
     def __init__(self, code: str, message: str) -> None:

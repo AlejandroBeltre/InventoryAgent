@@ -1,13 +1,21 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from typing import Any, TypeVar
+from typing import Any, ClassVar, TypeVar
 
 from django.core.exceptions import FieldDoesNotExist
 from django.db import models
 
 from .context import get_current_tenant
 from .exceptions import TenantMismatch, TenantScopingError
+
+
+class Currency(models.TextChoices):
+    """The currencies a tenant can use (S2-34), by ISO 4217 code."""
+
+    DOP = "DOP", "DOP"
+    USD = "USD", "USD"
+    EUR = "EUR", "EUR"
 
 
 class Tenant(models.Model):
@@ -19,7 +27,22 @@ class Tenant(models.Model):
     # FR-A4: require MFA for every user of the tenant (approvers always need it). Changed
     # only through accounts.services.set_require_mfa_for_all (admin only, audited).
     require_mfa_for_all = models.BooleanField(default=False)
+    # The one currency of every cost and price of the tenant (owner decision Q8). It only names
+    # them: nothing is ever converted. Null until it is chosen, and then no currency is shown:
+    # never a guess. Changed only through accounts.services.set_tenant_currency (audited).
+    currency_code = models.CharField(  # noqa: DJ001
+        max_length=3, choices=Currency.choices, null=True, blank=True
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                name="tenants_tenant_currency_known",
+                condition=models.Q(currency_code__isnull=True)
+                | models.Q(currency_code__in=Currency.values),
+            )
+        ]
 
     def __str__(self) -> str:
         return self.slug

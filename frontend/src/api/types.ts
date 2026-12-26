@@ -10,6 +10,7 @@ export type Role = Schemas["RoleEnum"];
 export type DenialReason = Schemas["DenialReasonEnum"];
 export type Locale = Schemas["LocaleEnum"];
 export type TenantSummary = Schemas["TenantSummary"];
+export type CurrencyCode = NonNullable<TenantSummary["currency_code"]>;
 
 /** GET /api/auth/me/ and the `user` member of a login or refresh response. */
 export type CurrentUser = Schemas["CurrentUser"];
