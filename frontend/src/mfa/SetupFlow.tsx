@@ -42,6 +42,8 @@ interface SetupFlowProps {
   kind: "enrol" | "replace";
   /** Signed-in members type their password again; a stopped login has just checked it. */
   askPassword: boolean;
+  /** Runs on the challenge of a stopped login: any 401 means that sign-in step is over. */
+  onChallenge?: boolean;
   begin: (password: string) => Promise<MfaPending>;
   /** Answers with the recovery codes. */
   confirm: (code: string) => Promise<string[]>;
@@ -114,7 +116,7 @@ function SetupKey({ pending }: { pending: MfaPending }): React.JSX.Element {
 }
 
 export function SetupFlow(props: SetupFlowProps): React.JSX.Element {
-  const { kind, askPassword, begin, confirm, onDone, cancelLabel, onCancel, linkProblemLabel, onLinkProblem, onSignInAgain } = props;
+  const { kind, askPassword, onChallenge, begin, confirm, onDone, cancelLabel, onCancel, linkProblemLabel, onLinkProblem, onSignInAgain } = props;
   const { t } = useTranslation();
   const replacing = kind === "replace";
   const [step, setStep] = useState<Step>("intro");
@@ -162,7 +164,8 @@ export function SetupFlow(props: SetupFlowProps): React.JSX.Element {
     try {
       await work();
     } catch (problem) {
-      const stop = stopCodeOf(problem);
+      const over = onChallenge === true && isApiError(problem) && problem.status === 401;
+      const stop = stopCodeOf(problem) ?? (over ? "mfa_challenge_expired" : null);
       if (stop === null) {
         onError(problem);
       } else {

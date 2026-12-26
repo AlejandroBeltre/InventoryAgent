@@ -209,18 +209,30 @@ describe("one-time link", () => {
     expect(screen.getByLabelText("Digit 1 of 6")).toBeDisabled();
   });
 
-  test("an expired sign-in step starts again with the same link", async () => {
+  // The API answers `token_invalid` for an expired challenge on the enrolment endpoints.
+  test.each([
+    ["begin", "token_invalid"],
+    ["confirm", "token_invalid"],
+    ["confirm", "mfa_challenge_expired"],
+  ])("a sign-in step that is over at %s (%s) starts again with the same link", async (when, code) => {
     openLink();
+    const over: Handler = () => apiError(401, code);
     const { calls } = installFetch({
       ...anonymousRoutes(),
       [LOGIN]: stopped,
-      [BEGIN]: [() => apiError(401, "mfa_challenge_expired"), () => json(200, pending)],
+      [BEGIN]: when === "begin" ? [over, () => json(200, pending)] : () => json(200, pending),
+      [CONFIRM]: over,
     });
     await renderApp({ route: "/mfa-setup" });
     const u = userEvent.setup();
     await signIn(u);
     await heading("mfa.enrol_title");
     await u.click(button("mfa.enrol_start"));
+    if (when === "confirm") {
+      await heading("mfa.scan_title");
+      await u.click(button("common.next"));
+      await typeCode(u);
+    }
     expect(await screen.findByText("Error code: mfa_challenge_expired")).toBeInTheDocument();
     await u.click(button("state.session_expired_cta"));
     await signIn(u);
@@ -361,6 +373,42 @@ describe("account security", () => {
     await u.click(button("security.regenerate"));
     await stepUp(u);
     expect(await screen.findByText(CODES[1] as string)).toBeInTheDocument();
+  });
+
+  test("new codes stay on screen when the status cannot be reloaded, and are cleared before the next set", async () => {
+    installFetch({
+      ...signedInRoutes(),
+      // page, step-up dialog, reload after the codes, second dialog
+      [STATUS]: [() => json(200, mfaStatus()), () => json(200, mfaStatus()), () => apiError(500, "server_error"), () => json(200, mfaStatus())],
+      [STEP_UP]: () => json(200, { status: "verified", max_age_minutes: 5 }),
+      "POST /api/auth/mfa/recovery-codes/regenerate/": [() => json(200, { recovery_codes: CODES }), () => apiError(500, "server_error")],
+    });
+    await renderApp({ route: "/account/security" });
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: copy("en", "security.regenerate") }));
+    await stepUp(u);
+    expect(await screen.findByText("Error code: server_error")).toBeInTheDocument();
+    expect(screen.getByText(CODES[0] as string)).toBeInTheDocument();
+    await u.click(button("security.regenerate"));
+    await stepUp(u);
+    await waitFor(() => {
+      expect(screen.queryByText(CODES[0] as string)).not.toBeInTheDocument();
+    });
+  });
+
+  test("a proof that went stale before the action asks again", async () => {
+    installFetch({
+      ...signedInRoutes(),
+      [STATUS]: () => json(200, mfaStatus()),
+      [STEP_UP]: () => json(200, { status: "verified", max_age_minutes: 5 }),
+      "POST /api/auth/mfa/recovery-codes/regenerate/": [() => apiError(403, "step_up_required"), () => json(200, { recovery_codes: CODES })],
+    });
+    await renderApp({ route: "/account/security" });
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: copy("en", "security.regenerate") }));
+    await stepUp(u);
+    await stepUp(u);
+    expect(await screen.findByText(CODES[0] as string)).toBeInTheDocument();
   });
 
   test("turning off needs a step-up and a confirmation", async () => {

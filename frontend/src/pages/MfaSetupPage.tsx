@@ -77,6 +77,7 @@ function LinkFlow({ token }: { token: string }): React.JSX.Element {
       <SetupFlow
         kind="enrol"
         askPassword={optional}
+        onChallenge={!optional}
         begin={(password) => beginEnrolment(auth, optional ? { password, enrolment_link: token } : { enrolment_link: token })}
         confirm={async (code) => {
           const codes = await completeEnrolment(auth, code);
