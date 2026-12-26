@@ -133,3 +133,95 @@ Nothing. I recommend fixing F2 in this PR.
 ## Status
 
 APPROVED. If F2 is fixed in this PR, I need to re-review only that change. The human then reviews the PR line by line and merges it (Security-critical).
+
+---
+
+# Re-review 1: head `415fa96` (2026-12-26)
+
+- Reviewed: `git diff 11255eb..HEAD -- backend`. The merge of `main` (`196d563`) brings documentation only.
+- Method: I read the code and ran no tests. As reported by the coordinator: the whole suite ran on PostgreSQL 16 in 7 parts with one stale assertion failing in `tests/test_mfa_api.py`; that assertion was fixed and only that file was re-run. The race tests, ruff, format, mypy and `makemigrations --check` are reported clean. There has been no full green run on `415fa96`, so CI must be green on it before the merge.
+- Two product choices reached me through the coordinator, and I found neither recorded in `docs/`:
+  - MFA is required for admins (reported as an owner decision, 2026-12-26).
+  - The F1 rule (option (a), extended to admins) is a default the coordinator chose. The owner still has to confirm it.
+
+## Verdict: APPROVED (no finding blocks the merge)
+
+F1 to F5 are fixed. The re-review adds one Low finding (R1) and some notes.
+
+## Original findings
+
+| Finding | Status |
+|---|---|
+| F1 | **Fixed for approver and admin, pending the owner's confirmation.** `_drop_self_made_mfa` (`services.py`) runs in the same transaction as `change_role`, `create_membership` and the bootstrap. It resets an authenticator with no enrolment link of the current tenant and audits it as `role_granted`. |
+| F2 | **Fixed.** `MfaStepUpView` locks the user row first. The race test holds the step-up after `check_code`, for TOTP and for a recovery code. |
+| F3 | **Fixed.** The pending reset is read with or without a membership. Begin and confirm refuse without an active membership, and a refusal rolls back the confirm. |
+| F4 | **Fixed.** The password change locks the user and refuses if its login was revoked. The test places the reset exactly between the checks and the transaction. |
+| F5 | **Fixed.** `link_required` and `invalid_link` are audited, and `mfa.enroll_confirmed` carries `with_link`. |
+| F6 | Items 3 and 4 are fixed. Items 1 (lockout slots) and 2 (open links outlive membership changes) stay open as Info. |
+
+## The specific questions
+
+**Lock order in the promotion path.** It is membership rows, user row, token rows, recovery codes, credential. I found no cycle:
+
+- Nothing that holds a user lock then asks for a membership row.
+- Enrolment, replacement, disable, step-up and verify all start with the user row, so they queue behind the promotion or ahead of it.
+- A refresh never takes the user lock. Its insert needs only FOR KEY SHARE, which does not conflict.
+- `set_require_mfa_for_all` takes the admin membership rows before the tenant row, so it queues behind any promotion in that tenant.
+- The bootstrap holds the tenant row and then takes the user row. The reverse needs a transaction that holds that user and writes to that tenant's audit log. The user has no committed membership yet, so their events go to the platform log.
+
+**Promotion against an enrolment in flight.** If the enrolment commits first, the promotion sees the credential after it gets the user lock and removes it. If the promotion commits first, the enrolment reads the new role and needs a link. The user row is locked even when there is nothing to remove, which is what makes this hold.
+
+**Can an approver or admin still have an authenticator that only the password vouched for?**
+
+| Route | Result |
+|---|---|
+| Promotion, new membership, first-admin bootstrap | Closed. |
+| Membership deactivated, promoted, then reactivated | Closed. The reset runs at the promotion even while the membership is inactive, and nobody can enrol without an active one. |
+| Deactivated account | Promotion is refused while it holds such an authenticator. No code path reactivates accounts today. |
+| Tenant switch | Closed. A link of another tenant does not count. Returning to a tenant whose own link was used keeps the authenticator, which is correct. |
+| Demote, disable, enrol again by choice, re-promote | Closed. The new credential has no link. |
+| Replacing the authenticator | Keeps its origin: a self-made one stays self-made and is removed at promotion. |
+| `require_mfa_for_all` turned on | Buyers and viewers keep a self-made authenticator. It is removed if they are promoted. See N1. |
+| Approvers and admins who enrolled before this rule existed | Not covered, because the check runs only when a role is granted. See N2. |
+
+**First-admin bootstrap.** The new admin has no usable login until the operator runs `mfa_enrolment_link`, and the command's help says so. A dry run rolls the reset back too.
+
+**Admins with an existing session and no MFA.** They cannot issue a link or reset a member: `FreshMfa` needs an enabled credential. No endpoint changes roles, flags or settings today. Until the access token expires (10 minutes) they can read tenant data and write catalog and history data, as before. The refresh is refused, but see R1.
+
+**Edited tests.** None weakened. The login and lockout tests moved from the admin to the buyer because an admin login now stops for MFA; I compared `test_auth_api.py` mechanically and only the account changed. `World.client_for` now stamps an MFA proof only for users who have MFA enabled. The harness gives its admins MFA, so the cross-tenant attempts reach the member lookup instead of stopping at the step-up.
+
+## New findings
+
+### R1. A password change renews a session that MFA policy should have ended. Severity: Low. Required before a role-change endpoint ships.
+
+File: `backend/accounts/views.py:441-444` and the `issue_token_pair` call at the end of `PasswordChangeView.post`.
+
+The view asks for a proof only when MFA is **enabled**, not when it is **required**. Take someone who holds the password and a live session of a user who has just become an admin or approver without MFA. The refresh is refused, but each password change returns a new 10-minute access token. Repeating it, by alternating two passwords, keeps a session without MFA alive with no limit. The same holds after `require_mfa_for_all` is turned on.
+
+This existed for approvers before this PR and now covers admins. It does not pass any `FreshMfa` check, so approvals, links and resets stay protected. It changes the victim's password each time and is audited. The exposure is ordinary reads, plus catalog and history writes for an admin.
+
+Required fix (backend-dev):
+
+- In the transaction, when `mfa.requires_mfa_proof(user)` is true and the caller gave no proof, change the password and revoke the sessions but issue no tokens, or refuse with `mfa_required_relogin`.
+- Also end the member's sessions whenever a role that needs MFA is granted and they have no MFA. That closes the remaining 10 minutes.
+- Add a test for each.
+
+### Notes. Severity: Info.
+
+- **N1.** Decide whether `require_mfa_for_all` should also remove self-made authenticators of buyers and viewers. I see no need for the MVP: they cannot approve, and a promotion removes them.
+- **N2.** Nothing is deployed yet, so no approver or admin predates the rule in production. If any shared environment has such accounts, reset them once with `mfa_enrolment_link --reset`.
+- **N3.** When the promoted membership is inactive, `mfa.admin_reset` goes to the platform log, because the user has no active tenant. Tenant admins see the role change but not the reset.
+- **N4.** `frontend/src/locales/en.json` and `es.json` have texts for `role_approver` and `tenant_setting`, but none for `role_admin` or `admin_reset`. Frontend-dev and design must add both before the security screen ships.
+
+## Required before merge
+
+No code change. Two conditions for the human who merges:
+
+- CI is green on the final commit.
+- The owner confirms the F1 rule and the MFA requirement for admins, and both are recorded in the backlog.
+
+**Before a role-change endpoint ships:** R1.
+
+## Status
+
+APPROVED at `415fa96`. The human then reviews the PR line by line and merges it (Security-critical).

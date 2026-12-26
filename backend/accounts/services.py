@@ -31,7 +31,7 @@ from django.db.models import Q
 from tenants.context import get_current_tenant, tenant_context
 from tenants.models import Tenant
 
-from . import enrolment_links, locking, mfa
+from . import enrolment_links, locking, mfa, tokens
 from ._write_guard import service_writes
 from .exceptions import (
     ActorNotAdminError,
@@ -203,10 +203,11 @@ def _commit_change(
     return _emit(event, actor, target, before)
 
 
-def _drop_self_made_mfa(membership: Membership, actor: User | None) -> None:
+def _apply_mfa_role(membership: Membership, actor: User | None) -> None:
     """When a member becomes an approver or administrator, remove an authenticator they set up
     without an administrator's link: whoever knew the password could have set it up (S2-26
-    review F1). Their sessions end and they enrol again with a link, issued as usual.
+    review F1). They enrol again with a link, issued as usual. Without a trusted authenticator their
+    sessions end too, so none carries the new role without a second factor (re-review R1).
 
     The user row is locked even when there is nothing to remove, so an enrolment in flight either
     commits first and is seen here, or sees the new role and needs a link."""
@@ -219,6 +220,8 @@ def _drop_self_made_mfa(membership: Membership, actor: User | None) -> None:
         return
     if mfa.self_made(user):
         mfa.admin_reset(user, actor=actor, reason="role_granted")
+    elif not mfa.is_enabled(user):  # a login without a second factor must not carry the new role
+        tokens.invalidate_all_tokens(user, tokens.REVOKED_BY_ROLE)
 
 
 def _create(
@@ -243,7 +246,7 @@ def _create(
         # Lost a race with another creation for the same user; the DB constraint won.
         raise UserAlreadyMemberError("The user already has a membership") from exc
     _emit(event, actor, membership, None)
-    _drop_self_made_mfa(membership, actor)
+    _apply_mfa_role(membership, actor)
     return membership
 
 
@@ -409,7 +412,7 @@ def change_role(*, actor: User, membership_id: int, role: str) -> Membership:
     before = _snapshot(target)
     target.role = parsed.value
     _commit_change("membership.role_changed", actor, target, before)
-    _drop_self_made_mfa(target, actor)
+    _apply_mfa_role(target, actor)
     return target
 
 
