@@ -182,7 +182,7 @@ function SecurityCard({ status, reload }: { status: MfaStatus; reload: () => voi
           confirmLabel={t("security.disable")}
           busy={busy}
           blocked={failure.blocked}
-          error={failure.error}
+          problem={failure.error === null ? null : <ErrorBanner error={failure.error} />}
           onCancel={() => {
             failure.clear();
             setConfirmOff(false);
