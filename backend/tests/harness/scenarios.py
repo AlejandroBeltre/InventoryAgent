@@ -315,6 +315,11 @@ def assert_list_excludes_other_tenant(
 # `count` that differs from the rows really listed fails too (S2-03 review H4). Otherwise a view
 # that counts the seeded row but does not list it would satisfy the control.
 #
+# THE PAGE SIZE PARAMETER IS PROVED (S2-24 review finding 1). A view that ignores the declared
+# `page_size_param` answers every boundary request with its default page, so the threshold is
+# never reached. The victim's admin therefore also asks for one row fewer than they own and must
+# get exactly that many.
+#
 # Nondeterminism is not masked. A control pair of identical requests, made BEFORE the victim
 # row exists, must already be identical; otherwise the check fails with "nondeterministic". A
 # check that cannot run is never skipped.
@@ -397,25 +402,54 @@ def differential_requests(
     return variants
 
 
+def _list_body(response: HttpResponse, who: str) -> tuple[Any, list[Any]]:
+    """The decoded body of a list response and the rows in it; fails if there are none to read."""
+    assert response.status_code == 200, f"{who}: own list gave {response.status_code}"
+    data = json.loads(bytes(response.content))
+    rows = data.get("results") if isinstance(data, dict) else data
+    assert isinstance(rows, list), f"{who}: cannot read a row count from the list body"
+    return data, rows
+
+
 def visible_in_list(response: HttpResponse, who: str) -> int:
     """How many rows the caller's list really shows, for a response that holds all of them.
 
     A `count` in the body must agree with the rows listed (S2-03 review H4). The caller must ask
     for a page that fits every row, or a correct second page would look like a hidden row.
     """
-    assert response.status_code == 200, f"{who}: own list gave {response.status_code}"
-    data = json.loads(bytes(response.content))
-    if isinstance(data, list):
-        return len(data)
-    if isinstance(data, dict) and isinstance(data.get("results"), list):
-        rows = len(data["results"])
+    data, listed = _list_body(response, who)
+    rows = len(listed)
+    if isinstance(data, dict):
         assert data.get("count", rows) == rows, (
             f"{who}: the caller's own list says count={data['count']} but shows {rows} rows on a "
             "page that fits them all; a row that is counted but not listed would make the "
             "positive control vacuous"
         )
-        return rows
-    raise AssertionError(f"{who}: cannot read a row count from the list body")
+    return rows
+
+
+def assert_page_size_param_is_read(
+    endpoint: Endpoint, client: APIClient, list_url: str, owned: int, who: str
+) -> None:
+    """The view really reads the declared page_size_param (S2-24 review finding 1).
+
+    `owned` is how many rows the caller's list shows in full. Asking for one fewer must give
+    exactly one fewer; a view that ignores the parameter gives its default page instead.
+    """
+    if endpoint.page_size_param is None:
+        return
+    assert owned >= 2, (
+        f"{who}: the caller's own list shows {owned} rows, so a smaller page cannot prove that "
+        f"the view reads {endpoint.page_size_param!r}. Seed at least two rows"
+    )
+    size = owned - 1
+    query = urlencode({endpoint.page_size_param: str(size)})
+    _, listed = _list_body(send(client, "GET", f"{list_url}?{query}"), who)
+    assert len(listed) == size, (
+        f"{who}: {endpoint.url_name} was asked for {endpoint.page_size_param}={size} and listed "
+        f"{len(listed)} rows, so the view does not read the declared page_size_param and the "
+        "page-boundary leak check would be vacuous. Fix the registration or the view"
+    )
 
 
 def _own_list_count(
@@ -517,6 +551,7 @@ def assert_list_independent_of_victim(
             f"{shown_before} rows, now {shown_after}); a filtered list would pass the "
             "differential vacuously. Set `seed` or `visible_count` so the new row is listed"
         )
+        assert_page_size_param_is_read(endpoint, victim_client, list_url, shown_after, who)
     after = [send(client, m, u, None, h) for m, u, h in variants]
     for (method, url, headers), first, second in zip(variants, control_1, after, strict=True):
         a, b = response_fingerprint(first), response_fingerprint(second)
