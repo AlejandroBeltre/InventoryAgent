@@ -1,5 +1,7 @@
 import time
 from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any
 
 import pytest
 
@@ -330,3 +332,57 @@ def test_long_history_performance() -> None:
     assert time.perf_counter() - start < 2.0
     assert r.status is Status.OK
     assert len(r.periods) > 1000
+
+
+# --- decimal quantities (S2-29) ---------------------------------------------------------
+
+
+def test_decimal_adjustments_reach_exactly_zero() -> None:
+    """With floats 0.3 - 0.1 - 0.2 is not 0 and the stockout would be missed."""
+    r = derive_sku_stockouts(
+        hist(
+            [StockCount(d(1), Decimal("0.3")), StockCount(d(10), Decimal("4.500"))],
+            [
+                StockAdjustmentEntry(d(3), Decimal("-0.1")),
+                StockAdjustmentEntry(d(5), Decimal("-0.2")),
+            ],
+        )
+    )
+    assert r.status is Status.OK
+    assert r.periods == (span(5, 9),)
+
+
+def test_the_smallest_quantity_is_in_stock() -> None:
+    r = derive_sku_stockouts(hist([StockCount(d(1), Decimal("0.001"))]), as_of=d(5))
+    assert r.status is Status.OK and r.periods == ()
+
+
+def test_a_level_a_thousandth_below_zero_is_inconsistent() -> None:
+    r = derive_sku_stockouts(
+        hist([StockCount(d(1), Decimal("2.5"))], [StockAdjustmentEntry(d(2), Decimal("-2.501"))])
+    )
+    assert r.status is Status.INCONSISTENT
+    assert r.errors[0].code is IssueCode.NEGATIVE_LEVEL
+
+
+def test_the_scale_of_a_quantity_does_not_matter() -> None:
+    r = derive_sku_stockouts(hist([StockCount(d(1), 5), StockCount(d(1), Decimal("5.000"))]))
+    assert r.status is Status.OK
+
+
+def test_ten_thousand_decimal_adjustments_stay_exact() -> None:
+    start = Decimal("99999999999.999")
+    adj = [StockAdjustmentEntry(d(2), Decimal("-0.001")) for _ in range(10_000)]
+    adj.append(StockAdjustmentEntry(d(2), -(start - 10)))
+    r = derive_sku_stockouts(hist([StockCount(d(1), start)], adj), as_of=d(3))
+    assert r.periods == (span(2, 3, open_ended=True),)
+
+
+@pytest.mark.parametrize(
+    "bad", [0.5, 1.0, True, "1", Decimal("NaN"), Decimal("sNaN"), Decimal("Infinity")]
+)
+def test_inexact_quantities_are_refused(bad: Any) -> None:
+    with pytest.raises(ValueError):
+        StockCount(d(1), bad)
+    with pytest.raises(ValueError):
+        StockAdjustmentEntry(d(1), bad)
