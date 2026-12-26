@@ -7,11 +7,15 @@ import { ItemPage, NewItemPage } from "./data/ItemPage";
 import { ItemsPage } from "./data/ItemsPage";
 import { NewSupplierPage, SupplierPage } from "./data/SupplierPage";
 import { SuppliersPage } from "./data/SuppliersPage";
+import { AccountSecurityPage, SECURITY_PATH, SecurityReplacePage, SecuritySetupPage } from "./pages/AccountSecurityPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { LoginPage } from "./pages/LoginPage";
+import { MfaSetupPage } from "./pages/MfaSetupPage";
 import { NoOrganisationPage } from "./pages/NoOrganisationPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { ToastProvider } from "./components/Toast";
+import { MFA_SETUP_PATH } from "./mfa/linkToken";
 import { AppShell } from "./shell/AppShell";
 import { AuthLayout } from "./shell/AuthLayout";
 import { ComingSoonState, ErrorState, ForbiddenState, LoadingState, NotFoundState } from "./shell/States";
@@ -64,6 +68,28 @@ function RequireNoTenant(): React.JSX.Element {
   );
 }
 
+/** A setup page in the wide sign-in card. The toast says "Copied". */
+function SetupPage({ children }: { children: React.ReactNode }): React.JSX.Element {
+  return (
+    <AuthLayout wide>
+      <ToastProvider>{children}</ToastProvider>
+    </AuthLayout>
+  );
+}
+
+/** Setup pages of a signed-in member: like the data area, they need an active organisation. */
+function RequireTenantSetup(): React.JSX.Element {
+  const { state } = useAuth();
+  if (state.status === "no_tenant") {
+    return <Navigate to="/no-organisation" replace />;
+  }
+  return (
+    <SetupPage key={`${String(state.user?.id)}:${String(state.user?.tenant?.id)}`}>
+      <Outlet />
+    </SetupPage>
+  );
+}
+
 function PublicPage({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { state, retryBoot } = useAuth();
   if (state.status === "booting") {
@@ -100,9 +126,14 @@ export function AppRoutes(): React.JSX.Element {
       <Route path="/login" element={<PublicPage><LoginPage /></PublicPage>} />
       <Route path="/forgot-password" element={<PublicPage><ForgotPasswordPage /></PublicPage>} />
       <Route path="/reset-password" element={<PublicPage><ResetPasswordPage /></PublicPage>} />
+      <Route path={MFA_SETUP_PATH} element={<SetupPage><MfaSetupPage /></SetupPage>} />
       <Route element={<RequireAuth />}>
         <Route path="/change-password" element={<AuthLayout><ChangePasswordPage /></AuthLayout>} />
         <Route path="/no-organisation" element={<RequireNoTenant />} />
+        <Route element={<RequireTenantSetup />}>
+          <Route path={`${SECURITY_PATH}/setup`} element={<SecuritySetupPage />} />
+          <Route path={`${SECURITY_PATH}/replace`} element={<SecurityReplacePage />} />
+        </Route>
         <Route element={<RequireTenant />}>
           <Route index element={<Navigate to="/items" replace />} />
           <Route path="/items" element={<ItemsPage />} />
@@ -114,6 +145,7 @@ export function AppRoutes(): React.JSX.Element {
           <Route path="/sales" element={<Placeholder id="sales" />} />
           <Route path="/purchases" element={<Placeholder id="purchases" />} />
           <Route path="/stock" element={<Placeholder id="stock" />} />
+          <Route path={SECURITY_PATH} element={<AccountSecurityPage />} />
           <Route path="/import" element={<ImportRoute />} />
           <Route path="*" element={<NotFoundState />} />
         </Route>
