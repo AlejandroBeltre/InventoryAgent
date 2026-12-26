@@ -355,7 +355,7 @@ REVERSE_NAMES = {
     for relation in model._meta.related_objects
 }
 _JOINING_CALLS = {"Count", "Sum", "Avg", "Max", "Min", "F", "FilteredRelation"}
-_JOINING_CALLS |= {"values", "values_list", "order_by", "exclude", "filter", "annotate"}
+_JOINING_CALLS |= {"Q", "get", "values", "values_list", "order_by", "exclude", "filter", "annotate"}
 
 
 def reverse_joins(source: str) -> list[str]:
@@ -402,6 +402,7 @@ def test_no_query_joins_from_a_parent_to_its_deletable_children() -> None:
         "Item.objects.annotate(n=models.Max('stock_records__as_of_date'))",
         "Supplier.objects.order_by('-parts__item__sales__date')",
         "Item.objects.filter(sales=None)",
+        "Item.objects.filter(Q(sales=1))",
         "Item.objects.values('purchases')",
     ],
 )
