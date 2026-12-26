@@ -239,6 +239,9 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
         permission, step_up = seen.pop(name)
         assert step_up is FreshMfa
         assert issubclass(permission, HasAction) and permission.action is Action.MANAGE_USERS
+    # S2-30: the member list, administrators only.
+    (permission,) = seen.pop("members:member-list")
+    assert issubclass(permission, HasAction) and permission.action is Action.MANAGE_USERS
     assert {k: v for k, v in seen.items()} == {k: [v] for k, v in expected.items()}
 
 

@@ -11,6 +11,12 @@ observation) and StockoutPeriod records an explicit start/end range (end null = 
 out). Neither is inferred here. The engine (S2-06) derives periods from on_hand == 0
 and lets these recorded values override the derived ones, so zero sales inside a
 stockout are not read as zero demand.
+
+Indexes (S2-23): `*_series_idx` serves one item at one location over time. `*_date_idx` is
+(tenant, date, id), the filter and the order of a list with only a date range, so such a list
+reads its page from the index in either direction instead of scanning and sorting the table.
+Stockout lists filter by overlap, so `date_from` tests end_date and is not a range on that index:
+the page still comes in index order, but older closed periods are read and skipped.
 """
 
 from __future__ import annotations
@@ -57,7 +63,8 @@ class Sale(SoftDeletableModel):
             ),
         ]
         indexes = [
-            models.Index(fields=["tenant", "item", "location", "date"], name="sale_series_idx")
+            models.Index(fields=["tenant", "item", "location", "date"], name="sale_series_idx"),
+            models.Index(fields=["tenant", "date", "id"], name="sale_date_idx"),
         ]
         ordering = ["date", "id"]
 
@@ -95,7 +102,8 @@ class Purchase(SoftDeletableModel):
         indexes = [
             models.Index(
                 fields=["tenant", "item", "location", "ordered_date"], name="purchase_series_idx"
-            )
+            ),
+            models.Index(fields=["tenant", "ordered_date", "id"], name="purchase_date_idx"),
         ]
         ordering = ["ordered_date", "id"]
 
@@ -146,7 +154,8 @@ class StockRecord(SoftDeletableModel):
         indexes = [
             models.Index(
                 fields=["tenant", "item", "location", "as_of_date"], name="stockrecord_series_idx"
-            )
+            ),
+            models.Index(fields=["tenant", "as_of_date", "id"], name="stockrecord_date_idx"),
         ]
         ordering = ["as_of_date", "id"]
 
@@ -189,7 +198,8 @@ class StockAdjustment(SoftDeletableModel):
         indexes = [
             models.Index(
                 fields=["tenant", "item", "location", "date"], name="stockadjustment_series_idx"
-            )
+            ),
+            models.Index(fields=["tenant", "date", "id"], name="stockadjustment_date_idx"),
         ]
         ordering = ["date", "id"]
 
@@ -231,6 +241,7 @@ class StockoutPeriod(SoftDeletableModel):
         indexes = [
             models.Index(
                 fields=["tenant", "item", "location", "start_date"], name="stockout_series_idx"
-            )
+            ),
+            models.Index(fields=["tenant", "start_date", "id"], name="stockout_start_date_idx"),
         ]
         ordering = ["start_date", "id"]
