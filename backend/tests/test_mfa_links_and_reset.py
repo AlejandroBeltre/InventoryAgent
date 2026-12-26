@@ -7,7 +7,8 @@ import logging
 from typing import Any
 
 import pytest
-from accounts import enrolment_links, mfa, services
+from accounts import enrolment_links, mfa, services, views
+from accounts.exceptions import MemberInactiveError
 from accounts.models import (
     Membership,
     MfaCredential,
@@ -18,9 +19,12 @@ from accounts.models import (
 )
 from audit.models import AuditEvent
 from cryptography.fernet import Fernet
+from django.contrib.auth.tokens import default_token_generator
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
 from django.urls import reverse
+from django.utils.encoding import force_bytes
+from django.utils.http import urlsafe_base64_encode
 from rest_framework.test import APIClient
 from tenants.context import tenant_context
 
@@ -39,6 +43,7 @@ from tests.mfa_helpers import (
 
 pytestmark = pytest.mark.django_db
 
+NEW_PASSWORD = "a-brand-new-Passw0rd-xyz"  # noqa: S105 - test value
 LINK = "members:mfa-enrolment-link"
 RESET = "members:mfa-reset"
 
@@ -54,6 +59,9 @@ def _act(client: APIClient, name: str, membership_id: int, password: str = PASSW
 
 
 def _admin(world: World) -> APIClient:
+    """An administrator who signed in with MFA (which the role requires)."""
+    if not mfa.is_enabled(world.a.users["admin"]):
+        enable_mfa(world.a.users["admin"])
     return World.client_for(world.a.users["admin"])
 
 
@@ -91,6 +99,7 @@ def test_the_password_alone_no_longer_enrols_a_user_policy_requires(world: World
     assert response.status_code == 403
     assert response.json()["code"] == "mfa_enrolment_link_required"
     assert "secret" not in response.json()
+    assert _payloads(world, "mfa.enroll_failed") == [{"reason": "link_required"}]
     assert not MfaCredential.objects.filter(user=approver).exists()
 
 
@@ -250,6 +259,13 @@ def test_the_database_allows_one_open_link_per_user(world: World) -> None:
 
 
 @pytest.mark.parametrize("name", [LINK, RESET])
+def test_an_admin_session_without_mfa_can_do_neither(world: World, name: str) -> None:
+    client = World.client_for(world.a.users["admin"])  # made before the role needed MFA
+    refused = _act(client, name, _membership_id(world.a, "buyer"))
+    assert refused.status_code == 403 and refused.json()["code"] == "step_up_required"
+
+
+@pytest.mark.parametrize("name", [LINK, RESET])
 def test_only_an_admin_may_act_and_never_on_themselves(world: World, name: str) -> None:
     target = _membership_id(world.a, "viewer")
     for role in ("buyer", "approver", "viewer"):
@@ -345,8 +361,8 @@ def test_reset_ends_everything_and_reenrolment_needs_the_link(
     assert verify(challenge, code_for(old_secret, 30)).status_code == 401
     assert verify(challenge, codes[0]).status_code == 401
     (event,) = tenant_events(world.a.tenant, "mfa.admin_reset")
-    assert event.payload == {} and event.actor_id == world.a.users["admin"].pk
-    assert event.target_id == str(user.pk)
+    assert event.payload == {"reason": "requested"}
+    assert event.actor_id == world.a.users["admin"].pk and event.target_id == str(user.pk)
 
     waiting = _challenge(user)  # the password alone does not sign in ...
     refused = mfa_post(waiting, "mfa-enroll-begin")  # ... and does not enrol
@@ -381,12 +397,155 @@ def test_a_lost_link_after_a_reset_is_replaced_by_a_new_one(world: World) -> Non
 def test_a_password_reset_does_not_lift_the_link_requirement(world: World) -> None:
     buyer = world.a.users["buyer"]
     enable_mfa(buyer)
-    _act(_admin(world), RESET, _membership_id(world.a, "buyer"))
+    assert _act(_admin(world), RESET, _membership_id(world.a, "buyer")).status_code == 200
     buyer.refresh_from_db()
-    buyer.set_password(PASSWORD)
-    buyer.save()
+    body = {
+        "uid": urlsafe_base64_encode(force_bytes(buyer.pk)),
+        "token": default_token_generator.make_token(buyer),
+        "new_password": NEW_PASSWORD,
+    }
+    assert mfa_post(APIClient(), "password-reset-confirm", body).status_code == 200
+    stopped = login(buyer.email, NEW_PASSWORD).json()
+    assert stopped["code"] == "mfa_enrollment_required"
+    refused = mfa_post(bearer(stopped["challenge"]), "mfa-enroll-begin")
+    assert refused.json()["code"] == "mfa_enrolment_link_required"
+
+
+def test_a_pending_reset_holds_without_an_active_membership(world: World) -> None:
+    buyer = world.a.users["buyer"]
+    enable_mfa(buyer)
+    _act(_admin(world), RESET, _membership_id(world.a, "buyer"))
+    with tenant_context(world.a.tenant):
+        services.remove_membership(
+            actor=world.a.users["admin"], membership_id=_membership_id(world.a, "buyer")
+        )
+    buyer.refresh_from_db()
+    assert mfa.policy_for(buyer) == mfa.Policy(True, "admin_reset")
+    assert login(buyer.email).json()["code"] == "mfa_enrollment_required"
+
+
+def test_enrolment_is_refused_without_an_active_membership(world: World) -> None:
+    with pytest.raises(mfa.MfaAccountUnavailable):
+        mfa.begin_enrolment(world.no_membership)
+
+
+def test_a_password_change_in_flight_does_not_outlive_a_reset(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review F4: the reset lands after the view's checks and before its transaction."""
+    buyer, admin = world.a.users["buyer"], world.a.users["admin"]
+    secret = enable_mfa(buyer)
+    client, _ = authed(buyer.email, PASSWORD, secret)
+    member_id = _membership_id(world.a, "buyer")
+    real = views.password_problems
+
+    def reset_now(password: str, user: User) -> list[dict[str, str]]:
+        with tenant_context(world.a.tenant):
+            services.reset_member_mfa(actor=admin, membership_id=member_id)
+        return real(password, user)
+
+    monkeypatch.setattr(views, "password_problems", reset_now)
+    body = {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+    response = mfa_post(client, "password-change", body)
+    assert response.status_code == 401 and response.json()["code"] == "token_invalid"
+    assert not RefreshTokenRecord.objects.filter(user=buyer, revoked_at__isnull=True).exists()
+    assert User.objects.get(pk=buyer.pk).check_password(PASSWORD)
+
+
+# ---- becoming an approver or administrator (review F1) -------------------------------------------
+
+
+def _promote(world: World, role: str, new_role: str) -> None:
+    with tenant_context(world.a.tenant):
+        services.change_role(
+            actor=world.a.users["admin"],
+            membership_id=_membership_id(world.a, role),
+            role=new_role,
+        )
+
+
+@pytest.mark.parametrize("new_role", ["approver", "admin"])
+def test_a_promotion_removes_mfa_set_up_with_the_password_alone(
+    world: World, new_role: str
+) -> None:
+    buyer = world.a.users["buyer"]
+    client = World.client_for(buyer)
+    secret = mfa_post(client, "mfa-enroll-begin", {"password": PASSWORD}).json()["secret"]
+    assert mfa_post(client, "mfa-enroll-confirm", {"code": code_for(secret)}).status_code == 200
+    _promote(world, "buyer", new_role)
+    assert not mfa.is_enabled(buyer)
+    assert client.get(reverse("accounts:me")).status_code == 401
+    (event,) = tenant_events(world.a.tenant, "mfa.admin_reset")
+    assert event.payload == {"reason": "role_granted"}
+    assert event.actor_id == world.a.users["admin"].pk
     refused = mfa_post(_challenge(buyer), "mfa-enroll-begin")
     assert refused.json()["code"] == "mfa_enrolment_link_required"
+
+
+def test_a_setup_begun_before_a_promotion_cannot_be_confirmed_after_it(world: World) -> None:
+    buyer = world.a.users["buyer"]
+    client = World.client_for(buyer)
+    secret = mfa_post(client, "mfa-enroll-begin", {"password": PASSWORD}).json()["secret"]
+    _promote(world, "buyer", "approver")
+    refused = mfa_post(client, "mfa-enroll-confirm", {"code": code_for(secret)})
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "mfa_enrolment_link_required"
+    assert not mfa.is_enabled(buyer)
+
+
+def test_a_link_can_be_used_where_mfa_is_optional(world: World) -> None:
+    """The sign-in does not stop, so the member passes the link while signed in."""
+    buyer = world.a.users["buyer"]
+    token = link_token(buyer)
+    client = bearer(login(buyer.email).json()["access_token"])
+    body = {"password": PASSWORD, "enrolment_link": token}
+    secret = mfa_post(client, "mfa-enroll-begin", body).json()["secret"]
+    assert mfa_post(client, "mfa-enroll-confirm", {"code": code_for(secret)}).status_code == 200
+    assert _payloads(world, "mfa.enroll_confirmed") == [{"codes_issued": 10, "with_link": True}]
+
+
+def _enrol_with_link(user: User) -> None:
+    client = World.client_for(user)
+    body = {"password": PASSWORD, "enrolment_link": link_token(user)}
+    secret = mfa_post(client, "mfa-enroll-begin", body).json()["secret"]
+    assert mfa_post(client, "mfa-enroll-confirm", {"code": code_for(secret)}).status_code == 200
+
+
+def test_a_promotion_keeps_mfa_set_up_with_a_link(world: World) -> None:
+    buyer = world.a.users["buyer"]
+    _enrol_with_link(buyer)
+    _promote(world, "buyer", "approver")
+    assert mfa.is_enabled(buyer) and _payloads(world, "mfa.admin_reset") == []
+    assert _payloads(world, "mfa.enroll_confirmed") == [{"codes_issued": 10, "with_link": True}]
+
+
+def test_a_role_without_required_mfa_leaves_it_alone(world: World) -> None:
+    viewer = world.a.users["viewer"]
+    enable_mfa(viewer)
+    _promote(world, "viewer", "buyer")
+    assert mfa.is_enabled(viewer)
+
+
+def test_another_tenants_link_does_not_vouch_for_a_new_approver(world: World) -> None:
+    person = world.a.users["buyer"]
+    _enrol_with_link(person)
+    with tenant_context(world.a.tenant):
+        services.remove_membership(
+            actor=world.a.users["admin"], membership_id=_membership_id(world.a, "buyer")
+        )
+    with tenant_context(world.b.tenant):
+        services.create_membership(actor=world.b.users["admin"], user=person, role="approver")
+    assert not mfa.is_enabled(person)
+
+
+def test_a_deactivated_account_with_self_made_mfa_is_not_promoted(world: World) -> None:
+    buyer = world.a.users["buyer"]
+    enable_mfa(buyer)
+    User.objects.filter(pk=buyer.pk).update(is_active=False)
+    with pytest.raises(MemberInactiveError):
+        _promote(world, "buyer", "approver")
+    with tenant_context(world.a.tenant):
+        assert Membership.objects.get(user=buyer).role == "buyer"
 
 
 def test_a_failed_audit_event_undoes_the_reset(
@@ -413,7 +572,7 @@ def test_a_failed_audit_event_undoes_the_reset(
 def _start_replacement(client: APIClient) -> str:
     begun = mfa_post(client, "mfa-replace-begin", {"password": PASSWORD})
     assert begun.status_code == 200, begun.json()
-    assert begun["Cache-Control"] == "no-store"
+    assert begun["Cache-Control"] == "no-store" and begun.json()["expires_in"] == 900
     return str(begun.json()["secret"])
 
 
@@ -609,4 +768,4 @@ def test_no_link_or_secret_reaches_the_audit_log_or_the_application_log(
         assert value not in text
     assert platform_events("mfa.admin_reset") == []
     link = enrolment_links.IssuedLink("https://x/#token=abc", approver.date_joined)
-    assert "abc" not in repr(link)
+    assert "abc" not in repr(link) and "abc" not in repr(mfa.Enrolment("abc", "abc"))

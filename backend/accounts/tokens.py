@@ -261,6 +261,14 @@ def invalidate_all_tokens(user: User, reason: str) -> None:
     revoke_all_for_user(user, reason)
 
 
+def is_live_login(user: User, jti: str) -> bool:
+    """True while the login behind access-token `jti` is not revoked. Ask with the user row
+    locked to be sure that no reset or enrolment has ended it since the request began."""
+    return RefreshTokenRecord.objects.filter(
+        jti=jti, user_id=user.pk, revoked_at__isnull=True
+    ).exists()
+
+
 def family_of_access(jti: str) -> str | None:
     record = RefreshTokenRecord.objects.filter(jti=jti).first()
     return record.family_id if record is not None else None

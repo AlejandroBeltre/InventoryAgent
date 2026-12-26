@@ -5,8 +5,8 @@
   a new link.
 
 Both can hand control of an approver's second factor to someone else, so the administrator
-proves who they are again: a fresh MFA proof when they have MFA, and always their password. That
-happens BEFORE the member is looked up, so a refusal says nothing about which ids exist, and a
+proves who they are again: a fresh MFA proof (every administrator must have MFA) and their password.
+That happens BEFORE the member is looked up, so a refusal says nothing about which ids exist, and a
 member of another tenant answers exactly like an id that exists nowhere (404). All rules
 (administrator of this tenant, not yourself, active member) live in accounts.services.
 """
@@ -32,7 +32,7 @@ from .permissions import require
 from .roles import Action
 from .schema import MfaEnrolmentLinkSerializer, error
 from .serializers import PasswordConfirmSerializer
-from .step_up import ensure_step_up
+from .step_up import FreshMfa
 
 _REFUSALS: dict[type[exceptions.MembershipError], tuple[str, Any, int]] = {
     exceptions.MembershipNotFoundError: (
@@ -64,7 +64,7 @@ _REFUSALS: dict[type[exceptions.MembershipError], tuple[str, Any, int]] = {
 
 
 class _MemberMfaView(TenantAPIView):
-    permission_classes = [require(Action.MANAGE_USERS)]
+    permission_classes = [require(Action.MANAGE_USERS), FreshMfa]
 
     def run(
         self, request: Request, membership_id: int, action: Callable[..., IssuedLink]
@@ -73,8 +73,6 @@ class _MemberMfaView(TenantAPIView):
         assert isinstance(admin, User)  # noqa: S101
         data = PasswordConfirmSerializer(data=request.data)
         data.is_valid(raise_exception=True)
-        if mfa.is_enabled(admin):
-            ensure_step_up(request)
         refused = password_refused(
             request, admin, data.validated_data["password"], "mfa.admin_action_refused"
         )

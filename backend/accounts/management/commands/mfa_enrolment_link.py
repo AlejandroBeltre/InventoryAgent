@@ -1,7 +1,8 @@
 """Issue a one-time MFA enrolment link as the platform operator (S2-26).
 
-For the case no administrator can solve: the tenant's only administrator must set up MFA, or
-lost their authenticator and recovery codes. This file only parses arguments, calls one service
+For the cases no administrator can solve: a new tenant's first administrator (administrators must
+have MFA, so run this after the bootstrap command), or an only administrator who lost their
+authenticator and recovery codes. This file only parses arguments, calls one service
 function and prints the link; every rule lives in accounts.services.
 """
 

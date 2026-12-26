@@ -203,6 +203,24 @@ def _commit_change(
     return _emit(event, actor, target, before)
 
 
+def _drop_self_made_mfa(membership: Membership, actor: User | None) -> None:
+    """When a member becomes an approver or administrator, remove an authenticator they set up
+    without an administrator's link: whoever knew the password could have set it up (S2-26
+    review F1). Their sessions end and they enrol again with a link, issued as usual.
+
+    The user row is locked even when there is nothing to remove, so an enrolment in flight either
+    commits first and is seen here, or sees the new role and needs a link."""
+    if membership.role not in mfa.MFA_ROLES:
+        return
+    user = locking.lock_user(membership.user_id)
+    if user is None:  # a deactivated account: refuse rather than leave its authenticator trusted
+        if mfa.self_made(User.objects.get(pk=membership.user_id)):
+            raise MemberInactiveError("Reactivate the account before granting this role")
+        return
+    if mfa.self_made(user):
+        mfa.admin_reset(user, actor=actor, reason="role_granted")
+
+
 def _create(
     event: str,
     actor: User | None,
@@ -224,7 +242,9 @@ def _create(
     except IntegrityError as exc:
         # Lost a race with another creation for the same user; the DB constraint won.
         raise UserAlreadyMemberError("The user already has a membership") from exc
-    return _emit(event, actor, membership, None)
+    _emit(event, actor, membership, None)
+    _drop_self_made_mfa(membership, actor)
+    return membership
 
 
 @_service
@@ -388,7 +408,9 @@ def change_role(*, actor: User, membership_id: int, role: str) -> Membership:
         _guard_last_admin(target, locked.admins)
     before = _snapshot(target)
     target.role = parsed.value
-    return _commit_change("membership.role_changed", actor, target, before)
+    _commit_change("membership.role_changed", actor, target, before)
+    _drop_self_made_mfa(target, actor)
+    return target
 
 
 @_service

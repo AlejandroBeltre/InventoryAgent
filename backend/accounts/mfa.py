@@ -3,7 +3,8 @@
 Trust and flow, in one place:
 
 * POLICY is read from the database on every use, never from a token: MFA is required for the
-  approver role (including the elevated approver) and, when the tenant setting
+  approver role (including the elevated approver), for the admin role (owner decision
+  2026-12-26: an admin can reset an approver's MFA) and, when the tenant setting
   `Tenant.require_mfa_for_all` is on, for every member (FR-A4).
 * LOGIN. The `post_password_hook` (registered in settings.AUTH_POST_PASSWORD_HOOKS) runs after
   the password is verified and before any token exists. A user with MFA enabled gets
@@ -57,7 +58,14 @@ from rest_framework.request import Request
 from . import enrolment_links, locking, mfa_crypto, tokens, totp
 from .audit_events import emit
 from .errors import AuthApiError
-from .models import MfaChallenge, MfaCredential, MfaRecoveryCode, RefreshTokenRecord, User
+from .models import (
+    MfaChallenge,
+    MfaCredential,
+    MfaEnrolmentLink,
+    MfaRecoveryCode,
+    RefreshTokenRecord,
+    User,
+)
 from .roles import Role
 
 NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
@@ -65,6 +73,8 @@ METHOD_TOTP = "totp"
 METHOD_RECOVERY = "recovery"
 _TOTP_SHAPE = re.compile(r"[0-9]{6}")
 _RECOVERY_SHAPE = re.compile(r"[A-Za-z2-7]{4}(?:-?[A-Za-z2-7]{4}){3}")
+# Approver includes the elevated approver (same role).
+MFA_ROLES = frozenset({Role.APPROVER.value, Role.ADMIN.value})
 _PURGE_BATCH = 100
 _PURGE_AFTER = timedelta(days=1)
 
@@ -133,13 +143,12 @@ class CodeResult:
 def policy_for(user: User) -> Policy:
     """Is MFA required for `user`? Read from the database now (never from a token)."""
     membership = user.get_active_membership()
-    if membership is None:
-        return Policy(False, None)
-    if membership.role == Role.APPROVER.value:  # also the elevated approver (same role)
-        return Policy(True, "role")
-    if membership.tenant.require_mfa_for_all:
-        return Policy(True, "tenant_setting")
-    if user.mfa_reset_pending:
+    if membership is not None:
+        if membership.role in MFA_ROLES:
+            return Policy(True, f"role_{membership.role}")
+        if membership.tenant.require_mfa_for_all:
+            return Policy(True, "tenant_setting")
+    if user.mfa_reset_pending:  # also without an active membership: a reset never fails open
         return Policy(True, "admin_reset")
     return Policy(False, None)
 
@@ -276,6 +285,16 @@ class Enrolment:
     secret: str  # base32, for manual entry; shown once, only at this call
     uri: str  # otpauth:// provisioning URI (the frontend renders the QR code)
 
+    def __repr__(self) -> str:  # a traceback or log line must not show the secret
+        return "Enrolment()"
+
+
+def _require_membership(locked: User) -> None:
+    """Policy is read from the membership, so without an active one there is nothing to decide
+    whether a link is needed: refuse (it ended after the request was authorised)."""
+    if locked.get_active_membership() is None:
+        raise MfaAccountUnavailable("the user has no active membership")
+
 
 def begin_enrolment(user: User, link_token: str | None = None) -> Enrolment:
     """Create (or replace) the PENDING credential. Enables nothing, locks nobody out.
@@ -295,6 +314,7 @@ def begin_enrolment(user: User, link_token: str | None = None) -> Enrolment:
                 raise MfaEnrolmentLinkInvalid("the enrolment link is not live")
         elif policy_for(locked).required:
             raise MfaEnrolmentLinkRequired("this enrolment needs an enrolment link")
+        _require_membership(locked)
         secret = totp.generate_secret()
         key_id, sealed = mfa_crypto.seal(secret, locked.pk)
         if existing is None:
@@ -348,6 +368,8 @@ def confirm_enrolment(
         MfaCredential.objects.filter(pk=credential.pk).update(
             confirmed_at=_now(), last_used_step=step
         )
+        _require_membership(locked)
+        with_link = credential.enrolment_link_id is not None
         if credential.enrolment_link_id is not None:
             if not enrolment_links.spend(locked, credential.enrolment_link_id):
                 raise MfaEnrolmentLinkInvalid("the enrolment link is no longer live")
@@ -362,7 +384,7 @@ def confirm_enrolment(
             "mfa.enroll_confirmed",
             user=locked,
             actor=locked,
-            payload={"codes_issued": len(codes)},
+            payload={"codes_issued": len(codes), "with_link": with_link},
         )
         if within is not None:
             within(locked)
@@ -435,7 +457,17 @@ def confirm_replacement(user: User, code: str, *, jti: str) -> list[str] | None:
 # ---- administrator reset (S2-26) ---------------------------------------------------------------
 
 
-def admin_reset(locked: User, *, actor: User | None) -> None:
+def self_made(locked: User) -> bool:
+    """True when the user's active MFA was not set up with a link of the CURRENT tenant, so only
+    the password vouched for it (S2-26 review F1). Call with the user locked, in the tenant."""
+    credential = MfaCredential.objects.filter(user_id=locked.pk, confirmed_at__isnull=False).first()
+    if credential is None:
+        return False
+    link_id = credential.enrolment_link_id
+    return link_id is None or not MfaEnrolmentLink.objects.filter(pk=link_id).exists()
+
+
+def admin_reset(locked: User, *, actor: User | None, reason: str = "requested") -> None:
     """Remove the user's authenticator and recovery codes and end every session.
 
     Call only from accounts.services (which authorises `actor`), inside its transaction, with
@@ -449,7 +481,7 @@ def admin_reset(locked: User, *, actor: User | None) -> None:
     tokens.invalidate_all_tokens(locked, tokens.REVOKED_BY_RESET)
     MfaRecoveryCode.objects.filter(user_id=locked.pk).delete()
     MfaCredential.objects.filter(user_id=locked.pk).delete()
-    emit("mfa.admin_reset", user=locked, actor=actor)
+    emit("mfa.admin_reset", user=locked, actor=actor, payload={"reason": reason})
 
 
 def _replace_recovery_codes(user: User) -> list[str]:

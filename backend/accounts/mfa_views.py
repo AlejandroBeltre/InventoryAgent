@@ -150,6 +150,19 @@ def password_refused(request: Request, user: User, password: str, event: str) ->
     )
 
 
+def _link_refused(user: User, exc: mfa.MfaError) -> Response:
+    """Audit an enrolment that stopped for want of a live link, and answer."""
+    missing = isinstance(exc, mfa.MfaEnrolmentLinkRequired)
+    with transaction.atomic():
+        emit(
+            "mfa.enroll_failed",
+            user=user,
+            actor=user,
+            payload={"reason": "link_required" if missing else "invalid_link"},
+        )
+    return _link_error(exc)
+
+
 def _link_error(exc: mfa.MfaError) -> Response:
     if isinstance(exc, mfa.MfaEnrolmentLinkRequired):
         return error_response(
@@ -242,7 +255,7 @@ class MfaVerifyView(TenantAPIView):
 # ---- enrolment -------------------------------------------------------------------------
 
 
-def _pending(enrolment: mfa.Enrolment) -> Response:
+def _pending(enrolment: mfa.Enrolment, **extra: int) -> Response:
     return no_store(
         Response(
             {
@@ -250,6 +263,7 @@ def _pending(enrolment: mfa.Enrolment) -> Response:
                 "secret": enrolment.secret,
                 "otpauth_uri": enrolment.uri,
                 "issuer": settings.MFA_ISSUER,
+                **extra,
             }
         )
     )
@@ -308,7 +322,7 @@ class MfaEnrolBeginView(TenantAPIView):
         except mfa.MfaAlreadyEnabled as exc:
             return conflict(exc)
         except mfa.MfaEnrolmentLinkRequired as exc:
-            return _link_error(exc)
+            return _link_refused(user, exc)
         except mfa.MfaEnrolmentLinkInvalid as exc:
             return _wrong_code(
                 request, user, "mfa.enroll_failed", "invalid_link", 400, answer=_link_error(exc)
@@ -374,7 +388,7 @@ class MfaEnrolConfirmView(TenantAPIView):
         except (mfa.MfaAlreadyEnabled, mfa.MfaNoPendingEnrolment) as exc:
             return conflict(exc)
         except (mfa.MfaEnrolmentLinkRequired, mfa.MfaEnrolmentLinkInvalid) as exc:
-            return _link_error(exc)  # the code was right: nothing to count
+            return _link_refused(user, exc)  # the code was right: nothing to count
         except mfa.MfaChallengeError as exc:
             return _challenge_error(exc.code)
         except mfa.MfaAccountUnavailable:
@@ -425,7 +439,7 @@ class MfaReplaceBeginView(TenantAPIView):
             return conflict(exc)
         except mfa.MfaAccountUnavailable:
             return _unavailable()
-        return _pending(enrolment)
+        return _pending(enrolment, expires_in=int(settings.MFA_REPLACEMENT_SECONDS))
 
 
 class MfaReplaceConfirmView(TenantAPIView):
@@ -524,6 +538,10 @@ class MfaStepUpView(TenantAPIView):
             return blocked
         try:
             with transaction.atomic():
+                # The user row first (accounts/locking.py): the stamp locks a token row after
+                # `check_code` locked the credential, the reverse of an administrator's reset.
+                if locking.lock_user(user.pk) is None:
+                    return _unavailable()
                 result = mfa.check_code(user, data.validated_data["code"])
                 if result.ok:
                     mfa.stamp_current_login(user, claims.jti)

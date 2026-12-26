@@ -2886,6 +2886,10 @@ components:
           description: otpauth:// URI for the QR code.
         issuer:
           type: string
+        expires_in:
+          type: integer
+          description: 'Replacing an authenticator only: seconds left to confirm the
+            new one.'
       required:
       - issuer
       - otpauth_uri
@@ -3662,12 +3666,14 @@ components:
         * `other` - Other
     RequiredReasonEnum:
       enum:
-      - role
+      - role_approver
+      - role_admin
       - tenant_setting
       - admin_reset
       type: string
       description: |-
-        * `role` - role
+        * `role_approver` - role_approver
+        * `role_admin` - role_admin
         * `tenant_setting` - tenant_setting
         * `admin_reset` - admin_reset
     RoleEnum:
