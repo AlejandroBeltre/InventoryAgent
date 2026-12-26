@@ -483,7 +483,7 @@ def test_policy_is_the_approver_and_admin_roles_and_the_tenant_setting(world: Wo
         services.set_require_mfa_for_all(actor=world.a.users["admin"], value=True)
     for role in ("buyer", "viewer"):
         assert mfa.policy_for(world.a.users[role]) == mfa.Policy(True, "tenant_setting")
-    assert mfa.policy_for(world.a.users["approver"]).reason == "role"
+    assert mfa.policy_for(world.a.users["approver"]).reason == "role_approver"
     assert mfa.policy_for(world.b.users["buyer"]) == mfa.Policy(False, None)  # another tenant
     assert mfa.policy_for(world.no_membership) == mfa.Policy(False, None)
 
