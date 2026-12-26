@@ -83,6 +83,7 @@ def describe_user(user: User) -> dict[str, Any]:
                 "id": membership.tenant.pk,
                 "name": membership.tenant.name,
                 "slug": membership.tenant.slug,
+                "currency_code": membership.tenant.currency_code,
             }
             if membership is not None
             else None

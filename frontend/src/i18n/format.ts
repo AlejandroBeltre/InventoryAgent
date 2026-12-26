@@ -12,11 +12,6 @@ export function formatNumber(value: number, language: Language, options?: Intl.N
   return new Intl.NumberFormat(intlLocale(language), options).format(value);
 }
 
-/** `currency` is an ISO 4217 code from the tenant settings (api-needs N2; not available yet). */
-export function formatMoney(value: number, currency: string, language: Language): string {
-  return formatNumber(value, language, { style: "currency", currency });
-}
-
 export function formatDate(iso: string, language: Language): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (match === null) {

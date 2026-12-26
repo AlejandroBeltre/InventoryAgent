@@ -1,9 +1,10 @@
 import type React from "react";
 import { useTranslation } from "react-i18next";
 
-import { quantityText } from "../i18n/decimals";
+import { amountText, quantityText, totalText } from "../i18n/decimals";
 import { formatDate } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
+import { useCurrency } from "./useCurrency";
 
 export const NOTHING = "\u2014";
 
@@ -19,6 +20,32 @@ export function QuantityCell({ value, unit, signed = false }: { value: string; u
   const { t } = useTranslation();
   const { language } = useLanguage();
   return <>{quantityText(t, language, value, unit, signed ? { signDisplay: "exceptZero" } : undefined)}</>;
+}
+
+/** "$152.50 DOP": the money sign, and the currency in small text beside it (owner decision Q8). */
+function Money({ text }: { text: string }): React.JSX.Element {
+  const currency = useCurrency();
+  return (
+    <span className="money">
+      {text}
+      {currency === null ? null : (
+        <>
+          {" "}
+          <small>{currency}</small>
+        </>
+      )}
+    </span>
+  );
+}
+
+export function AmountCell({ value }: { value: string }): React.JSX.Element {
+  const { language } = useLanguage();
+  return <Money text={amountText(value, language, useCurrency())} />;
+}
+
+export function TotalCell({ quantity, unitCost }: { quantity: string; unitCost: string }): React.JSX.Element {
+  const { language } = useLanguage();
+  return <Money text={totalText(quantity, unitCost, language, useCurrency())} />;
 }
 
 export function DateCell({ value }: { value: string | null }): React.JSX.Element {

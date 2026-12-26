@@ -29,7 +29,7 @@ from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
 from django.db import DatabaseError, IntegrityError, OperationalError, connection, transaction
 from django.db.models import Q
 from tenants.context import get_current_tenant, tenant_context
-from tenants.models import Tenant
+from tenants.models import Currency, Tenant
 
 from . import enrolment_links, locking, mfa, tokens
 from ._write_guard import service_writes
@@ -493,6 +493,48 @@ def set_require_mfa_for_all(*, actor: User, value: bool) -> Tenant:
         payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
     )
     return tenant
+
+
+def set_tenant_currency(
+    *, tenant_ref: str, currency_code: str, replace: bool = False
+) -> tuple[Tenant, str | None]:
+    """Entry point for the set_tenant_currency management command (S2-34).
+
+    Names the one currency of a tenant's costs and prices. Nothing is converted, so once a
+    currency is set another one relabels every stored amount: that needs `replace`. One
+    transaction, one audit event without an actor (system action). Returns the tenant and its
+    earlier currency. Raises BootstrapRefused, nothing written, otherwise.
+    """
+    if currency_code not in Currency.values:
+        raise BootstrapRefused(
+            "currency_unknown", f"{currency_code!r} is not one of {', '.join(Currency.values)}"
+        )
+    found = _find_tenant(tenant_ref)
+    previous = found.currency_code
+    if not found.is_active:
+        raise BootstrapRefused("tenant_inactive", f"Tenant {found.slug!r} is not active")
+    if previous == currency_code:
+        raise BootstrapRefused("no_change", f"The currency is already {currency_code}")
+    if previous is not None and not replace:
+        raise BootstrapRefused(
+            "currency_already_set",
+            f"The currency is {previous}. Amounts are not converted: pass --replace only if "
+            f"they were in {currency_code} all along",
+        )
+    before, after = {"currency_code": previous}, {"currency_code": currency_code}
+    with transaction.atomic(), tenant_context(found):
+        # Only over the value that was checked above, so no lock is needed: of two runs at once
+        # the second changes nothing.
+        unchanged = Tenant.objects.filter(pk=found.pk, is_active=True, currency_code=previous)
+        if unchanged.update(currency_code=currency_code) != 1:
+            raise BootstrapRefused("conflict", "The tenant changed meanwhile. Nothing was written.")
+        record_event(
+            event_type="tenant.currency_changed",
+            actor=None,
+            target=found,
+            payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
+        )
+    return found, previous
 
 
 # ---- MFA of a member: enrolment link and reset (S2-26) -------------------------------------------
