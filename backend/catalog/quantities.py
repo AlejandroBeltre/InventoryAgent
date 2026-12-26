@@ -51,7 +51,10 @@ def _holds_only_checked_values(expression: Any) -> bool:
             getattr(expression, "_output_field_or_none", None), QuantityField
         )
     if isinstance(expression, Cast):
-        return all(map(_holds_only_checked_values, expression.get_source_expressions()))
+        # A cast to another type, such as an integer, would round.
+        return isinstance(expression.output_field, QuantityField) and all(
+            map(_holds_only_checked_values, expression.get_source_expressions())
+        )
     if isinstance(expression, Case):
         return all(map(_holds_only_checked_values, [*expression.cases, expression.default]))
     if isinstance(expression, When):
@@ -89,18 +92,12 @@ class QuantityField(models.DecimalField):
         return number
 
     def get_db_prep_save(self, value: Any, connection: Any) -> Any:
-        if _is_expression(value):  # an INSERT; an UPDATE goes through get_placeholder
+        if _is_expression(value):
             _refuse_unchecked_expression(value)
         elif value is not None:
             value = self.to_python(value)
             _exact(value)
         return super().get_db_prep_save(value, connection)
-
-    def get_placeholder(self, value: Any, compiler: Any, connection: Any) -> str:
-        """Django hands an UPDATE expression to the field only here."""
-        if _is_expression(value):
-            _refuse_unchecked_expression(value)
-        return "%s"
 
 
 def positive_quantity(**kwargs: Any) -> QuantityField:

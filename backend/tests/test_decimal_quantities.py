@@ -14,10 +14,11 @@ from typing import Any
 
 import pytest
 from catalog.models import Item, Supplier, SupplierPart
-from catalog.quantities import QUANTITY_MAX
+from catalog.quantities import QUANTITY_MAX, QuantityField
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, transaction
-from django.db.models import F, Sum, Value
+from django.db.models import F, IntegerField, Sum, Value
+from django.db.models.functions import Cast
 from django.urls import reverse
 from history.models import Purchase, Sale, StockAdjustment, StockRecord
 from tenants.context import tenant_context
@@ -216,6 +217,7 @@ def test_no_orm_write_path_rounds_or_accepts_an_inexact_value(item: Item, bad: A
         F("quantity"),
         Value(Decimal("2.1255")),
         Value(Decimal("2.5")),
+        Cast(Value(Decimal("2.5"), output_field=QuantityField()), IntegerField()),
     ],
 )
 def test_a_database_expression_is_refused_on_every_write_path(item: Item, expression: Any) -> None:
@@ -228,7 +230,7 @@ def test_a_database_expression_is_refused_on_every_write_path(item: Item, expres
         stored.save()
     with pytest.raises(TypeError, match="database expression"), transaction.atomic():
         Sale.objects.bulk_update([stored], ["quantity"])
-    if isinstance(expression, Value):  # F() cannot refer to a column in an INSERT at all
+    if isinstance(expression, Value | Cast):  # F() cannot refer to a column in an INSERT at all
         with pytest.raises(TypeError, match="database expression"), transaction.atomic():
             sale(item, expression).save()
     assert Sale.objects.get(pk=stored.pk).quantity == Decimal("1.001")
