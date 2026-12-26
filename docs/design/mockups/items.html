@@ -32,8 +32,8 @@
   function partFields() {
     return [
       { name: 'p_supplier', label: 'field.supplier', type: 'select', req: true, opts: function () { return D.suppliers.map(function (s) { return [s.id, s.name]; }); }, check: function (v, s) { return D.parts.some(function (p) { return p.itemId === editId && String(p.supplierId) === s && p.id !== partId; }) ? ['val.unique_supplier_part'] : null; } },
-      { name: 'p_moq', label: 'field.moq', type: 'int', req: true, min: 1, hint: 'hint.moq' },
-      { name: 'p_pack', label: 'field.units_per_pack', type: 'int', req: true, min: 1, hint: 'hint.units_per_pack' },
+      { name: 'p_moq', label: 'field.moq', type: 'qty', req: true, positive: true, unitOf: function () { return editId; }, hint: 'hint.moq' },
+      { name: 'p_pack', label: 'field.units_per_pack', type: 'qty', req: true, positive: true, hint: 'hint.units_per_pack' },
       { name: 'p_unit', label: 'field.pack_unit', type: 'select', req: true, hint: 'hint.pack_unit', groups: function () { return A.unitGroups(PACK); } },
       { name: 'p_lead', label: 'field.lead_time', type: 'int', req: true, min: 0, hint: 'hint.lead_time' },
       { name: 'p_cost', label: 'field.unit_cost', type: 'decimal', req: true, min: 0, hint: 'hint.unit_cost' },
@@ -41,8 +41,8 @@
     ];
   }
   function packPreviewText() {
-    var it = editId ? D.itemById(editId) : null, q = parseInt(L.form.p_pack, 10), u = L.form.p_unit;
-    if (!it || !u || !(q >= 1)) return t('pack.preview_empty');
+    var it = editId ? D.itemById(editId) : null, q = A.isQty(L.form.p_pack) ? +L.form.p_pack : 0, u = L.form.p_unit;
+    if (!it || !u || !(q > 0)) return t('pack.preview_empty');
     return t('pack.label', { qty: A.num(q), stockUnit: A.unit(it.stockUnit, q), packUnit: A.unit(u, 1) });
   }
   function banners(items) {

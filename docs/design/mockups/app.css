@@ -54,6 +54,8 @@ select.input.autow { width: auto; }
 .input[aria-invalid="true"] { border-color: var(--danger); border-width: 2px; }
 .input:disabled { background: var(--surface-2); color: var(--text-muted); }
 .hint { font-size: var(--fs-sm); color: var(--text-muted); margin: var(--sp-1) 0 0; }
+.reads { font-size: var(--fs-sm); font-weight: 600; margin: var(--sp-1) 0 0; }
+.reads:empty { display: none; }
 .err { font-size: var(--fs-sm); color: var(--danger); margin: var(--sp-1) 0 0; font-weight: 600; }
 .err::before { content: "\2715  "; }
 .check { display: flex; gap: var(--sp-2); align-items: flex-start; }
@@ -101,6 +103,7 @@ select.input.autow { width: auto; }
 .sidebar a { display: block; padding: var(--sp-2) var(--sp-3); border-radius: var(--radius-md); color: var(--text); text-decoration: none; font-weight: 600; font-size: var(--fs-sm); }
 .sidebar a:hover { background: var(--surface); }
 .sidebar a[aria-current="page"] { background: var(--primary-subtle); color: var(--primary); }
+.sidebar .navgroup { margin-top: var(--sp-5); }
 .menubtn { display: none; }
 main { padding: var(--sp-5); min-width: 0; }
 main:focus { outline: none; }
@@ -137,6 +140,8 @@ th button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); o
 .skel { background: var(--surface-2); border-radius: var(--radius-sm); height: 18px; margin: 14px 0; animation: pulse 1.4s var(--ease) infinite; }
 @keyframes pulse { 50% { opacity: 0.45; } }
 dialog { border: 1px solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface); color: var(--text); padding: var(--sp-5); max-width: 560px; width: calc(100% - 32px); box-shadow: var(--shadow-2); }
+dialog, .banner { overflow-wrap: anywhere; }
+.banner > div { min-width: 0; }
 dialog::backdrop { background: var(--scrim); }
 dialog h2 { font-size: var(--fs-lg); }
 #toasts { position: fixed; bottom: var(--sp-4); left: 50%; transform: translateX(-50%); z-index: 50; display: grid; gap: var(--sp-2); }
@@ -182,6 +187,11 @@ th button .mi { font-size: 18px; }
 details summary { cursor: pointer; padding: var(--sp-2) 0; font-weight: 600; }
 .authcard.wide { max-width: 560px; }
 .center { text-align: center; }
+.linkrow { display: flex; gap: var(--sp-2); max-width: none; }
+.linkrow .input { flex: 1; min-width: 0; }
+.sub { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--text-muted); }
+td.stack { padding-top: var(--sp-2); padding-bottom: var(--sp-2); }
+.effects { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); }
 @media print { .mockbar, .mockviews, .topbar, .sidebar, .actions, .skip { display: none !important; } }
 .authcenter { flex-direction: column; align-items: center; justify-content: center; text-align: center; }
 .authcenter .btn-primary { min-width: 220px; }

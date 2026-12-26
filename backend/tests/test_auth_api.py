@@ -30,7 +30,7 @@ from tests.harness.world import PASSWORD, World
 
 pytestmark = pytest.mark.django_db
 
-ADMIN_A = "admin-a@example.com"
+BUYER_A = "buyer-a@example.com"
 NOBODY = "nobody@example.com"  # exists, no membership
 UNKNOWN = "ghost@example.com"  # does not exist
 NEW_PASSWORD = "Tr0ub4dor&3-horse-staple"  # noqa: S105 - test value
@@ -50,12 +50,12 @@ def me(access: str, **extra: Any) -> Any:
 
 
 def test_login_success_returns_access_token_and_refresh_cookie(world: World) -> None:
-    response = login(ADMIN_A)
+    response = login(BUYER_A)
     assert response.status_code == 200
     body = response.json()
     assert body["token_type"] == "Bearer"  # noqa: S105 and body["expires_in"] <= 600
-    assert body["user"]["email"] == ADMIN_A
-    assert body["user"]["role"] == "admin" and body["user"]["tenant"]["slug"] == "a"
+    assert body["user"]["email"] == BUYER_A
+    assert body["user"]["role"] == "buyer" and body["user"]["tenant"]["slug"] == "a"
     assert body["user"]["state"] == "active"
     assert response["Cache-Control"] == "no-store"
     assert refresh_cookie(response) not in json.dumps(body)  # refresh token only in the cookie
@@ -63,7 +63,7 @@ def test_login_success_returns_access_token_and_refresh_cookie(world: World) -> 
 
 
 def test_refresh_cookie_flags_and_scope(world: World) -> None:
-    morsel = login(ADMIN_A).cookies["refresh_token"]
+    morsel = login(BUYER_A).cookies["refresh_token"]
     assert morsel["httponly"] is True
     assert morsel["samesite"] == "Strict"
     assert morsel["path"] == "/api/auth/token/"
@@ -72,20 +72,20 @@ def test_refresh_cookie_flags_and_scope(world: World) -> None:
 
 def test_cookie_is_secure_in_production_settings(settings: Any, world: World) -> None:
     settings.AUTH_REFRESH_COOKIE_SECURE = True
-    assert login(ADMIN_A).cookies["refresh_token"]["secure"] is True
+    assert login(BUYER_A).cookies["refresh_token"]["secure"] is True
 
 
 def test_tokens_carry_only_the_fixed_claims_and_no_tenant_role_or_permission(
     world: World,
 ) -> None:
-    response = login(ADMIN_A)
+    response = login(BUYER_A)
     access, refresh_token = response.json()["access_token"], refresh_cookie(response)
     for token in (access, refresh_token):
         c = claims_of(token)
         assert set(c) == {"sub", "jti", "iat", "exp", "type", "iss", "aud"}
-        assert c["sub"] == str(world.a.users["admin"].pk)
+        assert c["sub"] == str(world.a.users["buyer"].pk)
         values = json.dumps([c["sub"], c["jti"], c["type"], c["iss"], c["aud"]]).lower()
-        for word in ("tenant", "role", "admin", "permission", "@"):
+        for word in ("tenant", "role", "buyer", "permission", "@"):
             assert word not in values
     assert claims_of(access)["type"] == "access"
     assert claims_of(refresh_token)["type"] == "refresh"
@@ -93,10 +93,10 @@ def test_tokens_carry_only_the_fixed_claims_and_no_tenant_role_or_permission(
 
 
 def test_login_writes_a_tenant_audit_event_for_a_member(world: World) -> None:
-    login(ADMIN_A)
+    login(BUYER_A)
     events = tenant_events(world.a.tenant, "auth.login_succeeded")
     assert len(events) == 1
-    assert events[0].actor_id == world.a.users["admin"].pk
+    assert events[0].actor_id == world.a.users["buyer"].pk
     assert events[0].payload == {}
     assert platform_events("auth.login_succeeded") == []
 
@@ -110,14 +110,14 @@ def test_login_of_a_tenantless_user_is_a_platform_event(world: World) -> None:
 
 
 def test_email_is_normalised_on_login(world: World) -> None:
-    assert login("  ADMIN-A@Example.COM ").status_code == 200
-    assert login("ａｄｍｉｎ-a@example.com").status_code == 200  # fullwidth letters, NFKC
+    assert login("  BUYER-A@Example.COM ").status_code == 200
+    assert login("ｂｕｙｅｒ-a@example.com").status_code == 200  # fullwidth letters, NFKC
 
 
 def test_login_updates_last_login(world: World) -> None:
-    user = world.a.users["admin"]
+    user = world.a.users["buyer"]
     assert user.last_login is None
-    login(ADMIN_A)
+    login(BUYER_A)
     user.refresh_from_db()
     assert user.last_login is not None
 
@@ -132,20 +132,20 @@ def test_malformed_email_is_a_400_with_codes(email: str, world: World) -> None:
 
 
 def test_missing_and_oversized_password_are_400(world: World) -> None:
-    assert post(APIClient(), "login", {"email": ADMIN_A}).status_code == 400
-    assert login(ADMIN_A, "x" * 2000).status_code == 400
-    assert post(APIClient(), "login", {"email": ADMIN_A, "password": ""}).status_code == 400
+    assert post(APIClient(), "login", {"email": BUYER_A}).status_code == 400
+    assert login(BUYER_A, "x" * 2000).status_code == 400
+    assert post(APIClient(), "login", {"email": BUYER_A, "password": ""}).status_code == 400
 
 
 def test_wrong_password_is_401_with_a_code(world: World) -> None:
-    response = login(ADMIN_A, "wrong")
+    response = login(BUYER_A, "wrong")
     assert response.status_code == 401
     assert response.json()["code"] == "invalid_credentials"
     assert "access_token" not in response.json() and not response.cookies
 
 
 def test_known_and_unknown_email_get_identical_responses(world: World) -> None:
-    known = login(ADMIN_A, "wrong")
+    known = login(BUYER_A, "wrong")
     unknown = login(UNKNOWN, "wrong")
     assert known.status_code == unknown.status_code == 401
     assert known.json() == unknown.json()
@@ -172,7 +172,7 @@ def test_unknown_email_still_pays_the_hashing_cost(
     login(UNKNOWN, "wrong-1")
     unknown_calls = len(calls)
     calls.clear()
-    login(ADMIN_A, "wrong-2")
+    login(BUYER_A, "wrong-2")
     assert unknown_calls == len(calls) >= 1  # the same number of hash computations
 
 
@@ -184,54 +184,54 @@ def _fail(email: str, n: int, **extra: Any) -> list[Any]:
 
 
 def test_lockout_after_five_failures_with_an_explicit_code(world: World) -> None:
-    results = _fail(ADMIN_A, 5)
+    results = _fail(BUYER_A, 5)
     assert [r.status_code for r in results[:4]] == [401] * 4
     last = results[4]
     assert last.status_code == 429 and last.json()["code"] == "account_locked"
     assert last.json()["retry_after"] == 900 and last["Retry-After"] == "900"
-    right = login(ADMIN_A)  # even the right password is refused while locked
+    right = login(BUYER_A)  # even the right password is refused while locked
     assert right.status_code == 429 and right.json()["code"] == "account_locked"
     assert "access_token" not in right.json()
 
 
 def test_lock_expires_after_the_cool_down(world: World, clock: Clock) -> None:
-    _fail(ADMIN_A, 5)
-    assert login(ADMIN_A).status_code == 429
+    _fail(BUYER_A, 5)
+    assert login(BUYER_A).status_code == 429
     clock.advance(899)
-    assert login(ADMIN_A).status_code == 429
+    assert login(BUYER_A).status_code == 429
     clock.advance(2)
-    assert login(ADMIN_A).status_code == 200
+    assert login(BUYER_A).status_code == 200
 
 
 def test_success_resets_the_failure_count(world: World) -> None:
-    _fail(ADMIN_A, 4)
-    assert login(ADMIN_A).status_code == 200
-    assert [r.status_code for r in _fail(ADMIN_A, 4)] == [401] * 4
+    _fail(BUYER_A, 4)
+    assert login(BUYER_A).status_code == 200
+    assert [r.status_code for r in _fail(BUYER_A, 4)] == [401] * 4
 
 
 def test_lockout_of_an_unknown_email_looks_exactly_the_same(world: World) -> None:
-    known = [r.json() for r in _fail(ADMIN_A, 7)]
+    known = [r.json() for r in _fail(BUYER_A, 7)]
     unknown = [r.json() for r in _fail(UNKNOWN, 7)]
     assert known == unknown
     assert unknown[4]["code"] == "account_locked"
 
 
 def test_lockout_does_not_spill_onto_other_accounts_of_the_same_ip(world: World) -> None:
-    _fail(ADMIN_A, 5, REMOTE_ADDR="10.0.0.1")
-    other = login(world.b.users["admin"].email, REMOTE_ADDR="10.0.0.1")
+    _fail(BUYER_A, 5, REMOTE_ADDR="10.0.0.1")
+    other = login(world.b.users["buyer"].email, REMOTE_ADDR="10.0.0.1")
     assert other.status_code == 200
     # S2-27: the lock is per account AND network; the same account elsewhere is not locked
     # (tests/test_lockout_policy.py covers the pair, the ceiling and the reset).
-    assert login(ADMIN_A, REMOTE_ADDR="10.0.0.2").status_code == 200
+    assert login(BUYER_A, REMOTE_ADDR="10.0.0.2").status_code == 200
 
 
 def test_per_ip_rate_limit(world: World) -> None:
     for i in range(20):
         assert login(f"user{i}@example.com", "x", REMOTE_ADDR="10.9.9.9").status_code == 401
-    blocked = login(ADMIN_A, REMOTE_ADDR="10.9.9.9")
+    blocked = login(BUYER_A, REMOTE_ADDR="10.9.9.9")
     assert blocked.status_code == 429 and blocked.json()["code"] == "rate_limited"
     assert blocked["Retry-After"]
-    assert login(ADMIN_A, REMOTE_ADDR="10.9.9.8").status_code == 200  # another address
+    assert login(BUYER_A, REMOTE_ADDR="10.9.9.8").status_code == 200  # another address
 
 
 def test_forwarded_header_is_ignored_unless_proxies_are_configured(
@@ -239,9 +239,9 @@ def test_forwarded_header_is_ignored_unless_proxies_are_configured(
 ) -> None:
     for i in range(20):
         login(f"u{i}@example.com", "x", HTTP_X_FORWARDED_FOR=f"1.1.1.{i}")
-    assert login(ADMIN_A, HTTP_X_FORWARDED_FOR="9.9.9.9").status_code == 429  # same REMOTE_ADDR
+    assert login(BUYER_A, HTTP_X_FORWARDED_FOR="9.9.9.9").status_code == 429  # same REMOTE_ADDR
     settings.AUTH_TRUSTED_PROXY_COUNT = 1
-    spoof = login(ADMIN_A, HTTP_X_FORWARDED_FOR="6.6.6.6, 7.7.7.7")  # rightmost entry counts
+    spoof = login(BUYER_A, HTTP_X_FORWARDED_FOR="6.6.6.6, 7.7.7.7")  # rightmost entry counts
     assert spoof.status_code == 200
 
 
@@ -286,11 +286,11 @@ def test_failed_login_of_an_unknown_email_stores_nothing_identifying(
 
 
 def test_failed_login_of_a_member_is_a_tenant_event(world: World, clock: Clock) -> None:
-    login(ADMIN_A, "wrong")
+    login(BUYER_A, "wrong")
     _summarise(clock)
     events = tenant_events(world.a.tenant, "auth.login_failed")
     assert len(events) == 1 and events[0].payload["reason"] == "invalid_credentials"
-    assert events[0].target_id == str(world.a.users["admin"].pk) and events[0].actor_id is None
+    assert events[0].target_id == str(world.a.users["buyer"].pk) and events[0].actor_id is None
     assert tenant_events(world.b.tenant, "auth.login_failed") == []
 
 
@@ -302,9 +302,9 @@ def test_failed_login_of_a_tenantless_user_is_a_platform_event(world: World, clo
 
 
 def test_lockout_is_audited_once(world: World) -> None:
-    _fail(ADMIN_A, 5)
-    login(ADMIN_A, "wrong")  # refused while locked: no new lock event
-    login(ADMIN_A)
+    _fail(BUYER_A, 5)
+    login(BUYER_A, "wrong")  # refused while locked: no new lock event
+    login(BUYER_A)
     events = tenant_events(world.a.tenant, "auth.account_locked")
     assert len(events) == 1
     assert events[0].payload == {"lockout_seconds": 900, "scope": "account_ip"}
@@ -321,8 +321,8 @@ def test_inactive_account_failure_names_the_reason_only_in_the_audit_log(
 
 
 def test_no_audit_payload_anywhere_contains_a_secret(world: World, clock: Clock) -> None:
-    login(ADMIN_A, "S3cret-Wrong-Pw")
-    login(ADMIN_A)
+    login(BUYER_A, "S3cret-Wrong-Pw")
+    login(BUYER_A)
     login(UNKNOWN, "S3cret-Wrong-Pw")
     _summarise(clock)
     everything = json.dumps(
@@ -350,7 +350,7 @@ def test_event_failure_rolls_back_the_issued_tokens(
     monkeypatch.setattr(views, "emit", boom)
     client = APIClient(raise_request_exception=False)
     response = client.post(
-        reverse("accounts:login"), {"email": ADMIN_A, "password": PASSWORD}, format="json"
+        reverse("accounts:login"), {"email": BUYER_A, "password": PASSWORD}, format="json"
     )
     assert response.status_code == 500
     assert not RefreshTokenRecord.objects.exists()  # no token was delivered or kept
@@ -370,17 +370,17 @@ def test_post_password_hook_can_stop_a_login_before_any_token_exists(
     world: World, settings: Any
 ) -> None:
     settings.AUTH_POST_PASSWORD_HOOKS = ["tests.test_auth_api.mfa_hook"]
-    response = login(ADMIN_A)
+    response = login(BUYER_A)
     assert response.status_code == 403 and response.json()["code"] == "mfa_required"
     assert not RefreshTokenRecord.objects.exists()
-    assert login(ADMIN_A, "wrong").status_code == 401  # a wrong password never reaches the hook
+    assert login(BUYER_A, "wrong").status_code == 401  # a wrong password never reaches the hook
 
 
 # ---- refresh -----------------------------------------------------------------------------
 
 
 def test_refresh_rotates_and_returns_a_new_pair(world: World) -> None:
-    first = login(ADMIN_A)
+    first = login(BUYER_A)
     second = refresh(refresh_cookie(first))
     assert second.status_code == 200
     assert second.json()["access_token"] != first.json()["access_token"]
@@ -393,7 +393,7 @@ def test_refresh_rotates_and_returns_a_new_pair(world: World) -> None:
 
 
 def test_refresh_needs_the_custom_header(world: World) -> None:
-    cookie = refresh_cookie(login(ADMIN_A))
+    cookie = refresh_cookie(login(BUYER_A))
     client = APIClient()
     client.cookies["refresh_token"] = cookie
     response = client.post(reverse("accounts:token-refresh"))
@@ -404,7 +404,7 @@ def test_refresh_needs_the_custom_header(world: World) -> None:
 
 
 def test_refresh_refuses_a_foreign_origin(world: World) -> None:
-    cookie = refresh_cookie(login(ADMIN_A))
+    cookie = refresh_cookie(login(BUYER_A))
     assert refresh(cookie, HTTP_ORIGIN="https://evil.example").status_code == 403
     assert refresh(cookie, HTTP_ORIGIN="http://localhost:5173").status_code == 200
 
@@ -416,17 +416,17 @@ def test_refresh_without_cookie_is_401_with_a_code(world: World) -> None:
 
 def test_refresh_with_a_garbage_or_access_token_is_invalid(world: World) -> None:
     assert refresh("garbage").json()["code"] == "token_invalid"
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     assert refresh(access).json()["code"] == "token_invalid"  # wrong token type
 
 
 def test_refresh_token_is_not_accepted_as_a_bearer_token(world: World) -> None:
-    response = me(refresh_cookie(login(ADMIN_A)))
+    response = me(refresh_cookie(login(BUYER_A)))
     assert response.status_code == 401 and response.json()["code"] == "token_invalid"
 
 
 def test_reuse_of_a_rotated_refresh_token_revokes_the_family(world: World) -> None:
-    first = login(ADMIN_A)
+    first = login(BUYER_A)
     old_refresh = refresh_cookie(first)
     second = refresh(old_refresh)
     assert second.status_code == 200
@@ -443,8 +443,8 @@ def test_reuse_of_a_rotated_refresh_token_revokes_the_family(world: World) -> No
 
 
 def test_reuse_only_revokes_that_family(world: World) -> None:
-    mine = login(ADMIN_A)
-    other_device = login(ADMIN_A)
+    mine = login(BUYER_A)
+    other_device = login(BUYER_A)
     old = refresh_cookie(mine)
     refresh(old)
     assert refresh(old).json()["code"] == "token_reuse_detected"
@@ -452,14 +452,14 @@ def test_reuse_only_revokes_that_family(world: World) -> None:
 
 
 def test_refresh_token_expires(world: World, clock: Clock) -> None:
-    cookie = refresh_cookie(login(ADMIN_A))
+    cookie = refresh_cookie(login(BUYER_A))
     clock.advance(8 * 3600 + 10)
     response = refresh(cookie)
     assert response.status_code == 401 and response.json()["code"] == "token_expired"
 
 
 def test_access_token_expires_after_ten_minutes(world: World, clock: Clock) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     clock.advance(600 + 4)
     assert me(access).status_code == 200  # inside the 5 second leeway
     clock.advance(10)
@@ -469,7 +469,7 @@ def test_access_token_expires_after_ten_minutes(world: World, clock: Clock) -> N
 
 
 def test_refresh_chain_has_an_absolute_lifetime(world: World, clock: Clock) -> None:
-    response = login(ADMIN_A)
+    response = login(BUYER_A)
     for _ in range(30):  # 30 x 7 hours > 7 days: rotation cannot extend a login forever
         clock.advance(7 * 3600)
         response = refresh(refresh_cookie(response))
@@ -479,13 +479,13 @@ def test_refresh_chain_has_an_absolute_lifetime(world: World, clock: Clock) -> N
 
 
 def test_refresh_is_not_audited_per_rotation(world: World) -> None:
-    refresh(refresh_cookie(login(ADMIN_A)))
+    refresh(refresh_cookie(login(BUYER_A)))
     assert len(tenant_events(world.a.tenant, "auth.login_succeeded")) == 1
 
 
 def test_refresh_for_a_deactivated_user_fails(world: World) -> None:
-    cookie = refresh_cookie(login(ADMIN_A))
-    User.objects.filter(pk=world.a.users["admin"].pk).update(is_active=False)
+    cookie = refresh_cookie(login(BUYER_A))
+    User.objects.filter(pk=world.a.users["buyer"].pk).update(is_active=False)
     assert refresh(cookie).json()["code"] == "token_invalid"
 
 
@@ -493,8 +493,8 @@ def test_refresh_for_a_deactivated_user_fails(world: World) -> None:
 
 
 def test_logout_revokes_this_login_only(world: World) -> None:
-    mine = login(ADMIN_A)
-    other = login(ADMIN_A)
+    mine = login(BUYER_A)
+    other = login(BUYER_A)
     response = bearer(mine.json()["access_token"]).post(reverse("accounts:logout"))
     assert response.status_code == 200 and response.json() == {"status": "logged_out"}
     assert response.cookies["refresh_token"]["max-age"] == 0
@@ -506,7 +506,7 @@ def test_logout_revokes_this_login_only(world: World) -> None:
 
 
 def test_logout_everywhere_cuts_off_every_token(world: World) -> None:
-    one, two = login(ADMIN_A), login(ADMIN_A)
+    one, two = login(BUYER_A), login(BUYER_A)
     response = bearer(one.json()["access_token"]).post(
         reverse("accounts:logout"), {"all_devices": True}, format="json"
     )
@@ -514,7 +514,7 @@ def test_logout_everywhere_cuts_off_every_token(world: World) -> None:
     for r in (one, two):
         assert me(r.json()["access_token"]).status_code == 401
         assert refresh(refresh_cookie(r)).status_code == 401
-    after = login(ADMIN_A)  # a new login works and is not cut off by the old cut-off time
+    after = login(BUYER_A)  # a new login works and is not cut off by the old cut-off time
     assert me(after.json()["access_token"]).status_code == 200
 
 
@@ -553,7 +553,7 @@ def test_me_for_a_tenantless_user_has_an_explicit_state(world: World) -> None:
 
 
 def test_me_honours_no_tenant_selector(world: World) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     victim = world.b.tenant.pk
     for params in ({"tenant": victim}, {"tenant_id": victim}):
         assert bearer(access).get(reverse("accounts:me"), params).json()["tenant"]["slug"] == "a"
@@ -569,12 +569,12 @@ def test_me_requires_a_token(world: World) -> None:
 
 
 def test_demoted_role_takes_effect_immediately(world: World, settings: Any) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     settings.ROOT_URLCONF = "tests.testapp.api_urls"
     client = bearer(access)
     assert client.post("/widgets/", {"name": "w"}, format="json").status_code == 201
     with tenant_context(world.a.tenant), service_writes():
-        Membership.objects.filter(user_id=world.a.users["admin"].pk).update(role="viewer")
+        Membership.objects.filter(user_id=world.a.users["buyer"].pk).update(role="viewer")
     assert client.post("/widgets/", {"name": "w2"}, format="json").status_code == 403
     assert client.get("/widgets/").status_code == 200  # a viewer still reads
     settings.ROOT_URLCONF = "config.urls"
@@ -583,10 +583,10 @@ def test_demoted_role_takes_effect_immediately(world: World, settings: Any) -> N
 
 @pytest.mark.parametrize("what", ["membership", "tenant", "user"])
 def test_deactivation_takes_effect_immediately(world: World, settings: Any, what: str) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     settings.ROOT_URLCONF = "tests.testapp.api_urls"
     assert bearer(access).get("/widgets/").status_code == 200
-    user = world.a.users["admin"]
+    user = world.a.users["buyer"]
     if what == "membership":
         with tenant_context(world.a.tenant), service_writes():
             Membership.objects.filter(user_id=user.pk).update(is_active=False)
@@ -617,7 +617,7 @@ def change(access: str, current: str, new: str) -> Any:
 
 
 def test_password_change_revokes_everything_and_returns_fresh_tokens(world: World) -> None:
-    mine, other = login(ADMIN_A), login(ADMIN_A)
+    mine, other = login(BUYER_A), login(BUYER_A)
     response = change(mine.json()["access_token"], PASSWORD, NEW_PASSWORD)
     assert response.status_code == 200 and response.json()["access_token"]
     assert me(mine.json()["access_token"]).status_code == 401  # old access dead
@@ -626,14 +626,14 @@ def test_password_change_revokes_everything_and_returns_fresh_tokens(world: Worl
     assert refresh(refresh_cookie(other)).status_code == 401
     assert me(response.json()["access_token"]).status_code == 200  # the new pair works
     assert refresh(refresh_cookie(response)).status_code == 200
-    assert login(ADMIN_A, PASSWORD).status_code == 401
-    assert login(ADMIN_A, NEW_PASSWORD).status_code == 200
+    assert login(BUYER_A, PASSWORD).status_code == 401
+    assert login(BUYER_A, NEW_PASSWORD).status_code == 200
 
 
 def test_cutoff_time_alone_rejects_older_tokens(world: World) -> None:
     """Even a token whose record was NOT revoked is refused: the cut-off is a separate control."""
-    response = login(ADMIN_A)
-    User.objects.filter(pk=world.a.users["admin"].pk).update(
+    response = login(BUYER_A)
+    User.objects.filter(pk=world.a.users["buyer"].pk).update(
         token_valid_after=tokens._now() + timedelta(seconds=2)
     )
     assert me(response.json()["access_token"]).status_code == 401
@@ -641,26 +641,26 @@ def test_cutoff_time_alone_rejects_older_tokens(world: World) -> None:
 
 
 def test_password_change_audit_event_is_a_platform_event_without_secrets(world: World) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     change(access, PASSWORD, NEW_PASSWORD)
     events = platform_events("auth.password_changed")
     assert len(events) == 1 and events[0].payload == {}
-    assert events[0].actor_id == world.a.users["admin"].pk
-    assert events[0].target_id == str(world.a.users["admin"].pk)
+    assert events[0].actor_id == world.a.users["buyer"].pk
+    assert events[0].target_id == str(world.a.users["buyer"].pk)
     assert tenant_events(world.a.tenant, "auth.password_changed") == []
 
 
 def test_password_change_wrong_current_password(world: World) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     response = change(access, "nope", NEW_PASSWORD)
     assert response.status_code == 400
     assert response.json()["code"] == "current_password_incorrect"
-    assert login(ADMIN_A, PASSWORD).status_code == 200  # unchanged
+    assert login(BUYER_A, PASSWORD).status_code == 200  # unchanged
     assert len(platform_events("auth.password_change_failed")) == 1
 
 
 def test_password_change_is_locked_after_repeated_wrong_current_passwords(world: World) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     codes = [change(access, "nope", NEW_PASSWORD).json()["code"] for _ in range(6)]
     assert codes[:4] == ["current_password_incorrect"] * 4
     assert codes[4] == codes[5] == "account_locked"
@@ -673,24 +673,24 @@ def test_password_change_is_locked_after_repeated_wrong_current_passwords(world:
         ("short1A", "password_too_short"),
         ("password1234", "password_too_common"),
         ("83740192837401", "password_entirely_numeric"),
-        ("admin-a@example", "password_too_similar"),
+        ("buyer-a@example", "password_too_similar"),
     ],
 )
 def test_password_validators_give_machine_readable_codes(
     world: World, password: str, code: str
 ) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     response = change(access, PASSWORD, password)
     assert response.status_code == 400
     body = response.json()
     assert body["code"] == "password_invalid"
     assert code in {e["code"] for e in body["errors"]}
     assert all(e["message"] for e in body["errors"])
-    assert login(ADMIN_A, PASSWORD).status_code == 200  # nothing changed
+    assert login(BUYER_A, PASSWORD).status_code == 200  # nothing changed
 
 
 def test_password_must_change(world: World) -> None:
-    access = login(ADMIN_A).json()["access_token"]
+    access = login(BUYER_A).json()["access_token"]
     assert change(access, PASSWORD, PASSWORD).json()["code"] == "password_unchanged"
 
 
@@ -727,19 +727,19 @@ def confirm(uid: str, token: str, password: str = NEW_PASSWORD, **extra: Any) ->
 
 
 def test_reset_request_answers_identically_for_known_and_unknown_emails(world: World) -> None:
-    known = reset_request(ADMIN_A)
+    known = reset_request(BUYER_A)
     unknown = reset_request(UNKNOWN)
     assert known.status_code == unknown.status_code == 202
     assert known.json() == unknown.json() == {"status": "accepted"}
     assert sorted(k for k, _ in known.items()) == sorted(k for k, _ in unknown.items())
-    assert len(mail.outbox) == 1 and mail.outbox[0].to == [ADMIN_A]
+    assert len(mail.outbox) == 1 and mail.outbox[0].to == [BUYER_A]
     User.objects.create_user("off@example.com", PASSWORD, is_active=False)
     assert reset_request("off@example.com").json() == known.json()
     assert len(mail.outbox) == 1  # nothing sent to an inactive account
 
 
 def test_reset_request_audit_events_hold_no_email(world: World) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     reset_request(UNKNOWN)
     assert platform_events("auth.password_reset_requested")[0].payload == {}
     ignored = platform_events("auth.password_reset_ignored")
@@ -748,7 +748,7 @@ def test_reset_request_audit_events_hold_no_email(world: World) -> None:
 
 
 def test_reset_link_is_a_fragment_and_single_use(world: World) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     body = str(mail.outbox[0].body)
     assert "#uid=" in body and "?token" not in body  # fragments are never sent to a server
     uid, token = link_parts(body)
@@ -756,22 +756,22 @@ def test_reset_link_is_a_fragment_and_single_use(world: World) -> None:
     assert ok.status_code == 200 and ok.json() == {"status": "password_reset"}
     again = confirm(uid, token, "An0ther-Str0ng-Pass!")
     assert again.status_code == 400 and again.json()["code"] == "invalid_reset_token"
-    assert login(ADMIN_A, NEW_PASSWORD).status_code == 200
+    assert login(BUYER_A, NEW_PASSWORD).status_code == 200
     assert len(platform_events("auth.password_reset_completed")) == 1
     assert len(platform_events("auth.password_reset_rejected")) == 1
 
 
 def test_reset_link_expires(world: World, clock: Clock) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     uid, token = link_parts(str(mail.outbox[0].body))
     clock.advance(3600 + 5)
     response = confirm(uid, token)
     assert response.status_code == 400 and response.json()["code"] == "invalid_reset_token"
-    assert login(ADMIN_A, PASSWORD).status_code == 200  # password untouched
+    assert login(BUYER_A, PASSWORD).status_code == 200  # password untouched
 
 
 def test_reset_link_still_valid_just_before_expiry(world: World, clock: Clock) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     uid, token = link_parts(str(mail.outbox[0].body))
     clock.advance(3500)
     assert confirm(uid, token).status_code == 200
@@ -784,24 +784,24 @@ def test_reset_confirm_with_a_bad_uid_is_the_same_error(world: World, uid: str) 
 
 
 def test_reset_confirm_with_a_token_for_another_user_fails(world: World) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     uid, token = link_parts(str(mail.outbox[0].body))
-    other = str(world.b.users["admin"].pk).encode()
+    other = str(world.b.users["buyer"].pk).encode()
     other_uid = base64.urlsafe_b64encode(other).decode().strip("=")
     assert confirm(other_uid, token).json()["code"] == "invalid_reset_token"
     assert confirm(uid, token + "x").json()["code"] == "invalid_reset_token"
 
 
 def test_reset_revokes_all_tokens(world: World) -> None:
-    existing = login(ADMIN_A)
-    reset_request(ADMIN_A)
+    existing = login(BUYER_A)
+    reset_request(BUYER_A)
     confirm(*link_parts(str(mail.outbox[0].body)))
     assert me(existing.json()["access_token"]).status_code == 401
     assert refresh(refresh_cookie(existing)).status_code == 401
 
 
 def test_reset_enforces_the_password_validators_and_keeps_the_link(world: World) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     uid, token = link_parts(str(mail.outbox[0].body))
     weak = confirm(uid, token, "123")
     assert weak.status_code == 400 and weak.json()["code"] == "password_invalid"
@@ -809,16 +809,16 @@ def test_reset_enforces_the_password_validators_and_keeps_the_link(world: World)
 
 
 def test_login_after_requesting_a_reset_invalidates_the_link(world: World) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     uid, token = link_parts(str(mail.outbox[0].body))
-    login(ADMIN_A)  # last_login changes, which is part of Django's token hash
+    login(BUYER_A)  # last_login changes, which is part of Django's token hash
     assert confirm(uid, token).json()["code"] == "invalid_reset_token"
 
 
 def test_reset_request_rate_limits_per_account_and_per_ip(world: World) -> None:
     for _ in range(3):
-        assert reset_request(ADMIN_A).status_code == 202
-    blocked = reset_request(ADMIN_A)
+        assert reset_request(BUYER_A).status_code == 202
+    blocked = reset_request(BUYER_A)
     assert blocked.status_code == 429 and blocked.json()["code"] == "rate_limited"
     for _ in range(3):  # the same limit for an email that does not exist: no oracle
         assert reset_request(UNKNOWN).status_code == 202
@@ -842,33 +842,33 @@ def test_email_failure_is_logged_audited_and_does_not_change_the_answer(
     import accounts.tasks as tasks  # S2-27: the email is sent by a Celery task (eager in tests)
 
     def broken(*args: Any, **kwargs: Any) -> None:
-        raise ConnectionRefusedError(f"cannot reach smtp for {ADMIN_A}")
+        raise ConnectionRefusedError(f"cannot reach smtp for {BUYER_A}")
 
     monkeypatch.setattr(tasks, "send_mail", broken)
-    response = reset_request(ADMIN_A)
+    response = reset_request(BUYER_A)
     assert response.status_code == 202 and response.json() == {"status": "accepted"}
     assert len(platform_events("auth.password_reset_email_failed")) == 1
     assert "ConnectionRefusedError" in caplog.text
-    assert ADMIN_A not in caplog.text  # the exception message could hold the address
+    assert BUYER_A not in caplog.text  # the exception message could hold the address
 
 
 def test_reset_email_is_in_the_users_language_and_nothing_sensitive_is_logged(
     world: World, caplog: pytest.LogCaptureFixture
 ) -> None:
-    User.objects.filter(pk=world.a.users["admin"].pk).update(locale="es")
+    User.objects.filter(pk=world.a.users["buyer"].pk).update(locale="es")
     with caplog.at_level("DEBUG"):
-        reset_request(ADMIN_A)
-        login(ADMIN_A, "wrong")
+        reset_request(BUYER_A)
+        login(BUYER_A, "wrong")
     message = mail.outbox[0]
     assert message.subject == "Restablece tu contraseña"
     assert "Hemos recibido una solicitud" in message.body and "60 minutos" in message.body
     _, token = link_parts(str(message.body))
     assert token not in caplog.text and PASSWORD not in caplog.text
-    assert "wrong" not in caplog.text and ADMIN_A not in caplog.text
+    assert "wrong" not in caplog.text and BUYER_A not in caplog.text
 
 
 def test_reset_email_defaults_to_english(world: World) -> None:
-    reset_request(ADMIN_A)
+    reset_request(BUYER_A)
     assert mail.outbox[0].subject == "Reset your password"
     assert "expires in 60 minutes" in mail.outbox[0].body
 
@@ -890,7 +890,7 @@ def test_error_messages_follow_accept_language_and_codes_do_not(
     world: World, language: str | None, detail: str
 ) -> None:
     extra: dict[str, Any] = {"HTTP_ACCEPT_LANGUAGE": language} if language else {}
-    body = login(ADMIN_A, "wrong", **extra).json()
+    body = login(BUYER_A, "wrong", **extra).json()
     assert body["code"] == "invalid_credentials"  # stable in every language
     assert body["detail"] == detail
 
@@ -901,13 +901,13 @@ def test_validation_messages_and_lockout_are_translated(world: World) -> None:
     assert bad["errors"]["email"][0]["message"] == (
         "Introduce una dirección de correo electrónico válida."
     )
-    locked = _fail(ADMIN_A, 5, HTTP_ACCEPT_LANGUAGE="es")[-1]
+    locked = _fail(BUYER_A, 5, HTTP_ACCEPT_LANGUAGE="es")[-1]
     assert locked.json()["detail"].startswith("Demasiados intentos")
     assert locked["Content-Language"] == "es"
 
 
 def test_password_validator_messages_are_translated(world: World) -> None:
-    client = bearer(login(ADMIN_A).json()["access_token"])
+    client = bearer(login(BUYER_A).json()["access_token"])
     response = client.post(
         reverse("accounts:password-change"),
         {"current_password": PASSWORD, "new_password": "short1A"},
@@ -950,7 +950,7 @@ def test_f1_fuzzed_bearer_tokens_never_cause_a_500(world: World) -> None:
     import random
 
     rng = random.Random(7)  # noqa: S311 - fixed seed
-    good = login(ADMIN_A).json()["access_token"]
+    good = login(BUYER_A).json()["access_token"]
     alphabet = 'abcXYZ019-_=.+/ é[]{}",'
     for _ in range(400):
         kind = rng.randrange(4)
@@ -988,7 +988,7 @@ def test_f10_a_foreign_origin_is_refused_before_anything_is_counted(
     world: World, name: str
 ) -> None:
     url = reverse(f"accounts:{name}")
-    body = {"email": ADMIN_A, "password": PASSWORD, "uid": "MQ", "token": "t", "new_password": "x"}
+    body = {"email": BUYER_A, "password": PASSWORD, "uid": "MQ", "token": "t", "new_password": "x"}
     response = APIClient().post(url, body, format="json", HTTP_ORIGIN="https://evil.example")
     assert response.status_code == 403 and response.json()["code"] == "origin_not_allowed"
     assert not AuthThrottle.objects.exists()
@@ -997,19 +997,19 @@ def test_f10_a_foreign_origin_is_refused_before_anything_is_counted(
 
 
 def test_f10_a_request_without_origin_is_allowed_for_non_browser_clients(world: World) -> None:
-    assert login(ADMIN_A).status_code == 200  # documented choice, listed in the PR
+    assert login(BUYER_A).status_code == 200  # documented choice, listed in the PR
 
 
 # ---- review: smaller items ----
 
 
 def test_me_is_not_cached(world: World) -> None:
-    assert me(login(ADMIN_A).json()["access_token"])["Cache-Control"] == "no-store"
+    assert me(login(BUYER_A).json()["access_token"])["Cache-Control"] == "no-store"
 
 
 def test_completing_a_reset_lifts_the_login_lock(world: World) -> None:
-    _fail(ADMIN_A, 5)
-    assert login(ADMIN_A).status_code == 429
-    reset_request(ADMIN_A)
+    _fail(BUYER_A, 5)
+    assert login(BUYER_A).status_code == 429
+    reset_request(BUYER_A)
     assert confirm(*link_parts(str(mail.outbox[0].body))).status_code == 200
-    assert login(ADMIN_A, NEW_PASSWORD).status_code == 200
+    assert login(BUYER_A, NEW_PASSWORD).status_code == 200

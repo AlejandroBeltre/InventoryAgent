@@ -17,16 +17,16 @@
   var VIEWS = ['enabled', 'enabled_required', 'recovery_low', 'not_enabled', 'pending'];
   var view = (location.hash || '#enabled').slice(1); if (VIEWS.indexOf(view) < 0) view = 'enabled';
   var CODES = ['M4QX-7TZA-2HRB-9NWC', 'D6LF-3VSE-K5YP-8GJU', 'Z2BN-W9CQ-4MTH-7XRA', 'S5KE-J8UD-6PLV-3QFY', 'R7WA-C2ZT-9GNB-5HMX', 'V3PH-Q6FX-8DKL-2SJE', 'C9TY-B4RN-5WUA-7ZQM', 'X8GD-L3HJ-2EVS-6KPF', 'N2UM-F5AQ-7YCB-4TDR', 'J6SZ-E9XW-3RKH-8LNG'];
-  var step = { err: null, attempts: 0, done: null };
   var showCodes = false;
+  function stepUp(onOk) { A.stepUp(onOk, view !== 'not_enabled' && view !== 'pending'); }
   function codeLine(c) { return '<p class="muted"><span class="code">' + t('common.error_code', { code: c }) + '</span></p>'; }
   function remaining() { return view === 'recovery_low' ? 2 : 8; }
   function required() { return view === 'enabled_required' || (view === 'recovery_low' && S.role === 'approver'); }
   function render() {
-    var on = view === 'enabled' || view === 'enabled_required' || view === 'recovery_low', req = view === 'enabled_required' || (S.role === 'approver' && on);
+    var on = view === 'enabled' || view === 'enabled_required' || view === 'recovery_low', req = view === 'enabled_required' || ((S.role === 'approver' || S.role === 'admin') && on);
     var pill = on ? A.pill('success', t('security.status_on')) : view === 'pending' ? A.pill('warning', t('security.status_pending')) : A.pill('neutral', t('security.status_off'));
     var out = '<h1>' + t('security.title') + '</h1><section class="card" aria-labelledby="mfa-h"><h2 id="mfa-h">' + t('security.mfa_title') + ' ' + pill + '</h2>';
-    if (req) out += A.banner('info', t('security.required'), t(S.role === 'approver' ? 'security.required_reason.role_approver' : 'security.required_reason.tenant_setting'), { role: 'status' });
+    if (req) out += A.banner('info', t('security.required'), t('security.required_reason.' + (S.role === 'approver' ? 'role_approver' : S.role === 'admin' ? 'role_admin' : 'tenant_setting')), { role: 'status' });
     if (on) {
       out += '<p>' + t('mfa.remaining_recovery', { count: remaining() }) + '</p>';
       if (remaining() <= 3) out += A.banner('warning', '', t('security.recovery_low', { count: remaining() }), { role: 'status' });
@@ -35,11 +35,11 @@
       out += '<h3 style="margin-top:24px">' + t('security.disable') + '</h3>';
       if (req) out += A.banner('info', '', t('security.disable_blocked'), { role: 'status', extra: codeLine('mfa_required_by_policy') });
       else out += '<p class="muted">' + t('security.disable_body') + '</p><p>' + A.btn(t('security.disable'), { act: 'disable', kind: 'danger', icon: 'block', write: true }) + '</p>';
-      out += '<h3 style="margin-top:24px">' + t('security.replace') + ' ' + A.pill('warning', t('mock.open_decision')) + '</h3><p class="muted">' + t('security.replace_body') + '</p><p>' + A.btn(t('security.replace'), { disabled: true, icon: 'phonelink_setup' }) + '</p>';
+      out += '<h3 style="margin-top:24px">' + t('security.replace') + '</h3><p class="muted">' + t('security.replace_body') + '</p><p>' + A.btn(t('security.replace'), { act: 'replace', icon: 'phonelink_setup', write: true }) + '</p><p class="hint">' + t('security.replace_lost') + '</p>';
     } else if (view === 'pending') {
       out += '<p>' + t('mfa.enrol_intro_body') + '</p><p><a class="btn btn-primary" href="login-mfa.html#enrol_intro_pw">' + A.icon('shield_lock') + t('mfa.enrol_start') + '</a></p>';
     } else {
-      out += '<p>' + t('mfa.enrol_intro_body') + '</p><p><a class="btn btn-primary" href="login-mfa.html#enrol_intro_pw">' + A.icon('shield_lock') + t('security.enrol') + '</a></p>' + A.banner('info', '', t('mock.enrol_open'), { role: 'status' });
+      out += '<p>' + t('mfa.enrol_intro_body') + '</p><p><a class="btn btn-primary" href="login-mfa.html#enrol_intro_pw">' + A.icon('shield_lock') + t('security.enrol') + '</a></p>';
     }
     out += '<p class="hint">' + t('mock.note_static') + ' ' + t('mock.demo_code') + '</p><p>' + A.btn(t('mock.preview_stepup'), { act: 'preview', kind: 'quiet', icon: 'lock' }) + '</p></section>';
     return out;
@@ -47,39 +47,17 @@
   function views() {
     return '<nav class="mockviews" aria-label="' + t('mock.view') + '"><strong>' + t('mock.view') + ':</strong>' + VIEWS.map(function (v) { return '<button type="button" class="btn' + (v === view ? ' btn-primary' : '') + '" data-act="view" data-v="' + v + '" aria-pressed="' + (v === view) + '">' + v + '</button>'; }).join('') + '<a href="login-mfa.html">login-mfa.html</a></nav>';
   }
-  function stepUpDialog(onOk) {
-    step.err = null; step.attempts = 0; step.onOk = onOk;
-    A.resetForm({});
-    A.dialog(stepHtml, { alert: true, focus: '#su-code' });
-  }
-  function stepHtml() {
-    var enabled = view !== 'not_enabled' && view !== 'pending', e = step.err;
-    var banner = e ? A.banner(e.warn ? 'warning' : 'danger', t('err.' + e.key, e.params), '', { id: 'errsum', role: 'alert', extra: codeLine(e.key) + (e.clock ? '<p>' + t('mfa.clock_hint') + '</p>' : '') + (e.note ? '<p>' + t(e.note) + '</p>' : '') }) : '';
-    if (!enabled) return '<h2 id="dlg-title">' + t('stepup.title') + '</h2>' + A.banner('warning', t('err.mfa_not_enabled'), t('stepup.not_enabled'), { role: 'alert', extra: codeLine('mfa_not_enabled') }) + '<div class="actions"><a class="btn btn-primary" href="login-mfa.html#enrol_intro_pw">' + t('security.enrol') + '</a>' + A.btn(t('common.cancel'), { act: 'dlg-close' }) + '</div>';
-    var locked = e && e.key === 'account_locked';
-    return '<h2 id="dlg-title">' + t('stepup.title') + '</h2><p>' + t('stepup.body', { minutes: 5 }) + '</p>' + banner + '<form data-form="stepup" novalidate><div class="field"><label for="su-code">' + t('mfa.code') + ' <span class="req" aria-hidden="true">*</span></label><input class="input mono" id="su-code" data-f="code" autocomplete="one-time-code" inputmode="text" spellcheck="false" aria-describedby="su-h"' + (e && e.key === 'invalid_mfa_code' ? ' aria-invalid="true"' : '') + (locked ? ' disabled' : '') + ' value="' + A.esc(L.form.code || '') + '"><p class="hint" id="su-h">' + t('mfa.code_hint') + '</p></div>' +
-      '<div class="actions">' + A.btn(t('stepup.submit'), { kind: 'primary', type: 'submit', disabled: locked }) + A.btn(t('common.cancel'), { act: 'dlg-close' }) + '</div></form>';
-  }
   A.init({
     titleKey: 'security.title', nav: '', states: ['default', 'loading', 'error', 'forbidden', 'offline', 'session_expired'], views: views, render: render,
     onAct: function (a, el) {
       if (a === 'view') { view = el.dataset.v; showCodes = false; location.hash = view; A.rerender('main'); }
-      else if (a === 'regen') stepUpDialog(function () { showCodes = true; A.toast('common.saved'); A.rerender('main'); });
-      else if (a === 'disable') stepUpDialog(function () { A.confirm(t('security.disable_title'), t('security.disable_body'), t('security.disable'), function () { view = 'not_enabled'; showCodes = false; A.toast('security.disabled_done'); A.rerender('main'); }, true); });
-      else if (a === 'preview') stepUpDialog(function () { A.toast('common.saved'); });
+      else if (a === 'regen') stepUp(function () { showCodes = true; A.toast('common.saved'); A.rerender('main'); });
+      else if (a === 'disable') stepUp(function () { A.confirm(t('security.disable_title'), t('security.disable_body'), t('security.disable'), function () { view = 'not_enabled'; showCodes = false; A.toast('security.disabled_done'); A.rerender('main'); }, true); });
+      else if (a === 'replace') stepUp(function () { location.href = 'login-mfa.html#replace_intro'; });
+      else if (a === 'preview') stepUp(function () { A.toast('common.saved'); });
       else if (a === 'copy-codes') { try { navigator.clipboard.writeText(CODES.join('\n')); } catch (e) { /* ignore */ } A.toast('mfa.copied'); }
       else if (a === 'dl-codes') A.download('recovery-codes.txt', CODES.join('\n'));
       else if (a === 'print') window.print();
-    },
-    onSubmit: function (form) {
-      if (form !== 'stepup') return;
-      var c = String(L.form.code || '').trim();
-      if (S.state === 'offline') { step.err = { key: 'network_error', warn: true }; A.refresh('errsum'); return; }
-      if (S.state === 'error') { step.err = { key: 'server_error' }; A.refresh('errsum'); return; }
-      if (c === '123456' || /^[A-Za-z2-7]{4}(-?[A-Za-z2-7]{4}){3}$/.test(c)) { var ok = step.onOk; A.closeDialog(true); if (ok) ok(); return; }
-      step.attempts++;
-      step.err = step.attempts >= 3 ? { key: 'account_locked', params: { minutes: 15 }, note: 'mfa.lockout_note' } : { key: 'invalid_mfa_code', clock: true };
-      L.form.code = ''; A.refresh(step.attempts >= 3 ? 'errsum' : 'su-code');
     }
   });
 }());

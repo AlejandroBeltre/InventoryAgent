@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from accounts import mfa_crypto, totp
+from accounts import enrolment_links, mfa_crypto, totp
 from accounts.models import MfaCredential, User
+from django.db import transaction
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.response import Response
@@ -55,3 +56,15 @@ def authed(email: str, password: str, secret: str) -> tuple[APIClient, Any]:
     response = login_with_mfa(email, password, secret)
     assert response.status_code == 200, response.json()
     return bearer(response.json()["access_token"]), response
+
+
+def link_token(user: User) -> str:
+    """The token of a new enrolment link for `user`, issued directly (test setup)."""
+    with transaction.atomic():
+        url = enrolment_links.issue(user, actor=None).url
+    return url.split("#token=")[1]
+
+
+def begin_with_link(client: APIClient, user: User) -> Any:
+    """Start the enrolment policy requires: the enrolment challenge plus an administrator's link."""
+    return mfa_post(client, "mfa-enroll-begin", {"enrolment_link": link_token(user)})

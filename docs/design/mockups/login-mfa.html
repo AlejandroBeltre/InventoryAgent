@@ -14,7 +14,7 @@
 <script>
 (function () {
   var t = A.t, L = A.L, S = A.S;
-  var VIEWS = ['verify', 'verify_invalid', 'verify_recovery', 'verify_locked', 'verify_rate_limited', 'mfa_challenge_expired', 'mfa_required_relogin', 'token_revoked', 'enrol_intro', 'enrol_intro_pw', 'enrol_scan', 'enrol_confirm', 'enrol_confirm_invalid', 'enrol_codes'];
+  var VIEWS = ['verify', 'verify_invalid', 'verify_recovery', 'verify_locked', 'verify_rate_limited', 'mfa_challenge_expired', 'mfa_required_relogin', 'token_revoked', 'enrol_intro', 'enrol_intro_pw', 'enrol_scan', 'enrol_confirm', 'enrol_confirm_invalid', 'enrol_codes', 'link_signin', 'link_required', 'link_invalid', 'replace_intro', 'replace_scan', 'replace_confirm', 'replace_confirm_invalid', 'replace_expired', 'replace_codes'];
   var view = (location.hash || '#verify').slice(1); if (VIEWS.indexOf(view) < 0) view = 'verify';
   var CODES = ['K7QF-2MXA-R4TN-5BWZ', 'P3DS-W6HJ-27YC-QEVL', 'N5RB-ZT4K-8GAM-X2UF', 'H6JW-C3PQ-VD75-TSNE', 'B2XK-F7LZ-5RYA-M4GQ', 'U4TE-9DNC-W3HS-6JPV', 'Y7AM-Q5BR-2KXZ-D3FC', 'G6VL-S2WE-N7HT-4PJA', 'E3ZQ-M6UD-5CXB-R7KY', 'T5HF-J4PA-3WNV-L2SG'];
   var SECRET = 'JBSWY3DPEHPK3PXP', URI = 'otpauth://totp/Motor%20de%20Decisiones:maria.perez%40costanorte.example?secret=JBSWY3DPEHPK3PXP&issuer=Motor%20de%20Decisiones';
@@ -60,26 +60,51 @@
     } else if (v === 'enrol_intro' || v === 'enrol_intro_pw') {
       var pw = v === 'enrol_intro_pw', pe = L.errors.pw;
       out = stepper(1) + '<h1>' + t('mfa.enrol_title') + '</h1>' + (pw ? '' : A.banner('info', '', t('mfa.enrol_required_notice'), { role: 'status' })) + '<h2>' + t('mfa.enrol_intro_title') + '</h2><p>' + t('mfa.enrol_intro_body') + '</p><p class="muted">' + t('mfa.enrol_apps') + '</p>' +
-        '<p class="banner banner-warning" style="display:block"><strong>' + t('mock.open_decision') + '.</strong> ' + t('mock.enrol_open') + '</p>' + errBanner() +
+        errBanner() +
         '<form data-form="intro" novalidate>' + (pw ? '<div class="field"><label for="f-pw">' + t('auth.password') + ' <span class="req" aria-hidden="true">*</span></label><input class="input" type="password" id="f-pw" data-f="pw" autocomplete="current-password"' + (pe ? ' aria-invalid="true" aria-describedby="e-pw"' : ' aria-describedby="h-pw"') + '><p class="hint" id="h-pw">' + t('mfa.enrol_password_hint') + '</p>' + (pe ? '<p class="err" id="e-pw">' + t(pe[0], pe[1]) + '</p>' : '') + '</div>' : '') +
         '<div class="actions authcenter">' + A.btn(t('mfa.enrol_start'), { kind: 'primary', type: 'submit' }) + (pw ? '<a href="security.html">' + t('common.cancel') + '</a>' : '<a href="login.html">' + t('mfa.cancel') + '</a>') + '</div></form>';
+    } else if (v.indexOf('link_') === 0) {
+      out = linkBody(v);
+    } else if (v.indexOf('replace_') === 0 && v !== 'replace_codes') {
+      out = replaceBody(v, busyTxt);
     } else if (v === 'enrol_scan') {
-      out = stepper(2) + '<h1>' + t('mfa.scan_title') + '</h1><p>' + t('mfa.scan_body') + '</p>' + qr() + '<p class="center"><span class="muted">' + t('mfa.secret_label') + '</span><br><span class="secret" id="secret">' + SECRET.replace(/(.{4})/g, '$1 ').trim() + '</span></p>' +
-        '<div class="actions authcenter">' + A.btn(t('mfa.copy_secret'), { act: 'copy-secret', icon: 'content_copy' }) + '</div><p class="hint center">' + t('mfa.secret_warning') + '</p>' +
-        '<details><summary>' + t('mfa.show_uri') + '</summary><p class="muted">' + t('mfa.uri_label') + '</p><p class="mono" style="word-break:break-all">' + A.esc(URI) + '</p></details>' +
+      out = stepper(2) + '<h1>' + t('mfa.scan_title') + '</h1><p>' + t('mfa.scan_body') + '</p>' + keyBlock() +
         '<div class="actions authcenter">' + A.btn(t('common.next'), { kind: 'primary', act: 'view', data: ' data-v="enrol_confirm"' }) + '</div>';
     } else if (v === 'enrol_confirm' || v === 'enrol_confirm_invalid') {
       out = stepper(3) + '<h1>' + t('mfa.confirm_title') + '</h1><p>' + t('mfa.confirm_body') + '</p>' + errBanner() + '<form data-form="confirm" novalidate>' + digits(false) + '<p class="hint center">' + t('mfa.code_hint') + '</p>' + busyTxt +
         '<div class="actions authcenter">' + A.btn(t('mfa.confirm_submit'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.back'), { act: 'view', icon: 'arrow_back', data: ' data-v="enrol_scan"' }) + '</div></form>';
-    } else if (v === 'enrol_codes') {
+    } else if (v === 'enrol_codes' || v === 'replace_codes') {
       var se = L.errors.saved;
-      out = stepper(4) + '<h1>' + t('mfa.codes_title') + '</h1><p>' + t('mfa.codes_body') + '</p>' + A.banner('warning', '', t('mfa.codes_once'), { role: 'status' }) + '<p class="muted">' + t('mfa.remaining_recovery', { count: CODES.length }) + '</p>' +
+      out = stepper(4) + '<h1>' + t('mfa.codes_title') + '</h1>' + (v === 'replace_codes' ? A.banner('success', '', t('mfa.replace_done'), { role: 'status' }) : '') + '<p>' + t('mfa.codes_body') + '</p>' + A.banner('warning', '', t('mfa.codes_once'), { role: 'status' }) + '<p class="muted">' + t('mfa.remaining_recovery', { count: CODES.length }) + '</p>' +
         '<ol class="codes" id="codelist">' + CODES.map(function (c) { return '<li>' + c + '</li>'; }).join('') + '</ol>' +
         '<div class="actions">' + A.btn(t('mfa.copy_all'), { act: 'copy-codes', icon: 'content_copy' }) + A.btn(t('mfa.codes_download'), { act: 'dl-codes', icon: 'download' }) + A.btn(t('mfa.codes_print'), { act: 'print', icon: 'print' }) + '</div>' +
         '<form data-form="codes" novalidate><div class="field" style="margin-top:16px"><div class="check"><input type="checkbox" id="f-saved" data-f="saved"' + (L.form.saved ? ' checked' : '') + (se ? ' aria-invalid="true" aria-describedby="e-saved"' : '') + '><label for="f-saved">' + t('mfa.codes_saved') + '</label></div>' + (se ? '<p class="err" id="e-saved">' + t(se[0]) + '</p>' : '') + '</div>' +
         '<div class="actions authcenter">' + A.btn(t('mfa.codes_continue'), { kind: 'primary', type: 'submit' }) + '</div></form>';
     }
-    return card(out, v.indexOf('enrol') === 0);
+    return card(out, v.indexOf('enrol') === 0 || v.indexOf('replace') === 0);
+  }
+  function pwField(hint) {
+    var pe = L.errors.pw;
+    return '<div class="field"><label for="f-pw">' + t('auth.password') + ' <span class="req" aria-hidden="true">*</span></label><input class="input" type="password" id="f-pw" data-f="pw" autocomplete="current-password" value="' + A.esc(L.form.pw || '') + '"' + (pe ? ' aria-invalid="true" aria-describedby="e-pw"' : hint ? ' aria-describedby="h-pw"' : '') + '>' + (hint ? '<p class="hint" id="h-pw">' + t(hint) + '</p>' : '') + (pe ? '<p class="err" id="e-pw">' + t(pe[0], pe[1]) + '</p>' : '') + '</div>';
+  }
+  /* One-time link (S2-26): the member opens <web app>/mfa-setup#token=..., signs in, then continues with the setup steps. */
+  function linkBody(v) {
+    if (v === 'link_signin') return '<h1>' + t('mfa.link_signin_title') + '</h1><p>' + t('mfa.link_signin_body') + '</p>' + errBanner() + '<form data-form="linksignin" novalidate><div class="field"><label for="f-email">' + t('auth.email') + ' <span class="req" aria-hidden="true">*</span></label><input class="input" type="email" id="f-email" data-f="email" autocomplete="username" value="' + A.esc(L.form.email || '') + '"' + (L.errors.email ? ' aria-invalid="true" aria-describedby="e-email"' : '') + '>' + (L.errors.email ? '<p class="err" id="e-email">' + t(L.errors.email[0]) + '</p>' : '') + '</div>' + pwField() + '<div class="actions authcenter">' + A.btn(t('auth.submit'), { kind: 'primary', type: 'submit' }) + '</div></form><p class="hint">' + t('mock.demo_password') + '</p>';
+    var bad = v === 'link_invalid';
+    return '<h1>' + t(bad ? 'mfa.link_invalid_title' : 'mfa.link_required_title') + '</h1>' + A.banner(bad ? 'danger' : 'info', '', t(bad ? 'mfa.link_invalid_body' : 'mfa.link_required_body'), { role: 'alert', extra: codeLine(bad ? 'mfa_enrolment_link_invalid' : 'mfa_enrolment_link_required') }) + '<p class="hint">' + t('mfa.link_required_help') + ' <a href="mailto:support@example.com">' + t('common.contact_support') + '</a></p><div class="actions authcenter"><a class="btn btn-primary" href="login.html">' + t('mfa.back_to_signin') + '</a></div>';
+  }
+  function keyBlock() {
+    return qr() + '<p class="center"><span class="muted">' + t('mfa.secret_label') + '</span><br><span class="secret" id="secret">' + SECRET.replace(/(.{4})/g, '$1 ').trim() + '</span></p>' +
+      '<div class="actions authcenter">' + A.btn(t('mfa.copy_secret'), { act: 'copy-secret', icon: 'content_copy' }) + '</div><p class="hint center">' + t('mfa.secret_warning') + '</p>' +
+      '<details><summary>' + t('mfa.show_uri') + '</summary><p class="muted">' + t('mfa.uri_label') + '</p><p class="mono" style="word-break:break-all">' + A.esc(URI) + '</p></details>';
+  }
+  /* Replace the authenticator (S2-26): reached from security.html after a step-up. The current app works until the new one is confirmed. */
+  function replaceBody(v, busyTxt) {
+    var h = '<h1>' + t('mfa.replace_title') + '</h1>', keep = '<a href="security.html">' + t('mfa.replace_cancel') + '</a>';
+    if (v === 'replace_intro') return stepper(1) + h + A.banner('info', t('mfa.replace_intro_title'), t('mfa.replace_intro_body'), { role: 'status' }) + errBanner() + '<form data-form="replace" novalidate>' + pwField('mfa.enrol_password_hint') + '<div class="actions authcenter">' + A.btn(t('mfa.enrol_start'), { kind: 'primary', type: 'submit' }) + keep + '</div></form><p class="hint">' + t('mock.demo_password') + '</p>';
+    if (v === 'replace_scan') return stepper(2) + '<h1>' + t('mfa.scan_title') + '</h1><p>' + t('mfa.replace_scan_body') + '</p>' + A.banner('info', '', t('mfa.replace_time_limit', { minutes: 15 }), { role: 'status' }) + keyBlock() + '<div class="actions authcenter">' + A.btn(t('common.next'), { kind: 'primary', act: 'view', data: ' data-v="replace_confirm"' }) + keep + '</div>';
+    if (v === 'replace_expired') return h + A.banner('warning', t('err.mfa_no_pending_replacement'), '', { role: 'alert', extra: codeLine('mfa_no_pending_replacement') }) + '<div class="actions authcenter">' + A.btn(t('mfa.replace_restart'), { kind: 'primary', act: 'view', data: ' data-v="replace_intro"' }) + '<a href="security.html">' + t('common.cancel') + '</a></div>';
+    return stepper(3) + '<h1>' + t('mfa.confirm_title') + '</h1><p>' + t('mfa.replace_confirm_body') + '</p>' + errBanner() + '<form data-form="confirm" novalidate>' + digits(false) + '<p class="hint center">' + t('mfa.code_hint') + '</p>' + busyTxt + '<div class="actions authcenter">' + A.btn(t('mfa.replace_confirm_submit'), { kind: 'primary', type: 'submit' }) + A.btn(t('common.back'), { act: 'view', icon: 'arrow_back', data: ' data-v="replace_scan"' }) + keep + '</div></form>';
   }
   function views() {
     return '<nav class="mockviews" aria-label="' + t('mock.view') + '"><strong>' + t('mock.view') + ':</strong>' + VIEWS.map(function (v) { return '<button type="button" class="btn' + (v === view ? ' btn-primary' : '') + '" data-act="view" data-v="' + v + '" aria-pressed="' + (v === view) + '">' + v + '</button>'; }).join('') + '<a href="security.html">security.html</a></nav>';
@@ -87,7 +112,7 @@
   function setView(v) {
     view = v; err = null; busy = false; L.errors = {}; L.form = {}; location.hash = v;
     if (v === 'verify_invalid') err = { key: 'invalid_mfa_code', clock: true };
-    if (v === 'enrol_confirm_invalid') err = { key: 'invalid_mfa_code', clock: true };
+    if (v === 'enrol_confirm_invalid' || v === 'replace_confirm_invalid') err = { key: 'invalid_mfa_code', clock: true };
     if (v === 'verify_locked') err = { key: 'account_locked', params: { minutes: 15 }, note: 'mfa.lockout_note' };
     if (v === 'verify_rate_limited') err = { key: 'rate_limited', params: { seconds: 30 }, warn: true };
     A.rerender('main');
@@ -99,7 +124,7 @@
     busy = true; A.rerender();
     setTimeout(function () {
       busy = false;
-      if (code === '123456') { if (view === 'enrol_confirm' || view === 'enrol_confirm_invalid') setView('enrol_codes'); else location.href = 'items.html'; }
+      if (code === '123456') { if (view === 'enrol_confirm' || view === 'enrol_confirm_invalid') setView('enrol_codes'); else if (view.indexOf('replace_confirm') === 0) setView('replace_codes'); else location.href = 'items.html'; }
       else { err = { key: 'invalid_mfa_code', clock: true }; L.form.code = ''; A.rerender('dg-0'); }
     }, 350);
   }
@@ -135,13 +160,22 @@
         if (view === 'enrol_intro_pw') { var p = String(L.form.pw || ''); if (!p) { L.errors.pw = ['val.required']; A.rerender('f-pw'); return; } if (p === 'wrong') { err = { key: 'password_incorrect' }; A.rerender('errsum'); return; } }
         if (S.state === 'offline') { err = { key: 'network_error', warn: true }; A.rerender('errsum'); return; }
         setView('enrol_scan');
+      } else if (form === 'linksignin' || form === 'replace') {
+        L.errors = {}; err = null;
+        if (form === 'linksignin' && !String(L.form.email || '').trim()) L.errors.email = ['val.required'];
+        if (!L.form.pw) L.errors.pw = ['val.required'];
+        if (Object.keys(L.errors).length) { A.rerender(L.errors.email ? 'f-email' : 'f-pw'); return; }
+        if (S.state === 'offline') { err = { key: 'network_error', warn: true }; A.rerender('errsum'); return; }
+        if (S.state === 'error') { err = { key: 'server_error' }; A.rerender('errsum'); return; }
+        if (L.form.pw === 'wrong') { L.form.pw = ''; err = { key: form === 'replace' ? 'password_incorrect' : 'login_failed' }; A.rerender('errsum'); return; }
+        setView(form === 'replace' ? 'replace_scan' : 'enrol_intro');
       } else if (form === 'codes') {
-        if (!L.form.saved) { L.errors.saved = ['mfa.codes_saved_required']; A.rerender('f-saved'); } else location.href = 'items.html';
+        if (!L.form.saved) { L.errors.saved = ['mfa.codes_saved_required']; A.rerender('f-saved'); } else location.href = view === 'replace_codes' ? 'security.html' : 'items.html';
       }
     }
   });
   window.addEventListener('hashchange', function () { var h = location.hash.slice(1); if (VIEWS.indexOf(h) >= 0 && h !== view) setView(h); });
-  if (view === 'verify_invalid' || view === 'enrol_confirm_invalid' || view === 'verify_locked' || view === 'verify_rate_limited') { var v0 = view; view = 'verify'; setView(v0); }
+  if (view === 'verify_invalid' || view === 'enrol_confirm_invalid' || view === 'replace_confirm_invalid' || view === 'verify_locked' || view === 'verify_rate_limited') { var v0 = view; view = 'verify'; setView(v0); }
 }());
 </script>
 </body>

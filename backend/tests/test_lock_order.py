@@ -94,8 +94,10 @@ ALLOWED_ROW_LOCKS = {
     # S2-27: failed-login counter rows (rank 3), FOR UPDATE SKIP LOCKED by the summary sweep;
     # no user row is locked after them (users are only read). Race test: test_lockout_races.
     "accounts/login_failures.py": 1,
-    "accounts/mfa.py": 5,  # credential, recovery-code rows (rank 3)
-    "accounts/services.py": 3,  # membership rows (ordered by pk) and the tenant row
+    "accounts/mfa.py": 6,  # credential, recovery-code rows (rank 3)
+    # Membership rows (ordered by pk) and the tenant row. S2-26: the MFA link and reset lock the
+    # membership rows and then the user row; nothing locks a membership after a user row.
+    "accounts/services.py": 4,
     "accounts/tokens.py": 1,  # token rows (rank 2)
     "catalog/views.py": 1,  # catalog item rows, of=("self",)
     # S2-21: a new purchase locks supplier part, then item, then supplier (all of=("self",),
@@ -176,7 +178,12 @@ def test_no_user_row_update_after_rank_3_locks_without_lock_user() -> None:
             users: list[int] = []
             updates: list[int] = []
             for node in ast.walk(fn):
-                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
+                if not isinstance(node, ast.Call):
+                    continue
+                if isinstance(node.func, ast.Name) and node.func.id == "_lock_user":
+                    users.append(node.lineno)  # accounts.mfa's wrapper of locking.lock_user
+                    continue
+                if not isinstance(node.func, ast.Attribute):
                     continue
                 name = node.func.attr
                 if name in _RANK3_LOCKERS:

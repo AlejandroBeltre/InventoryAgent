@@ -12,8 +12,9 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from accounts import mfa_views
+from accounts import mfa, mfa_views
 from accounts import views as auth_views
+from accounts.models import Membership, MfaEnrolmentLink, User
 from catalog import views as catalog_views
 from catalog.models import Item, Location, Supplier, SupplierPart
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
@@ -22,8 +23,11 @@ from tenants.models import Tenant
 
 from core.health import health
 from core.schema_view import ApiSchemaView
+from tests.membership_helpers import member
+from tests.mfa_helpers import enable_mfa
 
 from .registry import Allowlist, Endpoint, Registry
+from .world import PASSWORD
 
 REGISTRY = Registry()
 ALLOWLIST = Allowlist()
@@ -578,3 +582,54 @@ ALLOWLIST.allow(
     _MFA + "Turns off the caller's own MFA; needs a fresh MFA proof; refused where required.",
     view=mfa_views.MfaDisableView,
 )
+ALLOWLIST.allow(
+    "accounts:mfa-replace-begin",
+    _MFA + "Stores the caller's own new authenticator secret; fresh MFA proof and password.",
+    view=mfa_views.MfaReplaceBeginView,
+)
+ALLOWLIST.allow(
+    "accounts:mfa-replace-confirm",
+    _MFA + "Switches the caller's own authenticator with a code from the new one.",
+    view=mfa_views.MfaReplaceConfirmView,
+)
+
+
+# ---- S2-26: administrator actions on a member's MFA ----------------------------------------------
+#
+# POST-only actions on one membership. `assert_cannot_write` sends the valid POST body at the
+# victim's membership for every role. What the generic scenarios cannot express (the own-tenant
+# success, and POST answering a foreign id exactly like a missing one) is in
+# tests/test_mfa_links_and_reset.py.
+
+_ACTION_ONLY = (
+    "An action, not a resource: only POST is routed (GET, PUT, PATCH and DELETE are 405). The "
+    "own-tenant positive control is tests/test_mfa_links_and_reset.py."
+)
+
+
+def _seed_member(tenant: Tenant) -> Membership:
+    # These actions need an administrator with MFA; without it every attempt would stop at the
+    # step-up check, before the membership is looked up, and prove nothing about tenants.
+    for admin in Membership.objects.filter(role="admin", is_active=True):
+        if not mfa.is_enabled(admin.user):
+            enable_mfa(admin.user)
+    user = User.objects.create_user(f"secret-{tenant.slug}-{_fresh()}@example.com", PASSWORD)
+    return member(user, tenant, "buyer")
+
+
+for _name in ("members:mfa-enrolment-link", "members:mfa-reset"):
+    REGISTRY.register(
+        Endpoint(
+            url_name=_name,
+            kind="detail",
+            model=Membership,
+            seed=_seed_member,
+            marker=lambda o: o.user.email,
+            url_kwargs=lambda o: {"membership_id": o.pk},
+            payload=lambda _: {"password": PASSWORD},
+            also_snapshot=(MfaEnrolmentLink,),
+            readable=False,
+            writable=False,
+            read_only_reason=_ACTION_ONLY,
+        )
+    )

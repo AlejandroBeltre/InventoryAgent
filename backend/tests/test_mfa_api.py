@@ -24,7 +24,15 @@ from tenants.context import tenant_context
 from tests.auth_helpers import bearer, login, platform_events, post, refresh, tenant_events
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
-from tests.mfa_helpers import authed, code_for, enable_mfa, login_with_mfa, mfa_post, verify
+from tests.mfa_helpers import (
+    authed,
+    begin_with_link,
+    code_for,
+    enable_mfa,
+    login_with_mfa,
+    mfa_post,
+    verify,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -267,6 +275,8 @@ def test_a_challenge_token_is_refused_by_every_ordinary_endpoint(world: World) -
         "accounts:mfa-step-up",
         "accounts:mfa-disable",
         "accounts:mfa-recovery-regenerate",
+        "accounts:mfa-replace-begin",
+        "accounts:mfa-replace-confirm",
     }
     checked = set()
     for token in (verify_challenge, approver_challenge):
@@ -288,8 +298,9 @@ def test_the_verify_challenge_cannot_enrol_but_the_enrol_challenge_can(world: Wo
     verify_challenge = login(buyer.email).json()["challenge"]
     for name in ("mfa-enroll-begin", "mfa-enroll-confirm"):
         assert mfa_post(bearer(verify_challenge), name, {"code": "123456"}).status_code == 401
-    enrol_challenge = login(world.a.users["approver"].email).json()["challenge"]
-    assert mfa_post(bearer(enrol_challenge), "mfa-enroll-begin").status_code == 200
+    approver = world.a.users["approver"]
+    enrol_challenge = login(approver.email).json()["challenge"]
+    assert begin_with_link(bearer(enrol_challenge), approver).status_code == 200
 
 
 def test_the_enrol_challenge_reaches_only_the_two_enrolment_endpoints(world: World) -> None:
@@ -412,7 +423,9 @@ def test_confirm_activates_mfa_and_shows_recovery_codes_once(world: World, clock
     status_ = client.get(reverse("accounts:mfa-status")).json()
     assert status_["enabled"] is True and status_["recovery_codes_remaining"] == 10
     assert status_["step_up"]["fresh"] is True  # proving the code just now counts as a proof
-    assert [e.payload for e in _events(world, "mfa.enroll_confirmed")] == [{"codes_issued": 10}]
+    assert [e.payload for e in _events(world, "mfa.enroll_confirmed")] == [
+        {"codes_issued": 10, "with_link": False}
+    ]
     clock.advance(30)
     assert login(buyer.email).json()["code"] == "mfa_required"
     assert all(len(code.replace("-", "")) == 16 for code in codes)
@@ -461,15 +474,16 @@ def test_confirm_without_begin_is_a_conflict(world: World) -> None:
 # ---- policy and forced enrolment -----------------------------
 
 
-def test_policy_is_the_approver_role_and_the_tenant_setting(world: World) -> None:
-    assert mfa.policy_for(world.a.users["approver"]) == mfa.Policy(True, "role")
-    for role in ("admin", "buyer", "viewer"):
+def test_policy_is_the_approver_and_admin_roles_and_the_tenant_setting(world: World) -> None:
+    assert mfa.policy_for(world.a.users["approver"]) == mfa.Policy(True, "role_approver")
+    assert mfa.policy_for(world.a.users["admin"]) == mfa.Policy(True, "role_admin")
+    for role in ("buyer", "viewer"):
         assert mfa.policy_for(world.a.users[role]) == mfa.Policy(False, None)
     with tenant_context(world.a.tenant):
         services.set_require_mfa_for_all(actor=world.a.users["admin"], value=True)
-    for role in ("admin", "buyer", "viewer"):
+    for role in ("buyer", "viewer"):
         assert mfa.policy_for(world.a.users[role]) == mfa.Policy(True, "tenant_setting")
-    assert mfa.policy_for(world.a.users["approver"]).reason == "role"
+    assert mfa.policy_for(world.a.users["approver"]).reason == "role_approver"
     assert mfa.policy_for(world.b.users["buyer"]) == mfa.Policy(False, None)  # another tenant
     assert mfa.policy_for(world.no_membership) == mfa.Policy(False, None)
 
@@ -481,7 +495,7 @@ def test_the_elevated_approver_is_required_too(world: World) -> None:
         services.set_can_approve_risky(
             actor=world.a.users["admin"], membership_id=membership.pk, value=True
         )
-    assert mfa.policy_for(approver) == mfa.Policy(True, "role")
+    assert mfa.policy_for(approver) == mfa.Policy(True, "role_approver")
 
 
 def test_policy_is_read_from_the_database_at_each_login(world: World) -> None:
@@ -505,7 +519,7 @@ def test_forced_enrolment_completes_the_login_and_returns_the_codes(
     assert "access_token" not in body and not first.cookies
     assert [e.payload for e in _events(world, "mfa.challenge_issued")] == [{"purpose": "enroll"}]
     challenge = bearer(body["challenge"])
-    begun = mfa_post(challenge, "mfa-enroll-begin")  # no password: it was just verified
+    begun = begin_with_link(challenge, approver)  # no password: it was just verified
     assert begun.status_code == 200
     secret = begun.json()["secret"]
     assert not RefreshTokenRecord.objects.filter(user=approver).exists()  # still no session
@@ -519,7 +533,7 @@ def test_forced_enrolment_completes_the_login_and_returns_the_codes(
     me = session.get(reverse("accounts:me"))
     assert me.status_code == 200 and me.json()["role"] == "approver"
     status_ = session.get(reverse("accounts:mfa-status")).json()
-    assert status_["required"] is True and status_["required_reason"] == "role"
+    assert status_["required"] is True and status_["required_reason"] == "role_approver"
     assert status_["step_up"]["fresh"] is True
     assert len(_events(world, "auth.login_succeeded")) == 1
     assert refresh(done.cookies["refresh_token"].value).status_code == 200
@@ -532,7 +546,7 @@ def test_forced_enrolment_completes_the_login_and_returns_the_codes(
 def test_a_wrong_code_at_forced_enrolment_counts_toward_the_lockout(world: World) -> None:
     approver = world.a.users["approver"]
     challenge = bearer(login(approver.email).json()["challenge"])
-    secret = mfa_post(challenge, "mfa-enroll-begin").json()["secret"]
+    secret = begin_with_link(challenge, approver).json()["secret"]
     last = None
     for _ in range(8):
         last = mfa_post(challenge, "mfa-enroll-confirm", {"code": _wrong_for(secret)})
@@ -704,7 +718,7 @@ def test_status_reports_policy_and_freshness(world: World) -> None:
         "enabled": False,
         "enrolment_pending": False,
         "required": True,
-        "required_reason": "role",
+        "required_reason": "role_approver",
         "recovery_codes_remaining": 0,
         "step_up": {"fresh": False, "max_age_minutes": 5},
     }
@@ -718,6 +732,8 @@ def test_mfa_endpoints_refuse_anonymous_callers_and_tenantless_users(world: Worl
         "mfa-recovery-regenerate",
         "mfa-enroll-begin",
         "mfa-enroll-confirm",
+        "mfa-replace-begin",
+        "mfa-replace-confirm",
     )
     for name in names:
         assert post(APIClient(), name).status_code in (401, 403), name

@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team verification</title>
+<link rel="stylesheet" href="tokens.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<script src="copy.js"></script>
+<script src="data.js"></script>
+<script src="app.js"></script>
+<script>
+(function () {
+  var D = A.data, t = A.t, L = A.L, S = A.S;
+  var VIEWS = ['list', 'create_link', 'link_ready', 'reset', 'reset_ready'];
+  var view = (location.hash || '#list').slice(1); if (VIEWS.indexOf(view) < 0) view = 'list';
+  /* fresh: the step-up stays valid for a few minutes, so a second action does not ask again. */
+  var fresh = false, W = { kind: 'link', m: null, err: null, expires: null }, LINK = 'https://app.example.com/mfa-setup#token=q7Vd2mXk9RfT4bLw8NsYc3HgJz6PaEuK1oQvBtMx5Dy';
+  function member(id) { return D.members.filter(function (m) { return m.id === id; })[0]; }
+  function status(m) {
+    if (!m.active) return A.pill('neutral', t('common.inactive'));
+    if (m.mfa === 'on') return A.pill('success', t('security.status_on'));
+    var out = m.mfa === 'pending' ? A.pill('warning', t('security.status_pending')) : m.required ? A.badge('warning', t('team.required')) : A.pill('neutral', t('security.status_off'));
+    return out + (m.link ? '<span class="sub">' + t('team.link_active', { date: A.dateTime(m.link) }) + '</span>' : '');
+  }
+  function actions(m) {
+    if (m.me) return '<span class="sub">' + t('team.own_account') + ' <a href="security.html">' + t('security.title') + '</a></span>';
+    if (!m.active) return '';
+    var d = ' data-id="' + m.id + '" aria-label="' + A.esc(t(m.mfa === 'on' ? 'team.reset' : 'team.create_link') + ': ' + m.email) + '"';
+    return '<div class="rowactions">' + (m.mfa === 'on' ? A.btn(t('team.reset'), { act: 'reset', icon: 'lock_reset', write: true, data: d }) : A.btn(t('team.create_link'), { act: 'link', icon: 'link', write: true, data: d })) + '</div>';
+  }
+  function render() {
+    var q = (L.filters.q || '').toLowerCase(), st = L.filters.status || '';
+    var rows = D.members.filter(function (m) { return (!q || m.email.indexOf(q) >= 0) && (!st || (st === 'missing' ? m.active && m.required && m.mfa !== 'on' : m.active && m.mfa === st)); });
+    return '<div class="pagehead"><h1>' + t('team.title') + '</h1></div><p>' + t('team.intro') + '</p>' +
+      '<div class="toolbar">' + A.search('q', 'team.search_placeholder') + A.filterSelect('status', 'team.col_status', [['on', t('security.status_on')], ['off', t('security.status_off')], ['pending', t('security.status_pending')], ['missing', t('team.required')]]) + (q || st ? A.clearBtn() : '') + '</div>' +
+      (rows.length ? A.table({ id: 'team', label: t('team.title'), rows: rows, cols: [
+        { k: 'email', label: 'team.col_member', sort: true, html: function (m) { return A.esc(m.email) + (m.me ? ' ' + A.pill('neutral', t('team.you')) : ''); } },
+        { k: 'role', label: 'team.col_role', sort: true, val: function (m) { return t('role.' + m.role); }, html: function (m) { return t('role.' + m.role); } },
+        { k: 'mfa', label: 'team.col_status', sort: true, val: function (m) { return m.active ? (m.mfa === 'on' ? 3 : m.required ? 0 : m.mfa === 'pending' ? 1 : 2) : 4; }, html: status },
+        { k: 'act', html: actions }
+      ] }) : '<p role="status">' + t('common.no_results') + '</p>');
+  }
+  /* Password dialog for both actions, then the link shown once. */
+  function askHtml() {
+    var r = W.kind === 'reset', e = W.err, pe = L.errors.pw, em = '<strong>' + A.esc(W.m.email) + '</strong>';
+    var body = r ? '<p>' + em + '</p>' + A.banner('warning', '', t('team.reset_check', { email: A.esc(W.m.email) }), { role: 'note' }) + '<ul class="effects"><li>' + t('team.reset_effect_sessions') + '</li><li>' + t('team.reset_effect_app') + '</li><li>' + t('team.reset_effect_link') + '</li></ul><p class="muted">' + t('team.reset_audit') + '</p>' : '<p>' + t('team.link_body', { email: em }) + '</p>';
+    return '<h2 id="dlg-title">' + t(r ? 'team.reset_title' : 'team.link_title') + '</h2>' + (e ? A.banner(e.warn ? 'warning' : 'danger', t('err.' + e.key), '', { id: 'errsum', role: 'alert', extra: A.codeLine(e.code || e.key) }) : '') + body +
+      '<form data-form="ask" novalidate><div class="field"><label for="f-pw">' + t('team.your_password') + ' <span class="req" aria-hidden="true">*</span></label><input class="input" type="password" id="f-pw" data-f="pw" autocomplete="current-password" aria-describedby="h-pw' + (pe ? ' e-pw' : '') + '"' + (pe ? ' aria-invalid="true"' : '') + ' value="' + A.esc(L.form.pw || '') + '"><p class="hint" id="h-pw">' + t('team.your_password_hint') + '</p>' + (pe ? '<p class="err" id="e-pw">' + t(pe[0]) + '</p>' : '') + '</div>' +
+      '<div class="actions">' + A.btn(t(r ? 'team.reset_submit' : 'team.link_submit'), { kind: r ? 'danger' : 'primary', type: 'submit' }) + A.btn(t('common.cancel'), { act: 'dlg-close', id: 'dlg-cancel' }) + '</div></form><p class="hint">' + t('mock.demo_password') + '</p>';
+  }
+  function readyHtml() {
+    return '<h2 id="dlg-title">' + t('team.issued_title') + '</h2>' + (W.kind === 'reset' ? A.banner('success', '', t('team.reset_done'), { role: 'status' }) : '') +
+      '<p>' + t('team.issued_for', { email: '<strong>' + A.esc(W.m.email) + '</strong>', date: A.dateTime(W.expires) }) + '</p><div class="field" style="max-width:none"><label for="the-link">' + t('team.issued_label') + '</label><div class="linkrow"><input class="input mono" id="the-link" readonly value="' + LINK + '" aria-describedby="link-h">' + A.btn(t('team.issued_copy'), { kind: 'primary', act: 'copy-link', id: 'copy-link', icon: 'content_copy' }) + '</div></div>' +
+      '<div id="link-h">' + A.banner('warning', '', t('team.issued_once'), { role: 'note' }) + '<p>' + t('team.issued_deliver') + '</p></div><div class="actions">' + A.btn(t('team.issued_done'), { act: 'dlg-close' }) + '</div>';
+  }
+  function ask(kind, m) { W = { kind: kind, m: m, err: null, expires: '2026-12-27T19:00:00Z' }; A.resetForm({}); A.dialog(askHtml, { alert: kind === 'reset', focus: kind === 'reset' ? '#dlg-cancel' : '#f-pw' }); }
+  function ready() { A.rerender(); A.dialog(readyHtml, { focus: '#copy-link' }); }
+  function start(kind, m) { if (fresh) ask(kind, m); else A.stepUp(function () { fresh = true; ask(kind, m); }); }
+  function show(v) {
+    view = v; location.hash = v; A.closeDialog(true); A.rerender();
+    if (v === 'create_link') ask('link', member(3)); else if (v === 'reset') ask('reset', member(2));
+    else if (v === 'link_ready' || v === 'reset_ready') { W = { kind: v === 'reset_ready' ? 'reset' : 'link', m: member(v === 'reset_ready' ? 2 : 3), expires: '2026-12-27T19:00:00Z' }; ready(); }
+  }
+  A.init({
+    titleKey: 'team.title', nav: 'team', needs: 'admin', states: ['default', 'loading', 'error', 'forbidden', 'offline', 'session_expired'], render: render,
+    views: function () { return '<nav class="mockviews" aria-label="' + t('mock.view') + '"><strong>' + t('mock.view') + ':</strong>' + VIEWS.map(function (v) { return '<button type="button" class="btn' + (v === view ? ' btn-primary' : '') + '" data-act="view" data-v="' + v + '" aria-pressed="' + (v === view) + '">' + v + '</button>'; }).join('') + '<a href="login-mfa.html#link_signin">login-mfa.html#link_signin</a></nav>'; },
+    onAct: function (a, el) {
+      if (a === 'view') show(el.dataset.v);
+      else if (a === 'link' || a === 'reset') start(a, member(+el.dataset.id));
+      else if (a === 'clear') { L.filters = {}; A.rerender(); }
+      else if (a === 'copy-link') { try { navigator.clipboard.writeText(LINK).catch(function () { /* mockup: file:// may refuse */ }); } catch (e) { /* ignore */ } document.getElementById('the-link').select(); A.toast('mfa.copied'); }
+    },
+    onSubmit: function (form) {
+      if (form !== 'ask') return;
+      L.errors = {}; W.err = null;
+      if (!L.form.pw) { L.errors.pw = ['val.required']; A.refresh('f-pw'); return; }
+      if (S.state === 'offline') { W.err = { key: 'network_error', warn: true }; A.refresh('errsum'); return; }
+      if (S.state === 'error') { W.err = { key: 'server_error' }; A.refresh('errsum'); return; }
+      if (L.form.pw === 'wrong') { L.form.pw = ''; W.err = { key: 'password_incorrect', code: 'current_password_incorrect' }; A.refresh('errsum'); return; }
+      L.form = {}; W.m.mfa = 'off'; if (W.kind === 'reset') W.m.required = true; W.m.link = W.expires; A.closeDialog(true); ready();
+    }
+  });
+  if (view !== 'list' && S.role === 'admin') show(view);
+}());
+</script>
+</body>
+</html>

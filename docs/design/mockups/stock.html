@@ -25,7 +25,7 @@
         var d = ro();
         return [sel('item', 'field.item'),
           { name: 'date', label: 'field.as_of_date', type: 'date', req: true, disabled: d, check: function (v, s) { return D.counts.some(function (c) { return c.id !== editId && String(c.itemId) === String(v.item) && c.date === s; }) ? ['val.unique_count'] : null; } },
-          { name: 'onHand', label: 'field.on_hand', type: 'int', req: true, min: 0, minKey: 'val.stock_negative', hint: 'hint.on_hand', disabled: d },
+          { name: 'onHand', label: 'field.on_hand', type: 'qty', req: true, min: 0, minKey: 'val.stock_negative', unitOf: function (v) { return v.item; }, hint: 'hint.on_hand', disabled: d },
           { name: 'source', label: 'field.source', type: 'select', req: true, disabled: d, opts: function () { return [['count', t('source.count')], ['system', t('source.system')]]; } },
           { name: 'stockout', label: 'field.is_stockout', type: 'checkbox', hint: 'hint.is_stockout', disabled: d }];
       },
@@ -45,7 +45,7 @@
         var d = ro();
         return [sel('item', 'field.item'),
           { name: 'date', label: 'field.date', type: 'date', req: true, disabled: d },
-          { name: 'delta', label: 'field.delta', type: 'int', req: true, hint: 'hint.delta', disabled: d, check: function (v, s) { return Number(s) === 0 ? ['val.delta_zero'] : null; } },
+          { name: 'delta', label: 'field.delta', type: 'qty', req: true, unitOf: function (v) { return v.item; }, hint: 'hint.delta', disabled: d, check: function (v, s) { return Number(s) === 0 ? ['val.delta_zero'] : null; } },
           { name: 'reason', label: 'field.reason', type: 'select', req: true, reqKey: 'val.reason_required', disabled: d, opts: function () { return ['damage', 'loss', 'found', 'correction', 'other'].map(function (r) { return [r, t('reason.' + r)]; }); } },
           { name: 'note', label: 'field.note', type: 'textarea', max: 500, hint: 'hint.note', disabled: d }];
       },
