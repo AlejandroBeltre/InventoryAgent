@@ -34,7 +34,7 @@ class Migration(migrations.Migration):
             name="moq",
             field=catalog.quantities.QuantityField(
                 decimal_places=3,
-                default=Decimal("1"),
+                default=Decimal("1.000"),
                 max_digits=14,
                 validators=[django.core.validators.MinValueValidator(Decimal("0.001"))],
             ),
@@ -44,7 +44,7 @@ class Migration(migrations.Migration):
             name="pack_size",
             field=catalog.quantities.QuantityField(
                 decimal_places=3,
-                default=Decimal("1"),
+                default=Decimal("1.000"),
                 max_digits=14,
                 validators=[django.core.validators.MinValueValidator(Decimal("0.001"))],
             ),
