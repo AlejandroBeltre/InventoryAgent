@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { endsSession } from "../api/client";
-import { isApiError } from "../api/errors";
+import { IDENTITY_CHANGED, isApiError } from "../api/errors";
 import type { SummaryItem } from "../components/Field";
 import { useFailure, type FailureState } from "../components/useFailure";
 
@@ -126,8 +126,9 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
       }
       if (server === null || server.other.length > 0 || Object.keys(server.fields).length === 0) {
         setOther(server?.other ?? []);
-        // When the session ended the sign-in dialog says so; the form stays as it is.
-        if (!endsSession(problem)) {
+        // When the session ended the sign-in dialog says so; the form stays as it is. After a change
+        // of session no dialog may be left to say it, so the form does.
+        if (!endsSession(problem) || (isApiError(problem) && problem.code === IDENTITY_CHANGED)) {
           failure.set(problem);
         }
       }

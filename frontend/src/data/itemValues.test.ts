@@ -14,6 +14,7 @@ describe("item rules", () => {
     ["0", "lb", { net_content_quantity: [{ key: "val.positive_number" }] }],
     ["0.000", "lb", { net_content_quantity: [{ key: "val.positive_number" }] }],
     ["-0.01", "lb", { net_content_quantity: [{ key: "val.positive_number" }] }],
+    ["5 ", "lb", { net_content_quantity: [{ key: "val.number" }] }],
     ["1,5", "lb", { net_content_quantity: [{ key: "val.number" }] }],
     ["1e3", "lb", { net_content_quantity: [{ key: "val.number" }] }],
   ])("net content %j %j", (net_content_quantity, net_content_unit, expected) => {
