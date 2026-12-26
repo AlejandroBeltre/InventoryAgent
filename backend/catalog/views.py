@@ -6,8 +6,9 @@ Rules every view here follows:
   Querysets use the tenant-scoped default manager only.
 * Reads need Action.VIEW, writes need Action.EDIT_DATA (admin and buyer), through
   `accounts.permissions.require`.
-* Items, suppliers and supplier parts are never deleted (owner policy 2026-12-21: soft deletes,
-  no hard deletes in the UI): they are deactivated by an update (`is_active`), so DELETE is 405.
+* Items, suppliers and supplier parts are never deleted by users (owner policy 2026-12-21): they
+  are deactivated by an update (`is_active`), so DELETE is 405. A record support has marked
+  deleted (support/services.py) is hidden by the default manager, so it is a 404 here.
   Purchases keep referring to a deactivated part.
 * Every successful mutation records ONE audit event in the same transaction. A refusal (a
   validation error, a conflict, a permission) records nothing and writes nothing. An update that
@@ -64,7 +65,8 @@ CAN_VIEW = require(Action.VIEW)
 CAN_EDIT_DATA = require(Action.EDIT_DATA)
 _READ_PERMISSIONS: tuple[BasePermission, ...] = (CAN_VIEW(),)
 _WRITE_PERMISSIONS: tuple[BasePermission, ...] = (CAN_EDIT_DATA(),)
-AUDIT_EXCLUDE = ("tenant",)  # the tenant is implied by the event itself
+# The tenant is implied by the event itself; deleted_at is always null on a row a client can write.
+AUDIT_EXCLUDE = ("tenant", "deleted_at")
 
 
 class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):

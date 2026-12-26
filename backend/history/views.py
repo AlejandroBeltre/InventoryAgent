@@ -6,9 +6,10 @@ reads need Action.VIEW and writes Action.EDIT_DATA (admin and buyer), strict lis
 CatalogPagination (25 per page, 100 at most), ONE audit event per successful mutation in the same
 transaction, a refusal records nothing, a unique-constraint race is a 400.
 
-There is NO delete route for any history record (DELETE is 405). Whether history rows may be
-deleted is an open owner decision (design Q14); until it is made, a mistake is corrected by an
-update or by a StockAdjustment. Rows are ordered by their date, then id.
+There is NO delete route for any history record (DELETE is 405; owner decision Q14, 2026-12-21). A
+mistake is corrected by an update or by a StockAdjustment. Only support can mark a record deleted
+(support/services.py); the default manager then hides it, so it is a 404 here. Rows are ordered
+by their date, then id.
 """
 
 from __future__ import annotations
