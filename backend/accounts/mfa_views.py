@@ -3,6 +3,9 @@
 * POST mfa/verify/: challenge in the body; finishes a login with a TOTP or recovery code.
 * POST mfa/enroll/begin/ and mfa/enroll/confirm/: access token or enrolment challenge; create
   the pending secret, then activate MFA (recovery codes shown once).
+  Where policy requires MFA, begin also needs the administrator's one-time link (S2-26).
+* POST mfa/replace/begin/ and mfa/replace/confirm/: move to a new authenticator (S2-26). Begin
+  needs a fresh MFA proof and the password; confirm needs a code from the new authenticator.
 * GET mfa/status/: access token; enabled, policy, step-up freshness.
 * POST mfa/step-up/: access token; prove MFA now (stamps this login).
 * POST mfa/recovery-codes/regenerate/ and mfa/disable/: access token plus a fresh MFA proof;
@@ -42,6 +45,7 @@ from .schema import (
     MfaEnrolBeginResponseSerializer,
     MfaEnrolConfirmResponseSerializer,
     MfaRecoveryCodesSerializer,
+    MfaReplaceConfirmResponseSerializer,
     MfaStatusSerializer,
     MfaStepUpResponseSerializer,
     TokenWithUserSerializer,
@@ -52,6 +56,7 @@ from .serializers import (
     MfaEnrolBeginSerializer,
     MfaEnrolConfirmSerializer,
     MfaVerifySerializer,
+    PasswordConfirmSerializer,
 )
 from .step_up import FreshMfa, step_up_required
 from .views import _origin_allowed, emit_locks, origin_refused, rate_limited, token_response
@@ -62,7 +67,7 @@ CHALLENGE_MESSAGES = {
 }
 
 
-def _no_store(response: Response) -> Response:
+def no_store(response: Response) -> Response:
     response["Cache-Control"] = "no-store"
     response["Pragma"] = "no-cache"
     return response
@@ -101,25 +106,85 @@ def _code_ok(request: Request, user: User, gate: lockout.Gate) -> None:
 
 
 def _wrong_code(
-    request: Request, user: User, event: str, reason: str, status_code: int
+    request: Request,
+    user: User,
+    event: str,
+    reason: str,
+    status_code: int,
+    *,
+    answer: Response | None = None,
 ) -> Response:
-    """Count the failure, record it (own transaction), and answer; never says which factor."""
+    """Count the failure, record it (own transaction), and answer; never says which factor.
+    `answer` replaces the wrong-code response (a wrong enrolment link counts the same way)."""
     failure = lockout.fail(user.email, throttle.client_bucket(request))
     with transaction.atomic():
         emit(event, user=user, actor=user, payload={"reason": reason})
     emit_locks(user, pair=failure.pair_just_locked, account=failure.account_just_locked)
     if failure.verdict.locked:
         return rate_limited(failure.verdict)
-    return error_response(
+    return answer or error_response(
         "invalid_mfa_code", _("The verification code is not correct."), status_code
     )
 
 
-def _conflict(exc: mfa.MfaError) -> Response:
+def password_refused(request: Request, user: User, password: str, event: str) -> Response | None:
+    """Ask a signed-in user for their password again: None when it is right, else the response.
+    Counted per account (`mfa_password`) before it is checked; a failure is audited as `event`."""
+    lock_seconds = int(settings.AUTH_LOCKOUT_SECONDS)
+    identifier = str(user.pk)
+    verdict = throttle.attempt("mfa_password", identifier, lockout=lock_seconds)
+    if not verdict.allowed:
+        return rate_limited(verdict)
+    if user.check_password(password):
+        throttle.clear("mfa_password", identifier)
+        return None
+    lock = throttle.register_failure("mfa_password", identifier, lockout=lock_seconds)
+    with transaction.atomic():
+        emit(event, user=user, actor=user, payload={"reason": "invalid_password"})
+    if lock.locked:
+        return rate_limited(lock)
+    return error_response(
+        "current_password_incorrect",
+        _("The current password is not correct."),
+        status.HTTP_400_BAD_REQUEST,
+    )
+
+
+def _link_refused(user: User, exc: mfa.MfaError) -> Response:
+    """Audit an enrolment that stopped for want of a live link, and answer."""
+    missing = isinstance(exc, mfa.MfaEnrolmentLinkRequired)
+    with transaction.atomic():
+        emit(
+            "mfa.enroll_failed",
+            user=user,
+            actor=user,
+            payload={"reason": "link_required" if missing else "invalid_link"},
+        )
+    return _link_error(exc)
+
+
+def _link_error(exc: mfa.MfaError) -> Response:
+    if isinstance(exc, mfa.MfaEnrolmentLinkRequired):
+        return error_response(
+            exc.code,
+            _("Ask your administrator for a link to set up two-factor authentication."),
+            status.HTTP_403_FORBIDDEN,
+        )
+    return error_response(
+        exc.code,
+        _("This setup link is not valid or has expired. Ask your administrator for a new one."),
+        status.HTTP_400_BAD_REQUEST,
+    )
+
+
+def conflict(exc: mfa.MfaError) -> Response:
     messages = {
         "mfa_already_enabled": _("Two-factor authentication is already enabled."),
         "mfa_not_enabled": _("Two-factor authentication is not enabled."),
         "mfa_no_pending_enrolment": _("There is no two-factor setup in progress. Start one first."),
+        "mfa_no_pending_replacement": _(
+            "There is no authenticator change in progress, or it has expired. Start again."
+        ),
     }
     if isinstance(exc, mfa.MfaRequiredByPolicy):
         return error_response(
@@ -190,11 +255,27 @@ class MfaVerifyView(TenantAPIView):
 # ---- enrolment -------------------------------------------------------------------------
 
 
+def _pending(enrolment: mfa.Enrolment, **extra: int) -> Response:
+    return no_store(
+        Response(
+            {
+                "status": "pending",
+                "secret": enrolment.secret,
+                "otpauth_uri": enrolment.uri,
+                "issuer": settings.MFA_ISSUER,
+                **extra,
+            }
+        )
+    )
+
+
 class MfaEnrolBeginView(TenantAPIView):
     """Start enrolment: a new PENDING secret and its otpauth:// URI (the SPA draws the QR code).
 
     Callable with an access token (the password is asked again) or with the enrolment
-    challenge from a login that policy stopped (`Authorization: Bearer <challenge>`).
+    challenge from a login that policy stopped (`Authorization: Bearer <challenge>`). When
+    policy requires MFA, `enrolment_link` must hold the token of the one-time link from an
+    administrator.
     """
 
     authentication_classes = [MfaEnrolAuthentication]
@@ -204,9 +285,11 @@ class MfaEnrolBeginView(TenantAPIView):
         responses={
             200: MfaEnrolBeginResponseSerializer,
             400: error(
-                "invalid_request (password required with an access token) or "
-                "current_password_incorrect."
+                "invalid_request (password required with an access token), "
+                "current_password_incorrect or mfa_enrolment_link_invalid (unknown, used, "
+                "replaced or expired)."
             ),
+            403: error("mfa_enrolment_link_required or no_active_tenant."),
             409: error("mfa_already_enabled."),
             429: error("rate_limited or account_locked."),
         },
@@ -223,44 +306,32 @@ class MfaEnrolBeginView(TenantAPIView):
         if blocked is not None:
             return blocked
         if not via_challenge:
-            lock_seconds = int(settings.AUTH_LOCKOUT_SECONDS)
-            identifier = str(user.pk)
-            verdict = throttle.attempt("mfa_password", identifier, lockout=lock_seconds)
-            if not verdict.allowed:
-                return rate_limited(verdict)
-            if not user.check_password(data.validated_data["password"]):
-                lock = throttle.register_failure("mfa_password", identifier, lockout=lock_seconds)
-                with transaction.atomic():
-                    emit(
-                        "mfa.enroll_failed",
-                        user=user,
-                        actor=user,
-                        payload={"reason": "invalid_password"},
-                    )
-                if lock.locked:
-                    return rate_limited(lock)
-                return error_response(
-                    "current_password_incorrect",
-                    _("The current password is not correct."),
-                    status.HTTP_400_BAD_REQUEST,
-                )
-            throttle.clear("mfa_password", identifier)
+            refused = password_refused(
+                request, user, data.validated_data["password"], "mfa.enroll_failed"
+            )
+            if refused is not None:
+                return refused
+        link: str | None = data.validated_data.get("enrolment_link")
+        gate: lockout.Gate | None = None
+        if link is not None:  # a guess at a link counts like a guess at a code
+            blocked, gate = _account_gate(request, user)
+            if blocked is not None:
+                return blocked
         try:
-            enrolment = mfa.begin_enrolment(user)
+            enrolment = mfa.begin_enrolment(user, link)
         except mfa.MfaAlreadyEnabled as exc:
-            return _conflict(exc)
+            return conflict(exc)
+        except mfa.MfaEnrolmentLinkRequired as exc:
+            return _link_refused(user, exc)
+        except mfa.MfaEnrolmentLinkInvalid as exc:
+            return _wrong_code(
+                request, user, "mfa.enroll_failed", "invalid_link", 400, answer=_link_error(exc)
+            )
         except mfa.MfaAccountUnavailable:
             return _unavailable()
-        return _no_store(
-            Response(
-                {
-                    "status": "pending",
-                    "secret": enrolment.secret,
-                    "otpauth_uri": enrolment.uri,
-                    "issuer": settings.MFA_ISSUER,
-                }
-            )
-        )
+        if gate is not None:
+            _code_ok(request, user, gate)
+        return _pending(enrolment)
 
 
 class MfaEnrolConfirmView(TenantAPIView):
@@ -276,8 +347,9 @@ class MfaEnrolConfirmView(TenantAPIView):
         request=MfaEnrolConfirmSerializer,
         responses={
             200: MfaEnrolConfirmResponseSerializer,
-            400: error("invalid_request or invalid_mfa_code."),
+            400: error("invalid_request, invalid_mfa_code or mfa_enrolment_link_invalid."),
             401: error("token_invalid, token_expired, or an expired or invalid challenge."),
+            403: error("mfa_enrolment_link_required or no_active_tenant."),
             409: error("mfa_already_enabled or mfa_no_pending_enrolment."),
             429: error("rate_limited or account_locked."),
         },
@@ -314,7 +386,9 @@ class MfaEnrolConfirmView(TenantAPIView):
         try:
             codes = mfa.confirm_enrolment(user, data.validated_data["code"], within=finish_login)
         except (mfa.MfaAlreadyEnabled, mfa.MfaNoPendingEnrolment) as exc:
-            return _conflict(exc)
+            return conflict(exc)
+        except (mfa.MfaEnrolmentLinkRequired, mfa.MfaEnrolmentLinkInvalid) as exc:
+            return _link_refused(user, exc)  # the code was right: nothing to count
         except mfa.MfaChallengeError as exc:
             return _challenge_error(exc.code)
         except mfa.MfaAccountUnavailable:
@@ -327,7 +401,83 @@ class MfaEnrolConfirmView(TenantAPIView):
             response.data["recovery_codes"] = codes
             response.data["status"] = "enabled"
             return response
-        return _no_store(Response({"status": "enabled", "recovery_codes": codes}))
+        return no_store(Response({"status": "enabled", "recovery_codes": codes}))
+
+
+# ---- replace the authenticator (S2-26) -----------------------------------------------------------
+
+
+class MfaReplaceBeginView(TenantAPIView):
+    """Start moving to a new authenticator. The current one keeps working until the new one is
+    confirmed. Needs a fresh MFA proof (a recovery code counts) and the password again."""
+
+    permission_classes = [TenantRequired, FreshMfa]
+
+    @extend_schema(
+        request=PasswordConfirmSerializer,
+        responses={
+            200: MfaEnrolBeginResponseSerializer,
+            400: error("invalid_request or current_password_incorrect."),
+            403: error("step_up_required or no_active_tenant."),
+            409: error("mfa_not_enabled."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        user = request.user
+        assert isinstance(user, User)  # noqa: S101
+        data = PasswordConfirmSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        blocked = _ip_gate(request) or password_refused(
+            request, user, data.validated_data["password"], "mfa.replace_failed"
+        )
+        if blocked is not None:
+            return blocked
+        try:
+            enrolment = mfa.begin_replacement(user)
+        except mfa.MfaNotEnabled as exc:
+            return conflict(exc)
+        except mfa.MfaAccountUnavailable:
+            return _unavailable()
+        return _pending(enrolment, expires_in=int(settings.MFA_REPLACEMENT_SECONDS))
+
+
+class MfaReplaceConfirmView(TenantAPIView):
+    """Switch to the new authenticator with a code from it. Returns new recovery codes ONCE and
+    ends every other session of the user."""
+
+    @extend_schema(
+        request=MfaEnrolConfirmSerializer,
+        responses={
+            200: MfaReplaceConfirmResponseSerializer,
+            400: error("invalid_request or invalid_mfa_code."),
+            409: error("mfa_not_enabled or mfa_no_pending_replacement."),
+            429: error("rate_limited or account_locked."),
+        },
+    )
+    def post(self, request: Request) -> Response:
+        user = request.user
+        assert isinstance(user, User)  # noqa: S101
+        data = MfaEnrolConfirmSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        blocked = _ip_gate(request)
+        if blocked is not None:
+            return blocked
+        blocked, gate = _account_gate(request, user)
+        if blocked is not None:
+            return blocked
+        try:
+            codes = mfa.confirm_replacement(
+                user, data.validated_data["code"], jti=cast(jwt.Claims, request.auth).jti
+            )
+        except (mfa.MfaNotEnabled, mfa.MfaNoPendingReplacement) as exc:
+            return conflict(exc)
+        except mfa.MfaAccountUnavailable:
+            return _unavailable()
+        if codes is None:
+            return _wrong_code(request, user, "mfa.replace_failed", "invalid_code", 400)
+        _code_ok(request, user, gate)
+        return no_store(Response({"status": "replaced", "recovery_codes": codes}))
 
 
 # ---- status, step-up, recovery codes, disable -----------------------------------------------
@@ -343,7 +493,7 @@ class MfaStatusView(TenantAPIView):
         claims = cast(jwt.Claims, request.auth)
         policy = mfa.policy_for(user)
         window = mfa.default_window_minutes()
-        return _no_store(
+        return no_store(
             Response(
                 {
                     "enabled": mfa.is_enabled(user),
@@ -379,7 +529,7 @@ class MfaStepUpView(TenantAPIView):
         data = MfaCodeSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         if not mfa.is_enabled(user):
-            return _conflict(mfa.MfaNotEnabled("MFA is not enabled"))
+            return conflict(mfa.MfaNotEnabled("MFA is not enabled"))
         blocked = _ip_gate(request)
         if blocked is not None:
             return blocked
@@ -388,6 +538,10 @@ class MfaStepUpView(TenantAPIView):
             return blocked
         try:
             with transaction.atomic():
+                # The user row first (accounts/locking.py): the stamp locks a token row after
+                # `check_code` locked the credential, the reverse of an administrator's reset.
+                if locking.lock_user(user.pk) is None:
+                    return _unavailable()
                 result = mfa.check_code(user, data.validated_data["code"])
                 if result.ok:
                     mfa.stamp_current_login(user, claims.jti)
@@ -397,7 +551,7 @@ class MfaStepUpView(TenantAPIView):
         if not result.ok:
             return _wrong_code(request, user, "mfa.step_up_failed", result.reason, 400)
         _code_ok(request, user, gate)
-        return _no_store(
+        return no_store(
             Response(
                 {
                     "status": "verified",
@@ -426,10 +580,10 @@ class MfaRecoveryCodesRegenerateView(TenantAPIView):
         try:
             codes = mfa.regenerate_recovery_codes(user)
         except mfa.MfaNotEnabled as exc:
-            return _conflict(exc)
+            return conflict(exc)
         except mfa.MfaAccountUnavailable:
             return _unavailable()
-        return _no_store(Response({"recovery_codes": codes}))
+        return no_store(Response({"recovery_codes": codes}))
 
 
 class MfaDisableView(TenantAPIView):
@@ -450,7 +604,7 @@ class MfaDisableView(TenantAPIView):
         try:
             mfa.disable(user)
         except (mfa.MfaNotEnabled, mfa.MfaRequiredByPolicy) as exc:
-            return _conflict(exc)
+            return conflict(exc)
         except mfa.MfaAccountUnavailable:
             return _unavailable()
-        return _no_store(Response({"status": "disabled"}))
+        return no_store(Response({"status": "disabled"}))

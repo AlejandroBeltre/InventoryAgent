@@ -24,6 +24,7 @@ class Command(BaseCommand):
         "It never creates users and never prints credentials. --dry-run runs every check "
         "and the write, then rolls everything back. The audit event has no actor "
         "(system action).\n"
+        "The new admin must set up MFA before signing in: run mfa_enrolment_link next.\n"
         "Always run with --dry-run first. A dry run, and a refusal that reaches the insert, "
         "still consume Postgres sequence values, so the new row and audit event ids can skip "
         "numbers. A numeric --tenant is read as an id (0001 is id 1) unless a slug matches "

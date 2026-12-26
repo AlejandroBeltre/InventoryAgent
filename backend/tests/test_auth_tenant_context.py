@@ -6,7 +6,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounts.permissions import TenantRequired
+from accounts.permissions import HasAction, TenantRequired
+from accounts.roles import Action
 from accounts.step_up import FreshMfa
 from django.test import RequestFactory
 from django.urls import reverse
@@ -213,6 +214,7 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
         "accounts:mfa-status": TenantRequired,
         "accounts:mfa-step-up": TenantRequired,
         "accounts:mfa-disable": TenantRequired,
+        "accounts:mfa-replace-confirm": TenantRequired,
         # S2-25: the OpenAPI schema (also gated by API_SCHEMA_ENABLED).
         "api-schema": TenantRequired,
     }
@@ -230,8 +232,13 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
             assert not set(view_class.permission_classes) & {AllowAny, IsAuthenticated}
             continue
         seen[route.name] = view_class.permission_classes
-    regenerate = seen.pop("accounts:mfa-recovery-regenerate")
-    assert regenerate == [TenantRequired, FreshMfa]
+    for name in ("accounts:mfa-recovery-regenerate", "accounts:mfa-replace-begin"):
+        assert seen.pop(name) == [TenantRequired, FreshMfa]
+    # S2-26: administrator actions on a member (a role permission, which also needs a tenant).
+    for name in ("members:mfa-enrolment-link", "members:mfa-reset"):
+        permission, step_up = seen.pop(name)
+        assert step_up is FreshMfa
+        assert issubclass(permission, HasAction) and permission.action is Action.MANAGE_USERS
     assert {k: v for k, v in seen.items()} == {k: [v] for k, v in expected.items()}
 
 

@@ -106,6 +106,11 @@ class MfaEnrolBeginSerializer(serializers.Serializer[Any]):
     password = serializers.CharField(
         max_length=MAX_PASSWORD_LENGTH, trim_whitespace=False, write_only=True, required=False
     )
+    # S2-26: the token of the administrator's one-time link (the URL fragment `token`). Needed
+    # when policy requires MFA for the caller.
+    enrolment_link = serializers.CharField(
+        max_length=128, trim_whitespace=False, write_only=True, required=False
+    )
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         if self.context.get("password_required") and "password" not in attrs:
@@ -113,3 +118,9 @@ class MfaEnrolBeginSerializer(serializers.Serializer[Any]):
                 {"password": [_("Your password is required to start this setup.")]}
             )
         return attrs
+
+
+class PasswordConfirmSerializer(serializers.Serializer[Any]):
+    """The caller's own password, asked again before a sensitive action."""
+
+    password = password_field()

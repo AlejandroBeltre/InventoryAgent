@@ -42,6 +42,14 @@ when it asks for item and supplier, a new part has no row to lock, and item or s
 deactivation holds one row, so no cycle forms. These locks are taken after any user or token
 lock (a catalog request holds neither).
 
+MEMBERSHIP ROWS (S2-26) come BEFORE the user row: an administrator's MFA link or reset locks the
+membership rows (`services._lock`, ordered by pk) to authorise the action, then `lock_user` on the
+member. Never lock a membership row after a user row.
+
+STEP-UP (S2-26 review F2): `MfaStepUpView` locks the credential (`check_code`) and then stamps a
+token row, so it too calls `lock_user` first; without it, it deadlocks against `mfa.admin_reset`
+(user, tokens, credential). Any code that locks both a credential and a token row does the same.
+
 Rules for new code: never UPDATE the user row after taking credential, recovery-code, challenge
 or token row locks without having called `lock_user` first (tests/test_lock_order.py flags it
 within one function); never write `User.objects.select_for_update()` without `no_key=True`
