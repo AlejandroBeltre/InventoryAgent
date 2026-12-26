@@ -102,12 +102,12 @@ describe("shell", () => {
     await u.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
     const items = screen.getAllByRole("menuitem");
-    expect(items.map(visibleText)).toEqual([copy("en", "user.change_password"), copy("en", "user.logout")]);
+    expect(items.map(visibleText)).toEqual([copy("en", "security.title"), copy("en", "user.change_password"), copy("en", "user.logout")]);
     expect(items[0]).toHaveFocus();
     expect(screen.getByRole("menu")).toHaveTextContent("Signed in as maria.perez@costanorte.example");
     await u.keyboard("{ArrowDown}");
     expect(items[1]).toHaveFocus();
-    await u.keyboard("{ArrowDown}");
+    await u.keyboard("{ArrowDown}{ArrowDown}");
     expect(items[0]).toHaveFocus();
     await u.keyboard("{Escape}");
     expect(button).toHaveAttribute("aria-expanded", "false");
