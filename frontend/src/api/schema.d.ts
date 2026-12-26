@@ -68,7 +68,9 @@ export interface paths {
          * @description Start enrolment: a new PENDING secret and its otpauth:// URI (the SPA draws the QR code).
          *
          *     Callable with an access token (the password is asked again) or with the enrolment
-         *     challenge from a login that policy stopped (`Authorization: Bearer <challenge>`).
+         *     challenge from a login that policy stopped (`Authorization: Bearer <challenge>`). When
+         *     policy requires MFA, `enrolment_link` must hold the token of the one-time link from an
+         *     administrator.
          */
         post: operations["auth_mfa_enroll_begin_create"];
         delete?: never;
@@ -110,6 +112,46 @@ export interface paths {
         put?: never;
         /** @description Replace the recovery codes (the old set stops working). Needs a fresh MFA proof. */
         post: operations["auth_mfa_recovery_codes_regenerate_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/mfa/replace/begin/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Start moving to a new authenticator. The current one keeps working until the new one is
+         *     confirmed. Needs a fresh MFA proof (a recovery code counts) and the password again.
+         */
+        post: operations["auth_mfa_replace_begin_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/mfa/replace/confirm/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Switch to the new authenticator with a code from it. Returns new recovery codes ONCE and
+         *     ends every other session of the user.
+         */
+        post: operations["auth_mfa_replace_confirm_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -307,6 +349,46 @@ export interface paths {
         get: operations["locations_list"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/members/{membership_id}/mfa/enrolment-link/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Issue a one-time MFA enrolment link for a member who has no MFA. It replaces any earlier
+         *     link. Returned once; only its hash is stored.
+         */
+        post: operations["members_mfa_enrolment_link_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/members/{membership_id}/mfa/reset/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Remove a member's authenticator and recovery codes, end their sessions, and return the
+         *     one-time link they need to enrol again.
+         */
+        post: operations["members_mfa_reset_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -724,6 +806,7 @@ export interface components {
         MfaDisableResponseStatusEnum: "disabled";
         MfaEnrolBeginRequest: {
             password?: string;
+            enrolment_link?: string;
         };
         MfaEnrolBeginResponse: {
             status: components["schemas"]["MfaEnrolBeginResponseStatusEnum"];
@@ -732,6 +815,8 @@ export interface components {
             /** @description otpauth:// URI for the QR code. */
             otpauth_uri: string;
             issuer: string;
+            /** @description Replacing an authenticator only: seconds left to confirm the new one. */
+            expires_in?: number;
         };
         /**
          * @description * `pending` - pending
@@ -759,9 +844,32 @@ export interface components {
          * @enum {string}
          */
         MfaEnrolConfirmResponseStatusEnum: "enabled";
+        /** @description The one-time link, shown once. Hand it to the member over a trusted channel. */
+        MfaEnrolmentLink: {
+            status: components["schemas"]["MfaEnrolmentLinkStatusEnum"];
+            /** @description The token is in the URL fragment. */
+            enrolment_url: string;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        /**
+         * @description * `issued` - issued
+         * @enum {string}
+         */
+        MfaEnrolmentLinkStatusEnum: "issued";
         MfaRecoveryCodes: {
             recovery_codes: string[];
         };
+        MfaReplaceConfirmResponse: {
+            status: components["schemas"]["MfaReplaceConfirmResponseStatusEnum"];
+            /** @description A new set, shown once; the old set is dead. */
+            recovery_codes: string[];
+        };
+        /**
+         * @description * `replaced` - replaced
+         * @enum {string}
+         */
+        MfaReplaceConfirmResponseStatusEnum: "replaced";
         MfaStatus: {
             enabled: boolean;
             enrolment_pending: boolean;
@@ -934,6 +1042,10 @@ export interface components {
             current_password: string;
             new_password: string;
         };
+        /** @description The caller's own password, asked again before a sensitive action. */
+        PasswordConfirmRequest: {
+            password: string;
+        };
         PasswordResetAccepted: {
             status: components["schemas"]["PasswordResetAcceptedStatusEnum"];
         };
@@ -1077,11 +1189,13 @@ export interface components {
          */
         ReasonEnum: "damage" | "loss" | "found" | "correction" | "other";
         /**
-         * @description * `role` - role
+         * @description * `role_approver` - role_approver
+         *     * `role_admin` - role_admin
          *     * `tenant_setting` - tenant_setting
+         *     * `admin_reset` - admin_reset
          * @enum {string}
          */
-        RequiredReasonEnum: "role" | "tenant_setting";
+        RequiredReasonEnum: "role_approver" | "role_admin" | "tenant_setting" | "admin_reset";
         /**
          * @description * `admin` - admin
          *     * `buyer` - buyer
@@ -1469,7 +1583,7 @@ export interface operations {
                     "application/json": components["schemas"]["MfaEnrolBeginResponse"];
                 };
             };
-            /** @description invalid_request (password required with an access token) or current_password_incorrect. */
+            /** @description invalid_request (password required with an access token), current_password_incorrect or mfa_enrolment_link_invalid (unknown, used, replaced or expired). */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1479,7 +1593,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            403: components["responses"]["Forbidden"];
+            /** @description mfa_enrolment_link_required or no_active_tenant. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description mfa_already_enabled. */
             409: {
                 headers: {
@@ -1521,7 +1643,7 @@ export interface operations {
                     "application/json": components["schemas"]["MfaEnrolConfirmResponse"];
                 };
             };
-            /** @description invalid_request or invalid_mfa_code. */
+            /** @description invalid_request, invalid_mfa_code or mfa_enrolment_link_invalid. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -1539,7 +1661,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            403: components["responses"]["Forbidden"];
+            /** @description mfa_enrolment_link_required or no_active_tenant. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description mfa_already_enabled or mfa_no_pending_enrolment. */
             409: {
                 headers: {
@@ -1589,6 +1719,118 @@ export interface operations {
             };
             /** @description mfa_not_enabled. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    auth_mfa_replace_begin_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordConfirmRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaEnrolBeginResponse"];
+                };
+            };
+            /** @description invalid_request or current_password_incorrect. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description step_up_required or no_active_tenant. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description mfa_not_enabled. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description rate_limited or account_locked. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    auth_mfa_replace_confirm_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaEnrolConfirmRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaReplaceConfirmResponse"];
+                };
+            };
+            /** @description invalid_request or invalid_mfa_code. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description mfa_not_enabled or mfa_no_pending_replacement. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description rate_limited or account_locked. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1760,7 +2002,15 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            401: components["responses"]["Unauthorized"];
+            /** @description mfa_required_relogin (MFA became required since this sign-in), token_invalid or token_expired. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description step_up_required (users with MFA need a fresh MFA proof). */
             403: {
                 headers: {
@@ -2132,6 +2382,148 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    members_mfa_enrolment_link_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordConfirmRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaEnrolmentLink"];
+                };
+            };
+            /** @description invalid_request or current_password_incorrect. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied, step_up_required, self_change_refused or no_active_tenant. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description member_not_found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description mfa_already_enabled, member_inactive or conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description account_locked. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    members_mfa_reset_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                membership_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordConfirmRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaEnrolmentLink"];
+                };
+            };
+            /** @description invalid_request or current_password_incorrect. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied, step_up_required, self_change_refused or no_active_tenant. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description member_not_found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description mfa_not_enabled, member_inactive or conflict. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description account_locked. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     purchases_list: {

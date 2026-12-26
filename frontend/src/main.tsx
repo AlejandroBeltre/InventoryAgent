@@ -1,3 +1,4 @@
+import "./mfa/linkToken"; // first: takes the one-time token out of the address bar
 import "material-symbols/outlined.css";
 import "./theme/tokens.css";
 import "./theme/app.css";

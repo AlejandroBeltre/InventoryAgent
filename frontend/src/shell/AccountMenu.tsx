@@ -104,6 +104,17 @@ export function AccountMenu(): React.JSX.Element {
           role="menuitem"
           onClick={() => {
             close(false);
+            void navigate("/account/security");
+          }}
+        >
+          <Icon name="shield_lock" />
+          {t("security.title")}
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            close(false);
             void navigate("/change-password");
           }}
         >
