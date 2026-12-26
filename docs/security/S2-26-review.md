@@ -225,3 +225,31 @@ No code change. Two conditions for the human who merges:
 ## Status
 
 APPROVED at `415fa96`. The human then reviews the PR line by line and merges it (Security-critical).
+
+---
+
+# Re-review 2: head `5012130` (2026-12-26)
+
+- Reviewed: `git show 5012130 -- backend` only (the R1 fix). I read the code and ran no tests. As reported by the coordinator: the whole suite ran on PostgreSQL 16 and only one test failed, on its old expectation; it was updated and its file re-run. CI must be green on this commit.
+
+## Verdict: APPROVED. R1 is closed.
+
+- **Password change.** The check runs in the transaction, under the user lock, after the live-login check and before the password is written. A caller without a proof gets 401 `mfa_required_relogin` when MFA is now required, and nothing changes. A user with MFA enabled still needs a fresh proof first, so `has_mfa` does not open a way around it.
+- **Role granted.** A member without MFA who becomes an approver or admin loses every session in the same transaction. A member whose authenticator came from a link of this tenant keeps theirs, which is correct. A self-made authenticator is still reset.
+- **Lock order.** Membership, user, tokens: unchanged. A password change or refresh racing the promotion either commits first and is revoked, or sees the revocation and is refused.
+- **`REVOKED_BY_ROLE`.** It belongs with the deliberate MFA revocations. Only a token that was never rotated gets `token_revoked`; replay of a rotated token still raises the reuse alarm.
+
+**Changed test: not a weakening.** In `test_a_secret_started_without_a_link_cannot_be_confirmed_after_a_promotion`, the old session now stops at authentication (401), which is earlier and stricter than the 403. The link rule itself is still asserted through a new login, for both confirm and begin, and the test still ends by checking that MFA is not enabled. The removed `test_a_setup_begun_before_a_promotion_cannot_be_confirmed_after_it` covered the same case for a buyer, so no coverage is lost.
+
+**Remaining exposure (Info, accepted).** A login whose policy check ran just before the promotion can still be issued a token just after it. That token lasts at most 10 minutes, cannot be refreshed or renewed by a password change, and passes no `FreshMfa` check. This is the residual already accepted in S2-20. Turning on `require_mfa_for_all` also leaves current access tokens valid for up to 10 minutes.
+
+## Required before merge
+
+No code change. The two conditions from re-review 1 still stand:
+
+- CI is green on the final commit.
+- The owner confirms the F1 rule and the MFA requirement for admins, and both are recorded in the backlog.
+
+## Status
+
+APPROVED at `5012130`. The human line-by-line review for Security-critical PRs still applies.
