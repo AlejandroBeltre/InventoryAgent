@@ -10,6 +10,7 @@ languages.
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, timedelta
 from typing import Any
 
@@ -19,6 +20,7 @@ from audit.models import AuditEvent
 from catalog.models import Item, Location, SupplierPart
 from catalog.views import CatalogViewSet
 from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from history.serializers import StockRecordSerializer
@@ -54,6 +56,14 @@ DATE_FIELD = {
     "stockrecord": "as_of_date",
     "stockadjustment": "date",
     "stockoutperiod": "start_date",
+}
+# The (tenant, date, id) index behind each list (S2-23).
+DATE_INDEX = {
+    "sale": "sale_date_idx",
+    "purchase": "purchase_date_idx",
+    "stockrecord": "stockrecord_date_idx",
+    "stockadjustment": "stockadjustment_date_idx",
+    "stockoutperiod": "stockout_start_date_idx",
 }
 
 
@@ -1172,6 +1182,37 @@ def test_order_is_date_then_id_and_stable_across_pages(world: World, kind: str) 
     assert [r["id"] for r in paged] == [r["id"] for r in rows][: len(paged)]
     desc = body(c.get(url(kind), {"ordering": f"-{field}"}))["results"]
     assert [r[field] for r in desc] == sorted((r[field] for r in desc), reverse=True)
+
+
+@pytest.mark.skipif(
+    connection.vendor != "postgresql", reason="Reads a PostgreSQL query plan; runs in CI."
+)
+@pytest.mark.parametrize("sign", ["", "-"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_date_range_list_reads_its_page_from_the_date_index(
+    world: World, kind: str, sign: str
+) -> None:
+    """S2-23. The table is tiny here, so sequential scans and sorts are priced out: the planner
+    then avoids both only if an index matches the tenant filter and the (date, id) order."""
+    create(kind, world.a)
+    params = {"date_from": day(300), "date_to": day(1), "ordering": f"{sign}{DATE_FIELD[kind]}"}
+    with CaptureQueriesContext(connection) as captured:
+        response = client(world.a).get(url(kind), params)
+    assert body(response)["count"] >= 1
+    table = MODELS[kind]._meta.db_table
+    (page_sql,) = [
+        q["sql"]
+        for q in captured
+        if f'FROM "{table}"' in q["sql"] and "ORDER BY" in q["sql"] and "LIMIT" in q["sql"]
+    ]
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL enable_seqscan = off")
+        cursor.execute("SET LOCAL enable_sort = off")
+        cursor.execute(f"EXPLAIN {page_sql}")
+        plan = "\n".join(line for (line,) in cursor.fetchall())
+    assert DATE_INDEX[kind] in plan, plan
+    # "Incremental Sort" (ids within one date, for a descending list) is fine; a full sort is not.
+    assert not re.search(r"(?<!Incremental )Sort  \(", plan), plan
 
 
 @pytest.mark.parametrize("kind", KINDS)
