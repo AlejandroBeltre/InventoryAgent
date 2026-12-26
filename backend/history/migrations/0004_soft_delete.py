@@ -11,7 +11,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("catalog", "0006_soft_delete"),
-        ("history", "0002_decimal_quantities"),
+        ("history", "0003_date_list_indexes"),
         ("tenants", "0002_mfa"),
     ]
 
