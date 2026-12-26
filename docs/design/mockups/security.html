@@ -14,7 +14,7 @@
 <script>
 (function () {
   var t = A.t, L = A.L, S = A.S;
-  var VIEWS = ['enabled', 'enabled_required', 'enabled_after_reset', 'recovery_low', 'not_enabled', 'pending'];
+  var VIEWS = ['enabled', 'enabled_required', 'recovery_low', 'not_enabled', 'pending'];
   var view = (location.hash || '#enabled').slice(1); if (VIEWS.indexOf(view) < 0) view = 'enabled';
   var CODES = ['M4QX-7TZA-2HRB-9NWC', 'D6LF-3VSE-K5YP-8GJU', 'Z2BN-W9CQ-4MTH-7XRA', 'S5KE-J8UD-6PLV-3QFY', 'R7WA-C2ZT-9GNB-5HMX', 'V3PH-Q6FX-8DKL-2SJE', 'C9TY-B4RN-5WUA-7ZQM', 'X8GD-L3HJ-2EVS-6KPF', 'N2UM-F5AQ-7YCB-4TDR', 'J6SZ-E9XW-3RKH-8LNG'];
   var showCodes = false;
@@ -23,10 +23,10 @@
   function remaining() { return view === 'recovery_low' ? 2 : 8; }
   function required() { return view === 'enabled_required' || (view === 'recovery_low' && S.role === 'approver'); }
   function render() {
-    var on = view === 'enabled' || view === 'enabled_after_reset' || view === 'enabled_required' || view === 'recovery_low', req = view === 'enabled_required' || view === 'enabled_after_reset' || ((S.role === 'approver' || S.role === 'admin') && on);
+    var on = view === 'enabled' || view === 'enabled_required' || view === 'recovery_low', req = view === 'enabled_required' || ((S.role === 'approver' || S.role === 'admin') && on);
     var pill = on ? A.pill('success', t('security.status_on')) : view === 'pending' ? A.pill('warning', t('security.status_pending')) : A.pill('neutral', t('security.status_off'));
     var out = '<h1>' + t('security.title') + '</h1><section class="card" aria-labelledby="mfa-h"><h2 id="mfa-h">' + t('security.mfa_title') + ' ' + pill + '</h2>';
-    if (req) out += A.banner('info', t('security.required'), t('security.required_reason.' + (view === 'enabled_after_reset' ? 'admin_reset' : S.role === 'approver' ? 'role_approver' : S.role === 'admin' ? 'role_admin' : 'tenant_setting')), { role: 'status' });
+    if (req) out += A.banner('info', t('security.required'), t('security.required_reason.' + (S.role === 'approver' ? 'role_approver' : S.role === 'admin' ? 'role_admin' : 'tenant_setting')), { role: 'status' });
     if (on) {
       out += '<p>' + t('mfa.remaining_recovery', { count: remaining() }) + '</p>';
       if (remaining() <= 3) out += A.banner('warning', '', t('security.recovery_low', { count: remaining() }), { role: 'status' });
