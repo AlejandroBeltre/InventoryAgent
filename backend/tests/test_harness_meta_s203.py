@@ -124,6 +124,21 @@ def test_s2_32_a_page_size_param_the_view_does_not_read_is_flagged(
         run_member_scenarios(wrong, world, world.a, world.b)
 
 
+def test_s2_32_a_page_size_ignored_when_a_page_is_named_is_flagged(
+    paged: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The boundary requests name a page, so the proof must too (S2-32 review finding 1)."""
+    original = testapi.WidgetPagination.get_page_size
+
+    def only_without_page(self: Any, request: Any) -> Any:
+        return self.page_size if "page" in request.query_params else original(self, request)
+
+    monkeypatch.setattr(testapi.WidgetPagination, "get_page_size", only_without_page)
+    endpoint = paged_widget_endpoint("boundary-widget", "list")
+    with pytest.raises(AssertionError, match="does not read the declared page_size_param"):
+        _differential(world, endpoint)
+
+
 def test_s2_32_one_row_cannot_prove_the_page_size_param(paged: None, world: World) -> None:
     endpoint = paged_widget_endpoint("paged-widget", "list")
     victim_obj = s.seed(endpoint, world.b.tenant)
