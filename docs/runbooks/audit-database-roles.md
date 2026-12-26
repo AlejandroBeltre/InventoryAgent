@@ -84,7 +84,8 @@ app role only.
 ## Rollback
 
 - If the check fails at start or in the migrate service, do not promote the release.
-  Redeploy the previous image.
+  Redeploy the previous image (never one older than S2-22 while deleted
+  records exist: see `support-deletion.md`).
 - If the grants were applied wrongly, as OWNER revoke at once:
   `REVOKE UPDATE, DELETE, TRUNCATE ON audit_auditevent FROM <app role>;` (repeat for every
   append-only table), then re-run the grants script.
