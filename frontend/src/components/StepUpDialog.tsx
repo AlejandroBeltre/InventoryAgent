@@ -22,6 +22,14 @@ export function StepUpDialog({ onVerified, onClose }: { onVerified: () => void; 
   const [busy, setBusy] = useState(false);
   const failure = useFailure();
   const { error, blocked, version } = failure;
+  /** False once the dialog is gone: a late answer must not run an action the member cancelled. */
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   const inputRef = useRef<HTMLInputElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
   // The validity window comes from the API and is never assumed.
@@ -47,8 +55,13 @@ export function StepUpDialog({ onVerified, onClose }: { onVerified: () => void; 
     setBusy(true);
     try {
       await stepUp(code);
-      onVerified();
+      if (open.current) {
+        onVerified();
+      }
     } catch (problem) {
+      if (!open.current) {
+        return;
+      }
       setCode("");
       if (isApiError(problem) && (problem.code === "invalid_mfa_code" || problem.code === "invalid_request")) {
         setFieldError([t("err.invalid_mfa_code"), t("mfa.clock_hint")]);
@@ -57,12 +70,19 @@ export function StepUpDialog({ onVerified, onClose }: { onVerified: () => void; 
         failure.set(problem);
       }
     } finally {
-      setBusy(false);
+      if (open.current) {
+        setBusy(false);
+      }
     }
   };
 
+  const close = (): void => {
+    open.current = false;
+    onClose();
+  };
+
   return (
-    <Dialog titleId="stepup-title" initialFocusId="stepup-code" alert onClose={onClose}>
+    <Dialog titleId="stepup-title" initialFocusId="stepup-code" alert onClose={close}>
       <h2 id="stepup-title">{t("stepup.title")}</h2>
       {status.data === null ? null : <p>{t("stepup.body", { minutes: status.data.step_up.max_age_minutes })}</p>}
       {error === null ? null : (
@@ -95,7 +115,7 @@ export function StepUpDialog({ onVerified, onClose }: { onVerified: () => void; 
           <button type="submit" className="btn btn-primary" aria-disabled={busy || blocked ? true : undefined}>
             {t("stepup.submit")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" onClick={close}>
             {t("common.cancel")}
           </button>
         </div>
