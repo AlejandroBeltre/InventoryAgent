@@ -919,7 +919,8 @@ paths:
   /api/imports/{id}/cancel/:
     post:
       operationId: imports_cancel_create
-      description: Drop an import that was not committed, and its file.
+      description: Drop an import that was not committed, or a failed one that could
+        be retried.
       parameters:
       - in: path
         name: id
