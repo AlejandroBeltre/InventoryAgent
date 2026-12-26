@@ -176,7 +176,12 @@ def test_f3_bad_payload_cannot_make_create_checks_vacuous(api: None, world: Worl
     registry, _ = build_registry()
     good = next(e for e in registry.endpoints if e.url_name == "widget-list")
     empty = Endpoint(
-        url_name=good.url_name, kind="list", model=good.model, seed=good.seed, marker=good.marker
+        url_name=good.url_name,
+        kind="list",
+        model=good.model,
+        seed=good.seed,
+        marker=good.marker,
+        unpaginated_reason=good.unpaginated_reason,
     )  # default payload {} -> serializer answers 400
     with pytest.raises(AssertionError, match="own-tenant create expected 201, got 400"):
         run_member_scenarios(empty, world, world.a, world.b)

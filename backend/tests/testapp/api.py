@@ -188,6 +188,30 @@ class BoundaryLeakWidgetViewSet(PagedWidgetViewSet):
         return response
 
 
+class BoundaryAtLeastLeakWidgetViewSet(PagedWidgetViewSet):
+    """Deliberately broken like BoundaryLeakWidgetViewSet, but with `>=`: the flag moves only when
+    the all-tenant total goes from one short of the page size to exactly full. Page size T misses
+    it (already full before the extra row); only page size T+1 sees it (S2-03 review H3)."""
+
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        response: Response = super().list(request, *args, **kwargs)
+        size = self.paginator.get_page_size(request)  # type: ignore[union-attr]
+        response["X-Full"] = str(Widget.objects.all_tenants().count() >= size)
+        return response
+
+
+class CountedNotListedWidgetViewSet(PagedWidgetViewSet):
+    """Deliberately broken: `count` includes the caller's rows whose name starts with `hidden-`
+    but `results` leaves them out (S2-03 review H4)."""
+
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        response: Response = super().list(request, *args, **kwargs)
+        response.data["results"] = [
+            row for row in response.data["results"] if not row["name"].startswith("hidden-")
+        ]
+        return response
+
+
 class FilteredWidgetViewSet(PagedWidgetViewSet):
     """Correct, but its list hides rows whose name starts with `hidden-`."""
 
