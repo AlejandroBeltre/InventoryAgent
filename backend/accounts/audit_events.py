@@ -43,6 +43,12 @@ TENANT_ROUTED = frozenset(
         "mfa.recovery_code_used",
         "mfa.recovery_codes_regenerated",
         "mfa.disabled",
+        "mfa.enrolment_link_issued",  # S2-26
+        "mfa.replace_started",
+        "mfa.replaced",
+        "mfa.replace_failed",
+        "mfa.admin_reset",
+        "mfa.admin_action_refused",
         "mfa.step_up_succeeded",
         "mfa.step_up_failed",
     }

@@ -111,7 +111,9 @@ paths:
         Start enrolment: a new PENDING secret and its otpauth:// URI (the SPA draws the QR code).
 
         Callable with an access token (the password is asked again) or with the enrolment
-        challenge from a login that policy stopped (`Authorization: Bearer <challenge>`).
+        challenge from a login that policy stopped (`Authorization: Bearer <challenge>`). When
+        policy requires MFA, `enrolment_link` must hold the token of the one-time link from an
+        administrator.
       tags:
       - auth
       requestBody:
@@ -133,12 +135,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: invalid_request (password required with an access token) or
-            current_password_incorrect.
+          description: invalid_request (password required with an access token), current_password_incorrect
+            or mfa_enrolment_link_invalid (unknown, used, replaced or expired).
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: mfa_enrolment_link_required or no_active_tenant.
         '409':
           content:
             application/json:
@@ -181,7 +187,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: invalid_request or invalid_mfa_code.
+          description: invalid_request, invalid_mfa_code or mfa_enrolment_link_invalid.
         '401':
           content:
             application/json:
@@ -189,7 +195,11 @@ paths:
                 $ref: '#/components/schemas/Error'
           description: token_invalid, token_expired, or an expired or invalid challenge.
         '403':
-          $ref: '#/components/responses/Forbidden'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: mfa_enrolment_link_required or no_active_tenant.
         '409':
           content:
             application/json:
@@ -232,6 +242,100 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: mfa_not_enabled.
+  /api/auth/mfa/replace/begin/:
+    post:
+      operationId: auth_mfa_replace_begin_create
+      description: |-
+        Start moving to a new authenticator. The current one keeps working until the new one is
+        confirmed. Needs a fresh MFA proof (a recovery code counts) and the password again.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordConfirmRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaEnrolBeginResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: invalid_request or current_password_incorrect.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: step_up_required or no_active_tenant.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: mfa_not_enabled.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: rate_limited or account_locked.
+  /api/auth/mfa/replace/confirm/:
+    post:
+      operationId: auth_mfa_replace_confirm_create
+      description: |-
+        Switch to the new authenticator with a code from it. Returns new recovery codes ONCE and
+        ends every other session of the user.
+      tags:
+      - auth
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MfaEnrolConfirmRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaReplaceConfirmResponse'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: invalid_request or invalid_mfa_code.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: mfa_not_enabled or mfa_no_pending_replacement.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: rate_limited or account_locked.
   /api/auth/mfa/status/:
     get:
       operationId: auth_mfa_status_retrieve
@@ -829,6 +933,130 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/members/{membership_id}/mfa/enrolment-link/:
+    post:
+      operationId: members_mfa_enrolment_link_create
+      description: |-
+        Issue a one-time MFA enrolment link for a member who has no MFA. It replaces any earlier
+        link. Returned once; only its hash is stored.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - members
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordConfirmRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaEnrolmentLink'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: invalid_request or current_password_incorrect.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: permission_denied, step_up_required, self_change_refused or
+            no_active_tenant.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: member_not_found.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: mfa_already_enabled, member_inactive or conflict.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: account_locked.
+  /api/members/{membership_id}/mfa/reset/:
+    post:
+      operationId: members_mfa_reset_create
+      description: |-
+        Remove a member's authenticator and recovery codes, end their sessions, and return the
+        one-time link they need to enrol again.
+      parameters:
+      - in: path
+        name: membership_id
+        schema:
+          type: integer
+        required: true
+      tags:
+      - members
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PasswordConfirmRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MfaEnrolmentLink'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: invalid_request or current_password_incorrect.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: permission_denied, step_up_required, self_change_refused or
+            no_active_tenant.
+        '404':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: member_not_found.
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: mfa_not_enabled, member_inactive or conflict.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: account_locked.
   /api/purchases/:
     get:
       operationId: purchases_list
@@ -2640,6 +2868,11 @@ components:
           writeOnly: true
           minLength: 1
           maxLength: 1024
+        enrolment_link:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 128
     MfaEnrolBeginResponse:
       type: object
       properties:
@@ -2701,6 +2934,28 @@ components:
       - enabled
       type: string
       description: '* `enabled` - enabled'
+    MfaEnrolmentLink:
+      type: object
+      description: The one-time link, shown once. Hand it to the member over a trusted
+        channel.
+      properties:
+        status:
+          $ref: '#/components/schemas/MfaEnrolmentLinkStatusEnum'
+        enrolment_url:
+          type: string
+          description: The token is in the URL fragment.
+        expires_at:
+          type: string
+          format: date-time
+      required:
+      - enrolment_url
+      - expires_at
+      - status
+    MfaEnrolmentLinkStatusEnum:
+      enum:
+      - issued
+      type: string
+      description: '* `issued` - issued'
     MfaRecoveryCodes:
       type: object
       properties:
@@ -2710,6 +2965,24 @@ components:
             type: string
       required:
       - recovery_codes
+    MfaReplaceConfirmResponse:
+      type: object
+      properties:
+        status:
+          $ref: '#/components/schemas/MfaReplaceConfirmResponseStatusEnum'
+        recovery_codes:
+          type: array
+          items:
+            type: string
+          description: A new set, shown once; the old set is dead.
+      required:
+      - recovery_codes
+      - status
+    MfaReplaceConfirmResponseStatusEnum:
+      enum:
+      - replaced
+      type: string
+      description: '* `replaced` - replaced'
     MfaStatus:
       type: object
       properties:
@@ -3026,6 +3299,17 @@ components:
       required:
       - current_password
       - new_password
+    PasswordConfirmRequest:
+      type: object
+      description: The caller's own password, asked again before a sensitive action.
+      properties:
+        password:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 1024
+      required:
+      - password
     PasswordResetAccepted:
       type: object
       properties:
@@ -3380,10 +3664,12 @@ components:
       enum:
       - role
       - tenant_setting
+      - admin_reset
       type: string
       description: |-
         * `role` - role
         * `tenant_setting` - tenant_setting
+        * `admin_reset` - admin_reset
     RoleEnum:
       enum:
       - admin

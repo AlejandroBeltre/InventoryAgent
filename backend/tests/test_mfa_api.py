@@ -24,7 +24,15 @@ from tenants.context import tenant_context
 from tests.auth_helpers import bearer, login, platform_events, post, refresh, tenant_events
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
-from tests.mfa_helpers import authed, code_for, enable_mfa, login_with_mfa, mfa_post, verify
+from tests.mfa_helpers import (
+    authed,
+    begin_with_link,
+    code_for,
+    enable_mfa,
+    login_with_mfa,
+    mfa_post,
+    verify,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -267,6 +275,8 @@ def test_a_challenge_token_is_refused_by_every_ordinary_endpoint(world: World) -
         "accounts:mfa-step-up",
         "accounts:mfa-disable",
         "accounts:mfa-recovery-regenerate",
+        "accounts:mfa-replace-begin",
+        "accounts:mfa-replace-confirm",
     }
     checked = set()
     for token in (verify_challenge, approver_challenge):
@@ -288,8 +298,9 @@ def test_the_verify_challenge_cannot_enrol_but_the_enrol_challenge_can(world: Wo
     verify_challenge = login(buyer.email).json()["challenge"]
     for name in ("mfa-enroll-begin", "mfa-enroll-confirm"):
         assert mfa_post(bearer(verify_challenge), name, {"code": "123456"}).status_code == 401
-    enrol_challenge = login(world.a.users["approver"].email).json()["challenge"]
-    assert mfa_post(bearer(enrol_challenge), "mfa-enroll-begin").status_code == 200
+    approver = world.a.users["approver"]
+    enrol_challenge = login(approver.email).json()["challenge"]
+    assert begin_with_link(bearer(enrol_challenge), approver).status_code == 200
 
 
 def test_the_enrol_challenge_reaches_only_the_two_enrolment_endpoints(world: World) -> None:
@@ -505,7 +516,7 @@ def test_forced_enrolment_completes_the_login_and_returns_the_codes(
     assert "access_token" not in body and not first.cookies
     assert [e.payload for e in _events(world, "mfa.challenge_issued")] == [{"purpose": "enroll"}]
     challenge = bearer(body["challenge"])
-    begun = mfa_post(challenge, "mfa-enroll-begin")  # no password: it was just verified
+    begun = begin_with_link(challenge, approver)  # no password: it was just verified
     assert begun.status_code == 200
     secret = begun.json()["secret"]
     assert not RefreshTokenRecord.objects.filter(user=approver).exists()  # still no session
@@ -532,7 +543,7 @@ def test_forced_enrolment_completes_the_login_and_returns_the_codes(
 def test_a_wrong_code_at_forced_enrolment_counts_toward_the_lockout(world: World) -> None:
     approver = world.a.users["approver"]
     challenge = bearer(login(approver.email).json()["challenge"])
-    secret = mfa_post(challenge, "mfa-enroll-begin").json()["secret"]
+    secret = begin_with_link(challenge, approver).json()["secret"]
     last = None
     for _ in range(8):
         last = mfa_post(challenge, "mfa-enroll-confirm", {"code": _wrong_for(secret)})
@@ -718,6 +729,8 @@ def test_mfa_endpoints_refuse_anonymous_callers_and_tenantless_users(world: Worl
         "mfa-recovery-regenerate",
         "mfa-enroll-begin",
         "mfa-enroll-confirm",
+        "mfa-replace-begin",
+        "mfa-replace-confirm",
     )
     for name in names:
         assert post(APIClient(), name).status_code in (401, 403), name

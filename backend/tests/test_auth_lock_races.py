@@ -28,8 +28,16 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from accounts import mfa, tokens
-from accounts.models import MfaChallenge, MfaCredential, MfaRecoveryCode, RefreshTokenRecord, User
+from accounts import mfa, services, tokens
+from accounts._write_guard import service_writes
+from accounts.models import (
+    Membership,
+    MfaChallenge,
+    MfaCredential,
+    MfaRecoveryCode,
+    RefreshTokenRecord,
+    User,
+)
 from django.contrib.auth.tokens import default_token_generator
 from django.db import close_old_connections, connection
 from django.urls import reverse
@@ -37,12 +45,13 @@ from django.utils import timezone
 from django.utils.encoding import force_bytes
 from django.utils.http import urlsafe_base64_encode
 from rest_framework.test import APIClient
+from tenants.context import tenant_context
 from tenants.models import Tenant
 
 from tests.auth_helpers import REFRESH_HEADER, bearer, login
 from tests.harness.world import PASSWORD
 from tests.membership_helpers import member
-from tests.mfa_helpers import code_for, enable_mfa
+from tests.mfa_helpers import code_for, enable_mfa, link_token
 
 IS_POSTGRES = connection.vendor == "postgresql"
 requires_postgres = pytest.mark.skipif(
@@ -415,4 +424,107 @@ def test_verify_versus_verify_of_the_same_code_has_one_winner(
         _verify_outcome(next(r for r in results if r.status_code != 200))
 
     for _ in range(ITERATIONS):
+        once()
+
+
+# ---- S2-26: replacing the authenticator and the administrator's reset -----------
+
+
+def _link_begin(user: User) -> tuple[APIClient, str]:
+    """An approver-style enrolment waiting for its code: (challenge client, secret)."""
+    challenge, _seconds = mfa.issue_challenge(user, MfaChallenge.ENROLL)
+    return bearer(challenge), mfa.begin_enrolment(user, link_token(user)).secret
+
+
+@requires_postgres
+def test_replacement_confirm_versus_refresh(
+    transactional_audit_db: None, slow_insert: None
+) -> None:
+    def once() -> None:
+        user = _user()
+        enable_mfa(user)
+        mine, other = _session(user, proof=True), _session(user, proof=True)
+        secret = mfa.begin_replacement(user).secret
+        results = _race(
+            lambda: bearer(mine.access).post(
+                reverse("accounts:mfa-replace-confirm"),
+                {"code": code_for(secret)},
+                format="json",
+                REMOTE_ADDR=_ip(),
+            ),
+            lambda: _refresh(other.refresh),
+        )
+        _no_raw_errors(results)
+        replaced, refreshed = results
+        assert replaced.status_code == 200, replaced.json()
+        _check_refresh_after_enrol(refreshed)
+        live = RefreshTokenRecord.objects.filter(user=user, revoked_at__isnull=True)
+        assert {r.family_id for r in live} == {mine.family_id}
+
+    for _ in range(10):
+        once()
+
+
+@requires_postgres
+def test_admin_reset_versus_refresh_leaves_no_session(
+    transactional_audit_db: None, slow_insert: None
+) -> None:
+    def once() -> None:
+        admin, user = _user(), _user()
+        with tenant_context(_tenant[0]), service_writes():
+            Membership.objects.filter(user=admin).update(role="admin")
+            target = Membership.objects.get(user=user).pk
+        enable_mfa(user)
+        session = _session(user, proof=True)
+
+        def reset() -> Any:
+            with tenant_context(_tenant[0]):
+                return services.reset_member_mfa(actor=admin, membership_id=target)
+
+        results = _race(reset, lambda: _refresh(session.refresh))
+        _no_raw_errors(results)
+        assert not MfaCredential.objects.filter(user=user).exists()
+        assert not RefreshTokenRecord.objects.filter(user=user, revoked_at__isnull=True).exists()
+
+    for _ in range(10):
+        once()
+
+
+@requires_postgres
+def test_admin_reset_or_new_link_versus_enrolment_confirm(transactional_audit_db: None) -> None:
+    """Whichever wins, the account never ends up enrolled through a link that was replaced."""
+
+    def once() -> None:
+        admin, user = _user(), _user()
+        with tenant_context(_tenant[0]), service_writes():
+            Membership.objects.filter(user=admin).update(role="admin")
+            Membership.objects.filter(user=user).update(role="approver")
+            target = Membership.objects.get(user=user).pk
+        client, secret = _link_begin(user)
+
+        def new_link() -> Any:
+            try:
+                with tenant_context(_tenant[0]):
+                    return services.issue_mfa_enrolment_link(actor=admin, membership_id=target)
+            except mfa.MfaAlreadyEnabled:
+                return "already_enabled"
+
+        results = _race(
+            new_link,
+            lambda: client.post(
+                reverse("accounts:mfa-enroll-confirm"),
+                {"code": code_for(secret)},
+                format="json",
+                REMOTE_ADDR=_ip(),
+            ),
+        )
+        _no_raw_errors(results)
+        issued, confirmed = results
+        if confirmed.status_code == 200:
+            assert issued == "already_enabled"
+        else:
+            assert _code(confirmed) == "mfa_enrolment_link_invalid"
+            assert not mfa.is_enabled(user)
+
+    for _ in range(10):
         once()
