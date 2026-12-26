@@ -12,3 +12,7 @@ class TenantMismatch(TenantError):
 
 class TenantScopingError(TenantError):
     """An operation that cannot be tenant-scoped safely was attempted."""
+
+
+class SoftDeleteViolation(Exception):
+    """A client record would be erased, or marked deleted or restored, outside support.services."""
