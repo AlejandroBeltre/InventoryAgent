@@ -228,3 +228,11 @@ details summary { cursor: pointer; padding: var(--sp-2) 0; font-weight: 600; }
 .codesform { margin-top: var(--sp-4); }
 .centerpage { grid-template-columns: minmax(0, 1fr); } /* a long error code or six boxes never widen a phone screen */
 .centerpage .code { overflow-wrap: anywhere; }
+
+/* Team verification (team.html) */
+.sidebar .navgroup { margin-top: var(--sp-5); }
+.rowactions .btn { white-space: nowrap; }
+.linkrow { display: flex; gap: var(--sp-2); }
+.linkrow .input { flex: 1; min-width: 0; }
+.sub { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--text-muted); }
+.effects { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); }

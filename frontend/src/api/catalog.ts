@@ -15,7 +15,7 @@ import type {
   Unit,
 } from "./types";
 
-type QueryOf<P extends keyof paths> = paths[P] extends { get: { parameters: { query?: infer Q } } } ? NonNullable<Q> : never;
+export type QueryOf<P extends keyof paths> = paths[P] extends { get: { parameters: { query?: infer Q } } } ? NonNullable<Q> : never;
 
 export type ItemQuery = QueryOf<"/api/items/">;
 export type SupplierQuery = QueryOf<"/api/suppliers/">;
@@ -26,7 +26,7 @@ const ITEMS = "/api/items/" satisfies keyof paths;
 const SUPPLIERS = "/api/suppliers/" satisfies keyof paths;
 const UNITS = "/api/units/" satisfies keyof paths;
 
-function withQuery(path: string, query: Record<string, string | number | boolean | readonly string[] | undefined>): string {
+export function withQuery(path: string, query: Record<string, string | number | boolean | readonly string[] | undefined>): string {
   const params = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) {
     if (value !== undefined) {
