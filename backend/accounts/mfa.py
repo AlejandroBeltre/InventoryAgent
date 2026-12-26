@@ -50,7 +50,21 @@ from datetime import datetime, timedelta
 from audit.services import record_platform_event
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Max, Q
+from django.db.models import (
+    BooleanField,
+    Case,
+    DateTimeField,
+    Exists,
+    ExpressionWrapper,
+    IntegerField,
+    Max,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+    Value,
+    When,
+)
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.request import Request
@@ -59,6 +73,7 @@ from . import enrolment_links, locking, mfa_crypto, tokens, totp
 from .audit_events import emit
 from .errors import AuthApiError
 from .models import (
+    Membership,
     MfaChallenge,
     MfaCredential,
     MfaEnrolmentLink,
@@ -75,6 +90,8 @@ _TOTP_SHAPE = re.compile(r"[0-9]{6}")
 _RECOVERY_SHAPE = re.compile(r"[A-Za-z2-7]{4}(?:-?[A-Za-z2-7]{4}){3}")
 # Approver includes the elevated approver (same role).
 MFA_ROLES = frozenset({Role.APPROVER.value, Role.ADMIN.value})
+STATE_ON, STATE_PENDING, STATE_OFF = "on", "pending", "off"
+STATES = (STATE_ON, STATE_PENDING, STATE_OFF)
 _PURGE_BATCH = 100
 _PURGE_AFTER = timedelta(days=1)
 
@@ -151,6 +168,54 @@ def policy_for(user: User) -> Policy:
     if user.mfa_reset_pending:  # also without an active membership: a reset never fails open
         return Policy(True, "admin_reset")
     return Policy(False, None)
+
+
+def annotate_members(members: QuerySet[Membership]) -> QuerySet[Membership]:
+    """Add each member's MFA state to a (tenant-scoped) membership queryset, for the member list.
+
+    `mfa_required` is `policy_for` written as SQL, so the list can filter on it and needs no query
+    per row; tests/test_member_list.py checks that the two agree. Adds `active` (user and
+    membership), `mfa_state` (on, pending, off), `mfa_required`, `mfa_missing` (an active member
+    who must use MFA and does not), `mfa_rank` (sort key, most urgent first) and
+    `link_expires_at` (the live enrolment link of an active member). Call it with a tenant set.
+    """
+    credentials = MfaCredential.objects.filter(user_id=OuterRef("user_id"))
+    links = MfaEnrolmentLink.objects.live(_now()).filter(user_id=OuterRef("user_id"))
+    by_policy = Q(role__in=MFA_ROLES) | Q(tenant__require_mfa_for_all=True)
+    return (
+        members.annotate(
+            active=_boolean(Q(is_active=True, user__is_active=True)),
+            mfa_state=Case(
+                When(Exists(credentials.filter(confirmed_at__isnull=False)), then=Value(STATE_ON)),
+                When(Exists(credentials), then=Value(STATE_PENDING)),
+                default=Value(STATE_OFF),
+            ),
+        )
+        .annotate(
+            mfa_required=_boolean((Q(active=True) & by_policy) | Q(user__mfa_reset_pending=True)),
+            link_expires_at=Case(
+                When(active=True, then=Subquery(links.values("expires_at")[:1])),
+                output_field=DateTimeField(null=True),
+            ),
+        )
+        .annotate(
+            mfa_missing=_boolean(Q(active=True, mfa_required=True) & ~Q(mfa_state=STATE_ON)),
+        )
+        .annotate(
+            mfa_rank=Case(
+                When(active=False, then=Value(4)),
+                When(mfa_missing=True, then=Value(0)),
+                When(mfa_state=STATE_PENDING, then=Value(1)),
+                When(mfa_state=STATE_OFF, then=Value(2)),
+                default=Value(3),
+                output_field=IntegerField(),
+            ),
+        )
+    )
+
+
+def _boolean(condition: Q) -> ExpressionWrapper[Q]:
+    return ExpressionWrapper(condition, output_field=BooleanField())
 
 
 def is_enabled(user: User) -> bool:

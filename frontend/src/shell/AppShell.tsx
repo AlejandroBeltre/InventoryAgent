@@ -8,6 +8,7 @@ import { visibleNav } from "../auth/roles";
 import { Icon } from "../components/Icon";
 import { LanguageSwitch } from "../components/LanguageSwitch";
 import { BrandMark } from "../components/Logo";
+import { ToastProvider } from "../components/Toast";
 import { AccountMenu } from "./AccountMenu";
 import { OfflineBanner } from "./Connectivity";
 import { useFocusMainOnNavigate } from "./useFocusMain";
@@ -71,7 +72,9 @@ export function AppShell(): React.JSX.Element {
       </nav>
       <main id="main" tabIndex={-1} ref={mainRef}>
         <OfflineBanner />
-        <Outlet />
+        <ToastProvider>
+          <Outlet />
+        </ToastProvider>
       </main>
     </div>
   );
