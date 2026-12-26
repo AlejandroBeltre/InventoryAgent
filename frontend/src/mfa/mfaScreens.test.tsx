@@ -155,6 +155,29 @@ describe("one-time link", () => {
     await heading("nav.items");
   });
 
+  test.each(["/login", "/mfa-setup"])("Back does nothing while a sign-in code is checked (%s)", async (route) => {
+    openLink();
+    let answer: (response: Response) => void = () => undefined;
+    installFetch({
+      ...signedInRoutes(),
+      ...anonymousRoutes(),
+      [LOGIN]: () => apiError(401, "mfa_required", "x", { challenge: "verify-challenge", expires_in: 300 }),
+      "POST /api/auth/mfa/verify/": () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    await renderApp({ route });
+    const u = userEvent.setup();
+    await u.type(await screen.findByLabelText(/^Email/), "maria.perez@costanorte.example");
+    await u.type(screen.getByLabelText(/^Password/), "a-long-password");
+    await u.click(button("auth.submit"));
+    const code = await screen.findByLabelText(/^Code/);
+    await u.type(code, "123456");
+    await u.click(button("mfa.verify"));
+    await u.click(button("auth.back_to_login"));
+    expect(code).toBeInTheDocument();
+    answer(json(200, tokenBody("verified", user())));
+    await heading("nav.items");
+  });
+
   test.each(["begin", "confirm"])("a link that does not work at %s has one message and one way out", async (when) => {
     openLink();
     const bad: Handler = () => apiError(400, "mfa_enrolment_link_invalid");
@@ -444,6 +467,31 @@ describe("account security", () => {
     answer(json(200, { status: "replaced", recovery_codes: CODES }));
     await heading("mfa.codes_title");
     expect(screen.getByText(CODES[0] as string)).toBeInTheDocument();
+  });
+
+  test("turning off cannot be cancelled while the request runs, by Cancel or Escape", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    installFetch({
+      ...signedInRoutes(),
+      [STATUS]: () => json(200, mfaStatus()),
+      [STEP_UP]: () => json(200, { status: "verified", max_age_minutes: 5 }),
+      "POST /api/auth/mfa/disable/": () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    await renderApp({ route: "/account/security" });
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: copy("en", "security.disable") }));
+    await stepUp(u);
+    const dialog = await screen.findByRole("alertdialog", { name: copy("en", "security.disable_title") });
+    await u.click(within(dialog).getByRole("button", { name: copy("en", "security.disable") }));
+    const cancel = within(dialog).getByRole("button", { name: copy("en", "common.cancel") });
+    expect(cancel).toHaveAttribute("aria-disabled", "true");
+    await u.click(cancel);
+    fireEvent(dialog, new Event("cancel", { cancelable: true }));
+    expect(dialog).toBeInTheDocument();
+    answer(apiError(500, "server_error"));
+    expect(await within(dialog).findByText("Error code: server_error")).toBeInTheDocument();
+    await u.click(cancel); // the answer is in: Cancel works again
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
   test("a proof that went stale before the action asks again", async () => {

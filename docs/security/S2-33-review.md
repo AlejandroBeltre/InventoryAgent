@@ -123,3 +123,49 @@ Checks I ran, on a copy of `77f898c` outside the repo: `tsc --noEmit` passes; Vi
 
 - The human's line-by-line review, as for every Security-critical PR.
 - The static production web image with a CSP before real enrolment links are issued.
+
+---
+
+# Re-review 2: commit `09663fa` (2026-12-26)
+
+Scope: `09663fa` ("S2-33: a cancelled step-up never runs the action"), read in full, plus a search of the S2-33 screens for other cancelled actions that still take effect.
+
+Checks I ran, on a copy of `09663fa` outside the repo: `tsc` passes; Vitest 435 passed, 0 failed; ESLint passes on `src/mfa`, `src/components` and `src/pages`. With the two source files put back to the previous commit, exactly the three new tests fail. I also wrote five throwaway probe tests for F4 and F5 (deleted afterwards). I did not run the build or a real browser.
+
+## Verdict
+
+**The commit is APPROVED. The PR is not blocked, but F4 must be fixed before S2-33 is Done.** The search found the same problem in two more places: F4 and F5.
+
+## The commit
+
+- `StepUpDialog.tsx`: correct. Cancel, Esc and unmount all mark the dialog closed, and a late success or error is then ignored. This also covers its use in `SetupFlow` and `ChangePasswordPage`.
+- `SetupFlow.tsx`: correct. Cancel and Back check the `running` ref, not only the rendered `busy`, so there is no gap before a render. The guard ends with the request, on success or error.
+
+## Findings
+
+### F4 (Medium): MFA is turned off after the member cancels
+
+`frontend/src/pages/AccountSecurityPage.tsx:186` (`onCancel` of the turn-off `ConfirmDialog`). Cancel and Esc still close the dialog while the disable request runs. Confirmed by probes:
+
+- the request completes, so MFA is off although the last thing the member did was Cancel. The "Two-step verification is off" message does appear, which limits the harm;
+- if the late answer is `step_up_required`, the step-up dialog opens again for the cancelled action. Nothing is turned off without a new code and a new confirmation.
+
+Required fix: ignore Cancel and Esc while the request runs, as in `SetupFlow`, and show Cancel as `aria-disabled`. Add delayed-answer tests for Cancel and Esc.
+
+### F5 (Low): "Back to sign in" does not stop a sign-in that is being checked
+
+`frontend/src/components/MfaCodeForm.tsx:87` (`onBack`), used by `MfaSetupPage.tsx:64` and `LoginPage.tsx:67`. If the member goes back while the code is checked, a late success still signs them in and leaves the sign-in form. Confirmed by probes on both pages. The code was valid, so this bypasses nothing, but someone going back to use another account ends up in the first one. `SessionExpiredDialog.tsx:65` uses the same form; I did not probe it.
+
+The component is older than S2-33, so this can be fixed here or in its own task. Recommended fix: Back does nothing while the request runs. Ignoring only `onSignedIn` is not enough, because `completeMfa` has already started the session.
+
+## Notes (Info, no fix required)
+
+- `ChangePasswordPage.tsx`: its Cancel is a link. Leaving while the request runs still changes the password, and the member sees no confirmation. The link is older than S2-33.
+- Browser Back or closing the tab during a confirm can still lose the new recovery codes. No in-page guard fully prevents this; the member can create new codes with a step-up from the new app.
+- A step-up cancelled after the code was sent may still count on the server for its validity window. The screens ask again for every action, so nothing runs by itself.
+- Creating new recovery codes has no cancel once it has started; the other actions on the card are refused while it runs.
+- `ConfirmDialog` is shared. Its other uses, outside S2-33, were not checked for the same problem.
+
+## Status
+
+Only the F4 fix (and F5, if fixed here) needs a re-review. The human's line-by-line review still applies.
