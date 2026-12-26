@@ -36,6 +36,10 @@ type ErrKey =
   | "err.mfa_enrolment_link_required"
   | "err.mfa_enrolment_link_invalid"
   | "err.step_up_required"
+  | "err.self_change_refused"
+  | "err.member_not_found"
+  | "err.member_inactive"
+  | "err.conflict"
   | "mfa.link_required_body";
 
 export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
@@ -72,6 +76,10 @@ export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
   mfa_enrolment_link_required: "err.mfa_enrolment_link_required",
   mfa_enrolment_link_invalid: "err.mfa_enrolment_link_invalid",
   step_up_required: "err.step_up_required",
+  self_change_refused: "err.self_change_refused",
+  member_not_found: "err.member_not_found",
+  member_inactive: "err.member_inactive",
+  conflict: "err.conflict",
 };
 
 const PASSWORD_PROBLEM_KEYS = {

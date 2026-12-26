@@ -115,7 +115,7 @@ export function LoadFailedBanner({ error, onRetry }: { error: unknown; onRetry: 
 }
 
 /** Destination that belongs to a later task. Not a fake screen: the heading only, clearly marked. */
-export function ComingSoonState({ titleKey }: { titleKey: "nav.items" | "nav.suppliers" | "nav.sales" | "nav.purchases" | "nav.stock" | "nav.import" }): React.JSX.Element {
+export function ComingSoonState({ titleKey }: { titleKey: "nav.items" | "nav.suppliers" | "nav.sales" | "nav.purchases" | "nav.stock" | "nav.import" | "nav.team" }): React.JSX.Element {
   const { t } = useTranslation();
   usePageTitle(titleKey);
   return (
