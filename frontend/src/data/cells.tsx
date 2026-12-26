@@ -10,7 +10,7 @@ export const NOTHING = "\u2014";
 export function ItemCell({ sku, name }: { sku: string; name: string }): React.JSX.Element {
   return (
     <>
-      <span className="mono">{sku}</span> {name}
+      <span className="mono sku">{sku}</span> {name}
     </>
   );
 }

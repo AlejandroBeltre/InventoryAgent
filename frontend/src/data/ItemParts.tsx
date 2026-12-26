@@ -118,7 +118,7 @@ export function ItemParts({ item, units }: ItemPartsProps): React.JSX.Element {
   };
 
   return (
-    <section aria-labelledby="parts-title">
+    <section className="below" aria-labelledby="parts-title">
       <h2 id="parts-title">{t("items.parts_title")}</h2>
       {feedback}
       {table()}

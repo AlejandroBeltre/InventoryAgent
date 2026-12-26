@@ -101,7 +101,7 @@ function Overview(): React.JSX.Element {
       copy={{ ...EMPTY, caption: "stock.tab_overview" }}
       columns={columns}
       rowName={(row) => row.name}
-      notice={<p className="hint">{t("stock.overview_note")}</p>}
+      notice={<div className="notes"><p className="hint">{t("stock.overview_note")}</p></div>}
     />
   );
 }

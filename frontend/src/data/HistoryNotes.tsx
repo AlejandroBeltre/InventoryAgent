@@ -12,10 +12,10 @@ export function HistoryNotes({ deletion = false }: { deletion?: boolean }): Reac
   const { data, error, reload } = useLoad(useCallback((signal: AbortSignal) => allLocations(signal), []));
   const location = data?.find((candidate) => candidate.is_default);
   return (
-    <>
+    <div className="notes">
       {error === null ? null : <LoadFailedBanner error={error} onRetry={reload} />}
       {location === undefined ? null : <p className="hint">{t("common.default_location_note", { location: location.name })}</p>}
       {deletion ? <p className="hint">{t("common.deletion_policy")}</p> : null}
-    </>
+    </div>
   );
 }
