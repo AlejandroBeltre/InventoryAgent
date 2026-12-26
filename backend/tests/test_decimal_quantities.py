@@ -17,7 +17,7 @@ from catalog.models import Item, Supplier, SupplierPart
 from catalog.quantities import QUANTITY_MAX
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, connection, transaction
-from django.db.models import Sum
+from django.db.models import F, Sum, Value
 from django.urls import reverse
 from history.models import Purchase, Sale, StockAdjustment, StockRecord
 from tenants.context import tenant_context
@@ -146,6 +146,11 @@ def test_zero_and_negative_follow_the_rule_of_each_field(
         assert errors_of(zero)[field][0]["code"] == "min_value"
 
 
+def test_an_adjustment_below_the_range_is_refused(world: World) -> None:
+    response = send(world, "stockadjustment", "delta", "-100000000000")
+    assert errors_of(response)["delta"][0]["code"] == "max_whole_digits"
+
+
 def test_patch_audits_the_exact_change_and_ignores_a_change_of_scale(world: World) -> None:
     row = create("sale", world.a, quantity="2.5")
     c = client(world.a)
@@ -202,6 +207,53 @@ def test_no_orm_write_path_rounds_or_accepts_an_inexact_value(item: Item, bad: A
     stored.refresh_from_db()
     assert stored.quantity == Decimal("1.5")
     assert Sale.objects.filter(item=item).count() == 1
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        F("quantity") * Decimal("1.5"),
+        F("quantity"),
+        Value(Decimal("2.1255")),
+        Value(Decimal("2.5")),
+    ],
+)
+def test_a_database_expression_is_refused_on_every_write_path(item: Item, expression: Any) -> None:
+    stored = sale(item, Decimal("1.001"))
+    stored.save()
+    with pytest.raises(TypeError, match="database expression"), transaction.atomic():
+        Sale.objects.filter(pk=stored.pk).update(quantity=expression)
+    stored.quantity = expression
+    with pytest.raises(TypeError, match="database expression"), transaction.atomic():
+        stored.save()
+    with pytest.raises(TypeError, match="database expression"), transaction.atomic():
+        Sale.objects.bulk_update([stored], ["quantity"])
+    if isinstance(expression, Value):  # F() cannot refer to a column in an INSERT at all
+        with pytest.raises(TypeError, match="database expression"), transaction.atomic():
+            sale(item, expression).save()
+    assert Sale.objects.get(pk=stored.pk).quantity == Decimal("1.001")
+
+
+def test_bulk_update_writes_plain_values_and_refuses_inexact_ones(item: Item) -> None:
+    rows = [sale(item, 1), sale(item, 2)]
+    Sale.objects.bulk_create(rows)
+    rows[0].quantity, rows[1].quantity = Decimal("2.125"), 3
+    assert Sale.objects.bulk_update(rows, ["quantity"]) == 2
+    bad: Any
+    for bad in BAD_VALUES:
+        rows[1].quantity = bad
+        with pytest.raises(ValidationError), transaction.atomic():
+            Sale.objects.bulk_update(rows, ["quantity"])
+    stored = [Sale.objects.get(pk=row.pk).quantity for row in rows]
+    assert stored == [Decimal("2.125"), Decimal("3")]
+
+
+def test_a_part_created_without_moq_is_audited_in_the_stored_form(world: World) -> None:
+    """The model default has the stored scale, so later snapshots show no false change."""
+    row = body(send(world, "supplierpart", "pack_size", "10"))
+    after = events(world.a.tenant, "supplierpart.created")[-1].payload["after"]
+    assert (row["moq"], after["moq"]) == ("1.000", "1.000")
+    assert (row["pack_size"], after["pack_size"]) == ("10.000", "10.000")
 
 
 def test_sums_of_many_small_decimals_are_exact(item: Item) -> None:
@@ -294,6 +346,34 @@ def test_the_migration_keeps_integers_and_refuses_a_lossy_reverse(
         refused(r"catalog\.SupplierPart\.moq: 1 row")
     finally:
         migrate(*new)
+
+
+@POSTGRES
+def test_the_reverse_guard_locks_every_table_before_it_counts(world: World) -> None:
+    from catalog.migrations._lossless_reverse import refuse_lossy_reverse
+    from django.apps import apps
+
+    fields = {
+        "Sale": ("quantity",),
+        "Purchase": ("quantity",),
+        "StockRecord": ("on_hand",),
+        "StockAdjustment": ("delta",),
+    }
+
+    class Editor:
+        pass
+
+    editor: Any = Editor()
+    editor.connection = connection
+    with tenant_context(world.a.tenant):  # the live models are tenant-scoped, migration ones not
+        refuse_lossy_reverse("history", fields)(apps, editor)
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT relation::regclass::text FROM pg_locks "
+            "WHERE pid = pg_backend_pid() AND mode = 'AccessExclusiveLock' AND granted"
+        )
+        locked = {name for (name,) in cursor.fetchall()}
+    assert {apps.get_model("history", name)._meta.db_table for name in fields} <= locked
 
 
 def test_the_reverse_guard_is_the_last_operation_of_both_migrations() -> None:

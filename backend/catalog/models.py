@@ -129,8 +129,8 @@ class SupplierPart(TenantOwnedModel):
 
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="parts")
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="supplier_parts")
-    moq = positive_quantity(default=Decimal("1"))
-    pack_size = positive_quantity(default=Decimal("1"))
+    moq = positive_quantity(default=Decimal("1.000"))
+    pack_size = positive_quantity(default=Decimal("1.000"))
     pack_unit = models.CharField(max_length=20, choices=choices_of(PACKAGING_CODES))
     lead_time_days = models.PositiveIntegerField(validators=[MinValueValidator(0)])
     unit_cost = models.DecimalField(

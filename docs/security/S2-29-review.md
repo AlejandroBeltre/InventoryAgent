@@ -1,0 +1,63 @@
+# S2-29 security review: decimal quantities
+
+Branch `claude/project-thread-jb5907`, head 19ff935, against origin/main (aa4c739). Reviewed 2026-12-26.
+
+## Verdict: BLOCKED. F1 and F2 must be fixed, then re-reviewed. Both fixes are small.
+
+The API path is sound: I found no way for an API client to get a value rounded, or a float stored. Both blocking findings are silent rounding on paths outside the API, which the code says cannot happen. No tenant-isolation, authentication, approval or audit-integrity regression was found.
+
+## How this was checked
+By READING the diff, the surrounding code and the installed Django 5.2.20 and DRF sources only. I ran NO tests, no migration, no linter and no probe, on SQLite or PostgreSQL. Not run by me: `tests/test_decimal_quantities.py`, `tests/test_cross_tenant_endpoints.py`, `tests/test_history_api.py`, `tests/test_catalog_*.py`, `tests/test_openapi_schema.py`, `tests/test_i18n_tools.py`, `engine/tests/test_stockouts.py`. I have not seen a CI result for this head. Green CI on PostgreSQL 16 is needed before merge: the constraint and migration tests are skipped on SQLite.
+
+## Findings
+
+### F1, Medium, BLOCKING: database expressions are still rounded silently
+`backend/catalog/quantities.py:56` (the claim is at lines 4-5 and 35)
+
+`get_db_prep_save` skips every value that has `as_sql`. So `Sale.objects.filter(...).update(quantity=F("quantity") * Decimal("1.5"))`, the same expression assigned to an instance and saved, `update(quantity=Value(Decimal("2.1255")))`, and an expression assigned to an object passed to `bulk_update` all reach PostgreSQL unchecked. A stored 0.001 times 1.5 is 0.0015 and is stored as 0.002 with no error: numeric(14,3) rounds before the CheckConstraint runs. The module says a value that does not fit is refused "on every write path". That breaks rule 3 and gives S2-05 and later jobs a false guarantee.
+No production code does this today (searched: no `F()` or `bulk_update` on a quantity), and the API cannot reach it. That is why it is Medium and not High.
+
+Required fix:
+- Refuse expressions on a `QuantityField` write with a clear error, as `tenants.models._update_fk_values` does for foreign keys. Plain-value `bulk_update` must keep working: Django wraps it as `Cast(Case(When(..., then=Value(v, output_field=field))))`, and those `Value`s do pass through `get_db_prep_save`. `TenantQuerySet.update` is reached by `bulk_update` too, so a blanket refusal there would break it.
+- Tests: `F()` arithmetic through `update()` and through `save()`, a bare `Value`, and `bulk_update` with each of `BAD_VALUES` plus one good value. `bulk_update` has no test at all today (`tests/test_decimal_quantities.py:191`).
+- Correct the docstring for raw SQL: no constraint on a numeric(14,3) column can detect 2.1255 written by raw SQL, because it is already 2.126. State it as a known limit.
+
+### F2, Medium, BLOCKING: the reverse guard can be bypassed by a concurrent write
+`backend/catalog/migrations/_lossless_reverse.py:20-36`
+
+The guard counts lossy rows holding only a read lock, and the later `ALTER COLUMN TYPE integer` takes the exclusive lock. If the application is still running during a rollback, a 2.5 committed between the two is rounded to 3 with no error, which is what the guard exists to prevent.
+
+Required fix: on PostgreSQL, `LOCK TABLE ... IN ACCESS EXCLUSIVE MODE` on every listed table at the start of `check`, before counting (the migration is atomic, so the lock is held until the ALTER commits; quote the table names from `_meta.db_table`). Add a test that the lock is held when the count runs, or a two-connection race test.
+
+### F3, Low, not blocking: "Nothing was changed" can be false
+`backend/catalog/migrations/_lossless_reverse.py:35`
+
+Each migration has its own transaction. Reversing catalog to 0004 first reverses and commits history 0002, then catalog 0005 may refuse. History is then integer while catalog is still decimal. No data is lost, but the message misleads an operator during a rollback, and the 0005 code would run against integer history columns. The last `refused(...)` in the migration test passes through this state without asserting it.
+Fix: say that this migration changed nothing, that history may already be reversed, and that `migrate` restores it. Optionally have the history guard also check the catalog columns.
+
+### F4, Low, not blocking: audit payloads are exact but not always in one form
+`backend/audit/services.py:331`, `backend/catalog/models.py:132-133`
+
+The snapshot serialises Decimals as strings, never floats, so values are exact. API-sent values are quantized by DRF ("2.500"). A value that does not come through DRF keeps its own form: a part created without `moq` is audited as "1" although the row and response say "1.000", and a service caller passing `Decimal("2.5")` is audited as "2.5". Comparing such a snapshot with one read from the database would show a change that did not happen.
+Fix: normalise to 3 decimals when the instance is prepared, or refresh before the snapshot. Do it no later than S2-05, which writes through `create_record`. Test a create with defaults.
+
+### F5, Info, for S2-05: the model accepts more spellings than the API
+`backend/catalog/quantities.py:48`
+
+`Decimal()` accepts "1e2", " 1 ", "1_000" and non-ASCII digits. None is rounded, but an ambiguous cell would be accepted if the import hands raw text to `create_record`. The import must apply the plain-decimal grammar itself, as the S2-21 recommendation says.
+
+## Checked by reading, no finding
+- Plain values through `save`, `bulk_create`, `update` and `bulk_update`: checked in `get_db_prep_save`. Float, boolean, NaN, Infinity, more than 3 decimals and more than 11 whole digits are refused.
+- Constraints: `> 0` for sale, purchase, MOQ and pack size; `>= 0` for on hand; nonzero and bounded both ways for delta. The upper bound refuses NaN. All six columns are NOT NULL, so NULL is refused without the explicit NULL branch the recommendation mentioned.
+- API: plain-digit grammar, JSON integers accepted, floats and booleans refused, over-scale refused before DRF quantizes, strings returned. PATCH keeps omitted quantities and re-validates the merged record; a change of scale only (2.5 to 2.500) records no event.
+- Limit: 99999999999.999 is the correct maximum for numeric(14,3). The old report's 999999999999.999 has 15 digits and is correctly refused.
+- Migration forwards: integers cast exactly; constraints are dropped before and added after the type change; history 0002 depends on catalog 0005. Both migrations are atomic.
+- Migration backwards: the guard is the last operation, so it runs first. The historical models carry `base_manager_name = "objects"` but not the custom manager, so `_base_manager` is a plain manager and the guard counts every tenant's rows, as it must. It puts only counts in the error, no tenant data. The underscore file is ignored by the migration loader.
+- Tenant harness: only payload values changed (integers became decimal strings, and the own-row update adds 1 as Decimal). No endpoint, assertion, exemption or cross-tenant case was removed.
+- Tests: the removed cases either became valid input ("5") or are covered for all six fields in the new file. One small gap: no API case for a delta below the negative limit (-100000000000).
+- `pack_label`: no truncation; singular only for exactly 1; the msgid and both translations changed together, and the new text is in both `.mo` files (byte equality with the `.po` not verified).
+- Engine: float, boolean, NaN and Infinity are refused at construction; sums use Decimal at 28 digits, enough for these values. No Django import was added.
+- `openapi.yaml`: all quantity fields are decimal strings with the 11.3 pattern, signed only for delta. As with `unit_cost`, it does not mention that a JSON integer is accepted.
+- Dependencies and secrets: none added.
+
+Out of scope, handled by other threads: `docs/design`, frontend copy, `docs/backlog.csv`, the workbook. The 3-decimal limit is the coordinator's default and the owner can still change it.
