@@ -342,11 +342,23 @@ describe("result", () => {
     expect(screen.queryByRole("button", { name: copy("en", "import.download_errors") })).toBeNull();
   });
 
+  test("a failed import that could be retried can be dropped for another file", async () => {
+    const { count } = api({
+      "GET /api/imports/12/": always(failed("job_failed", { can_commit: true })),
+      "POST /api/imports/12/cancel/": () => json(200, { ...READY, status: "cancelled", can_commit: false }),
+    });
+    const u = await open("/import?job=12");
+    await u.click(await screen.findByRole("button", { name: copy("en", "import.choose_other") }));
+    expect(await screen.findByRole("heading", { level: 2, name: "Upload your file · Supplier parts" })).toHaveFocus();
+    expect(count("POST /api/imports/12/cancel/")).toBe(1);
+  });
+
   test("an out-of-date preview cannot be retried", async () => {
     api({ "GET /api/imports/12/": always(failed("stale_preview")) });
     await open("/import?job=12");
     expect(await screen.findByText("server text for stale_preview")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: copy("en", "common.retry") })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy("en", "import.choose_other") })).toBeNull();
     expect(button("import.start_new")).toBeInTheDocument();
   });
 

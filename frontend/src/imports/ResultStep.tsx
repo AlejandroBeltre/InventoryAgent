@@ -16,11 +16,13 @@ interface ResultStepProps {
   /** Why the last retry could not start. */
   problem: React.ReactNode;
   onRetry: () => void;
+  /** Drop a failed import that could be retried: its file holds one of the few open places. */
+  onChooseOther: () => void;
   onNew: () => void;
 }
 
 /** Step 4: the import while it runs, and how it ended. */
-export function ResultStep({ job, busy, problem, onRetry, onNew }: ResultStepProps): React.JSX.Element {
+export function ResultStep({ job, busy, problem, onRetry, onChooseOther, onNew }: ResultStepProps): React.JSX.Element {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const online = useOnline();
@@ -71,18 +73,32 @@ export function ResultStep({ job, busy, problem, onRetry, onNew }: ResultStepPro
         {problem}
         <div className="actions">
           {job.can_commit ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              aria-disabled={off ? true : undefined}
-              onClick={() => {
-                if (!off) {
-                  onRetry();
-                }
-              }}
-            >
-              {t("common.retry")}
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn btn-primary"
+                aria-disabled={off ? true : undefined}
+                onClick={() => {
+                  if (!off) {
+                    onRetry();
+                  }
+                }}
+              >
+                {t("common.retry")}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                aria-disabled={off ? true : undefined}
+                onClick={() => {
+                  if (!off) {
+                    onChooseOther();
+                  }
+                }}
+              >
+                {t("import.choose_other")}
+              </button>
+            </>
           ) : null}
           {startNew}
         </div>

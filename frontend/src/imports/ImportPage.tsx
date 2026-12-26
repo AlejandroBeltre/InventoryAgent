@@ -273,6 +273,9 @@ function Wizard({ jobId }: { jobId: number | null }): React.JSX.Element {
             onRetry={() => {
               commit(job);
             }}
+            onChooseOther={() => {
+              cancel(job);
+            }}
             onNew={() => {
               leaveJob(1, job.entity);
             }}
