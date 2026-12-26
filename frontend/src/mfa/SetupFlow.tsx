@@ -79,7 +79,7 @@ function SetupKey({ pending }: { pending: MfaPending }): React.JSX.Element {
   const keyRef = useRef<HTMLSpanElement>(null);
   return (
     <>
-      <QRCodeSVG className="qr" value={pending.otpauth_uri} size={184} level="M" role="img" aria-label={t("mfa.qr_alt")} bgColor="#FFFFFF" fgColor="#121722" />
+      <QRCodeSVG className="qr" value={pending.otpauth_uri} size={216} marginSize={2} level="L" role="img" aria-label={t("mfa.qr_alt")} bgColor="#FFFFFF" fgColor="#121722" />
       <p className="center">
         <span className="muted">{t("mfa.secret_label")}</span>
         <br />
@@ -300,6 +300,7 @@ export function SetupFlow(props: SetupFlowProps): React.JSX.Element {
         <p>{t("mfa.codes_body")}</p>
         <RecoveryCodes codes={codes} />
         <form
+          className="codesform"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
