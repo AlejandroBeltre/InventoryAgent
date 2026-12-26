@@ -1089,7 +1089,11 @@ export interface components {
             ordered_date?: string;
             /** Format: date */
             received_date?: string | null;
-            quantity?: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            quantity?: string;
             /** Format: decimal */
             unit_cost?: string;
         };
@@ -1099,7 +1103,11 @@ export interface components {
             item?: number;
             location?: number;
             use_default_location?: boolean;
-            quantity?: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            quantity?: string;
             /** Format: decimal */
             unit_price?: string | null;
         };
@@ -1109,7 +1117,11 @@ export interface components {
             item?: number;
             location?: number;
             use_default_location?: boolean;
-            delta?: number;
+            /**
+             * Format: decimal
+             * @description Signed and never zero, in stock units.
+             */
+            delta?: string;
             reason?: components["schemas"]["ReasonEnum"];
             note?: string;
         };
@@ -1119,7 +1131,11 @@ export interface components {
             item?: number;
             location?: number;
             use_default_location?: boolean;
-            on_hand?: number;
+            /**
+             * Format: decimal
+             * @description Zero or more, in stock units.
+             */
+            on_hand?: string;
             source?: components["schemas"]["SourceEnum"];
             is_stockout?: boolean;
         };
@@ -1135,8 +1151,16 @@ export interface components {
         PatchedSupplierPartRequest: {
             supplier?: number;
             item?: number;
-            moq?: number;
-            pack_size?: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            moq?: string;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            pack_size?: string;
             pack_unit?: components["schemas"]["PackUnitEnum"];
             lead_time_days?: number;
             /** Format: decimal */
@@ -1161,7 +1185,11 @@ export interface components {
             ordered_date: string;
             /** Format: date */
             received_date?: string | null;
-            quantity: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            quantity: string;
             /** Format: decimal */
             unit_cost: string;
         };
@@ -1175,7 +1203,11 @@ export interface components {
             ordered_date: string;
             /** Format: date */
             received_date?: string | null;
-            quantity: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            quantity: string;
             /** Format: decimal */
             unit_cost: string;
         };
@@ -1213,7 +1245,11 @@ export interface components {
             readonly item_name: string;
             location?: number;
             readonly location_code: string;
-            quantity: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            quantity: string;
             /** Format: decimal */
             unit_price?: string | null;
         };
@@ -1223,7 +1259,11 @@ export interface components {
             item: number;
             location?: number;
             use_default_location?: boolean;
-            quantity: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            quantity: string;
             /** Format: decimal */
             unit_price?: string | null;
         };
@@ -1248,7 +1288,11 @@ export interface components {
             readonly item_name: string;
             location?: number;
             readonly location_code: string;
-            delta: number;
+            /**
+             * Format: decimal
+             * @description Signed and never zero, in stock units.
+             */
+            delta: string;
             reason: components["schemas"]["ReasonEnum"];
             note?: string;
         };
@@ -1258,7 +1302,11 @@ export interface components {
             item: number;
             location?: number;
             use_default_location?: boolean;
-            delta: number;
+            /**
+             * Format: decimal
+             * @description Signed and never zero, in stock units.
+             */
+            delta: string;
             reason: components["schemas"]["ReasonEnum"];
             note?: string;
         };
@@ -1271,7 +1319,11 @@ export interface components {
             readonly item_name: string;
             location?: number;
             readonly location_code: string;
-            on_hand: number;
+            /**
+             * Format: decimal
+             * @description Zero or more, in stock units.
+             */
+            on_hand: string;
             source?: components["schemas"]["SourceEnum"];
             is_stockout?: boolean;
         };
@@ -1281,7 +1333,11 @@ export interface components {
             item: number;
             location?: number;
             use_default_location?: boolean;
-            on_hand: number;
+            /**
+             * Format: decimal
+             * @description Zero or more, in stock units.
+             */
+            on_hand: string;
             source?: components["schemas"]["SourceEnum"];
             is_stockout?: boolean;
         };
@@ -1321,8 +1377,16 @@ export interface components {
             readonly item_sku: string;
             readonly item_name: string;
             readonly item_stock_unit: string;
-            moq?: number;
-            pack_size?: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            moq?: string;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            pack_size?: string;
             pack_unit: components["schemas"]["PackUnitEnum"];
             readonly pack_label: string;
             lead_time_days: number;
@@ -1333,8 +1397,16 @@ export interface components {
         SupplierPartRequest: {
             supplier: number;
             item: number;
-            moq?: number;
-            pack_size?: number;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            moq?: string;
+            /**
+             * Format: decimal
+             * @description Above zero, in stock units.
+             */
+            pack_size?: string;
             pack_unit: components["schemas"]["PackUnitEnum"];
             lead_time_days: number;
             /** Format: decimal */
