@@ -101,14 +101,14 @@ Tick each; note what to change.
 
 **B2. Two-step verification (`mockups/login-mfa.html`, `mockups/security.html`)**
 - [ ] Verify screen: type 123456 (auto-advance, auto-submit); anything else shows the error with the clock hint; try Backspace, arrows and paste. Use a recovery code; locked; rate limited; expired step; the two session edge screens.
-- [ ] Forced setup: explanation, QR placeholder with setup key and Copy key, confirm code, ten recovery codes shown once with the "I saved them" box. Note the Open decision banner (Q20).
-- [ ] Account security: status, regenerate codes (step-up), turn off (blocked when required: switch role to Approver or open "enabled_required"), replace authenticator placeholder (open decision), step-up preview dialog (three wrong tries lock).
-- [ ] Decide Q20 to Q25.
+- [ ] Forced setup: explanation, QR placeholder with setup key and Copy key, confirm code, ten recovery codes shown once with the "I saved them" box. The Open decision banner is out of date: Q20 is decided (one-time enrolment link) and its step is not designed yet.
+- [ ] Account security: status, regenerate codes (step-up), turn off (blocked when required: switch role to Approver or open "enabled_required"), replace authenticator placeholder (Q22 decided, not designed yet), step-up preview dialog (three wrong tries lock).
+- [ ] Decide Q23 to Q25 (Q20 to Q22 were decided on 2026-12-23).
 
 **D2. Units (decided Q17; items.html, parts.html, purchases.html, stock.html)**
 - [ ] Items list: stock unit and net content columns, stock-unit filter. Item form: stock unit select grouped by kind, net content quantity plus unit (try only one of the two to see the both-or-neither error).
 - [ ] Supplier parts (new nav entry): "10 bags per box" is always shown with its units; the live preview under the form; deactivate and reactivate, no delete.
-- [ ] Purchases and Stock show quantities with units ("200 bags"). Whole numbers only for now: decimals for kg or lb stock are open (Q19).
+- [ ] Purchases and Stock show quantities with units ("200 bags"). The mockups still show whole numbers; all quantities become decimal (Q19, decided).
 
 **E. Stock (`mockups/stock.html`)**
 - [ ] Look at: overview with tier and stale badges, counts (negative blocked), adjustments (zero blocked, reason required), stockouts (ongoing).
