@@ -31,11 +31,6 @@ export function formatDate(iso: string, language: Language): string {
   return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }
 
-/** A moment from the API (ISO with a time zone), shown in the reader's own time zone. */
-export function formatDateTime(iso: string, language: Language): string {
-  return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
-}
-
 const KILOBYTE = 1024;
 const MEGABYTE = KILOBYTE * 1024;
 
