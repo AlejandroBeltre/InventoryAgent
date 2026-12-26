@@ -213,3 +213,40 @@ Required fix, in `Dialog.tsx`: the browser must never close the dialog by itself
 ## Status
 
 Only the F6 fix needs a re-review. The human's line-by-line review still applies.
+
+---
+
+# Re-review 4: commit `e27355f` (2026-12-26)
+
+Scope: `e27355f` ("S2-33: the browser never closes a dialog by itself"), read in full. Branch head is `5b46033`, a merge of main that does not change `src/components`, `src/mfa`, `src/shell` or `src/data`.
+
+Checks I ran, on a copy of `5b46033` outside the repo: `tsc`, ESLint on `src` and the build pass; Vitest 442 passed, 0 failed. I also ran the built app in Chromium with a mocked API and delayed answers.
+
+## Verdict
+
+**APPROVED for security. The PR is not blocked. F6 is fixed, and no finding of this review that needs a fix is open.**
+
+## F6: fixed
+
+`Dialog.tsx` prevents the Escape `keydown` and then asks the owner, unless the dialog is sticky. If the browser closes the dialog anyway, the `close` handler shows it again and then asks the owner. An owner that is busy keeps it open.
+
+I tried three ways to close each dialog in Chromium: four quick Esc presses, Esc with the focus removed from the dialog, and repeated native `close()` calls, which stand in for a browser close such as a back gesture.
+
+| Dialog | Result, the same for all three ways |
+|---|---|
+| Idle confirmation | Closes, opens again on the next click, and Cancel works |
+| Busy confirmation (list, turn off MFA) | Stays open; the error is visible after a 500 |
+| Step-up while its code is checked | Closes; a late success sends no action request |
+| Session expired | Stays open |
+
+There were no page errors, so closing by the owner does not trigger the "show again" path.
+
+The new tests cover the prevented key and the simulated browser close, for normal and sticky dialogs.
+
+## Not tested
+
+- The Android back gesture itself, and browsers other than Chromium.
+
+## Status
+
+No further security re-review is needed unless the code changes. The Info notes of the earlier sections are unchanged. Still needed: the human's line-by-line review, and the static production web image with a CSP before real enrolment links are issued.
