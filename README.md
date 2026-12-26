@@ -65,4 +65,6 @@ make lint    # ruff, mypy, eslint, tsc
 make up      # docker compose up --build
 ```
 
+Demo data for tests and demos: `docs/demo-data.md`.
+
 On Windows without `make`, run the commands inside the Makefile directly.

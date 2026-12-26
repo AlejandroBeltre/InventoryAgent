@@ -44,3 +44,6 @@ Thumbs.db
 
 # Local SQLite databases
 *.sqlite3
+
+# Output of generate_demo_data (docs/demo-data.md)
+backend/demo-data/

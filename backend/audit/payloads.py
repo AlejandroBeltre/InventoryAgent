@@ -33,6 +33,8 @@ from .exceptions import InvalidAuditEvent
 PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     # Created by the create_user management command (a platform operator action).
     "user.created": frozenset({"user_id"}),
+    # Created by the generate_demo_data management command (S2-10). The target is the tenant.
+    "tenant.created": frozenset(),
     # Sign-in. `reason` is one of: invalid_credentials, user_inactive.
     "auth.login_succeeded": frozenset(),
     # S2-27 (review F4): ONE event per account, reason, client network and window, written

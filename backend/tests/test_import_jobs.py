@@ -125,7 +125,7 @@ def test_a_crash_halfway_imports_nothing_and_can_be_retried(
         raise RuntimeError(secret)
 
     with monkeypatch.context() as patch, caplog.at_level(logging.ERROR):
-        patch.setattr(services, "_audit_batches", crash)
+        patch.setattr(services, "audit_batches", crash)
         failed = committed(api, job["id"])
     assert (failed["status"], failed["error"]["code"]) == ("failed", "job_failed")
     assert count(world.a.tenant, "suppliers") == before
