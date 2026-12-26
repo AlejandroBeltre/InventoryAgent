@@ -90,3 +90,36 @@ Nothing for security.
 ## Status
 
 APPROVED at `8d3aeaa`. If F1 to F3 are fixed in this PR, I need to re-review only that change. PR 44 must be merged first or together with this one. The human line-by-line review for Security-critical PRs still applies.
+
+---
+
+# Re-review 1: commit `06598ac` (2026-12-26)
+
+Scope: the frontend changes of `06598ac` ("S2-33: fix the security review findings"), read in full. Branch head is `77f898c`; the merge after the fix did not change the reviewed files (`src/mfa`, `src/pages`, `src/auth`, `src/api/client.ts`, `src/api/mfa.ts`, `src/main.tsx`, `src/routes.tsx`).
+
+Checks I ran, on a copy of `77f898c` outside the repo: `tsc --noEmit` passes; Vitest 432 passed, 0 failed. I did not run ESLint, the build or a real browser; the coordinator reports ESLint and the build as passing.
+
+## Verdict
+
+**APPROVED for security. The PR is not blocked.** F1, F2 and F3 are fixed, and no new finding needs a fix.
+
+## Status of the findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| F1: no way back when the challenge expires with `token_invalid` | Fixed | `SetupFlow.tsx`, `run`: with `onChallenge`, any 401 stops the flow and offers "Sign in again" with the same link. `MfaSetupPage.tsx` sets it only for the stopped login, so a signed-in 401 keeps its session handling. Tested at begin and at confirm. |
+| F2: new recovery codes lost when the status reload fails | Fixed | `AccountSecurityPage.tsx`: the card stays mounted while earlier data exists, and `useLoad` keeps that data on an error. The old codes are cleared before a new set is requested. Tested. |
+| F3: the router could see the token of a pasted link | Fixed | `linkToken.ts` also captures on `popstate`, registered before the router's listener because the module is imported first. Tested with a stand-in listener, not in a real browser. |
+| Stale proof before an action (note) | Fixed | `step_up_required` reopens the step-up. Turning off then needs its confirmation again; it is never repeated automatically. The regenerate path is tested; the turn-off path was checked by reading only. |
+| Session-expired dialog over the link page (note) | Open, Info | Not changed. The coordinator says it is listed in the PR. |
+
+## Notes (Info, no fix required)
+
+- The "sign in again" screen shows the code `mfa_challenge_expired` even when the API answered `token_invalid`. Support should know that the code on screen can differ from the one in the API logs.
+- If the reload fails after MFA was turned off, the card can still show the earlier "On" status, below the load error. The server state is correct and Retry updates the card.
+- The changed tests are not weakened: the expired-challenge test now covers three cases instead of one, and the others are new.
+
+## Still needed outside this review
+
+- The human's line-by-line review, as for every Security-critical PR.
+- The static production web image with a CSP before real enrolment links are issued.
