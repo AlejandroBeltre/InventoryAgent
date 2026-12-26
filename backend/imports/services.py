@@ -351,9 +351,19 @@ def _constraint_state(exc: IntegrityError) -> str:
 
 
 def cancel(job: ImportJob, user: Any) -> None:
+    """Drop a job that was not committed, or a failed one whose file waits for a retry: it counts
+    as open, so there must be a way to let it go."""
+    allowed = (*CANCELLABLE, Status.FAILED) if can_commit(job) else CANCELLABLE
     with transaction.atomic():
         if not _move(
-            job, CANCELLABLE, Status.CANCELLED, has_file=False, finished_at=timezone.now()
+            job,
+            allowed,
+            Status.CANCELLED,
+            has_file=False,
+            finished_at=timezone.now(),
+            error_code="",
+            error_params={},
+            error_reference="",
         ):
             raise NotAllowedNow("import_not_cancellable")
         storage.delete(job)

@@ -362,7 +362,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Drop an import that was not committed, and its file. */
+        /** @description Drop an import that was not committed, or a failed one that could be retried. */
         post: operations["imports_cancel_create"];
         delete?: never;
         options?: never;
