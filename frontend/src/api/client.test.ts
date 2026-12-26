@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { logoutRequest } from "./auth";
-import { apiRequest, configureClient, endSessionLocally, refreshAccessToken, REFRESH_PATH, withSessionLostSuppressed, type ClientHooks } from "./client";
+import { changePassword, fetchMe, logoutRequest } from "./auth";
+import { apiRequest, configureClient, endSessionLocally, refreshAccessToken, REFRESH_PATH, startSession, type ClientHooks } from "./client";
 import { ApiError, NetworkError, parseRetryAfter } from "./errors";
 import { clearAccessSession, getAccessToken, setAccessToken } from "./tokenStore";
-import { apiError, installFetch, json, tokenBody } from "../test/fetchMock";
+import { apiError, installFetch, json, tokenBody, user } from "../test/fetchMock";
 
 const REFRESH = `POST ${REFRESH_PATH}`;
 
@@ -18,6 +18,7 @@ function hooks(overrides: Partial<ClientHooks> = {}): ClientHooks & { lost: stri
     onSessionLost: (code) => lost.push(code),
     onRemoteSignal: () => undefined,
     onRefreshed: () => undefined,
+    onIdentityChanged: () => undefined,
     onNoActiveTenant: () => undefined,
     onConnectivity: (value) => online.push(value),
     ...overrides,
@@ -137,6 +138,147 @@ describe("single-flight refresh", () => {
   });
 });
 
+describe("identity check inside the refresh (review F7)", () => {
+  const setup = (body: unknown): { onIdentityChanged: ReturnType<typeof vi.fn>; h: ReturnType<typeof hooks>; count: (key: string) => number } => {
+    const onIdentityChanged = vi.fn();
+    const h = wire({ onIdentityChanged });
+    startSession({ ...tokenBody("access-1"), user: user({ id: 7 }) });
+    const { count } = installFetch({
+      [REFRESH]: () => json(200, body),
+      "POST /api/things/": (call) => (call.headers.get("Authorization") === "Bearer access-1" ? apiError(401, "token_expired") : json(201, {})),
+    });
+    return { onIdentityChanged, h, count };
+  };
+
+  test("the same user: the save is retried with the new token", async () => {
+    const { onIdentityChanged, count } = setup(tokenBody("t7", user({ id: 7 })));
+    await apiRequest("/api/things/", { method: "POST", body: {} });
+    expect(count("POST /api/things/")).toBe(2);
+    expect(onIdentityChanged).not.toHaveBeenCalled();
+  });
+
+  test("another user: the token is never stored, no waiting save goes out, the app is told to reload", async () => {
+    const { onIdentityChanged, h, count } = setup(tokenBody("t8", user({ id: 8 })));
+    const saves = [1, 2].map(() => apiRequest("/api/things/", { method: "POST", body: {} }).catch((e: unknown) => e));
+    const [first] = await Promise.all(saves);
+    expect(first).toMatchObject({ status: 401, code: "identity_changed" });
+    expect(getAccessToken()).toBeNull();
+    expect(onIdentityChanged).toHaveBeenCalled();
+    expect(h.lost).toEqual([]);
+    expect(count("POST /api/things/")).toBe(2); // the two first attempts, no retry
+  });
+
+  test("an answer that does not say whose token it is gets refused", async () => {
+    const { count } = setup(tokenBody("t?"));
+    await expect(apiRequest("/api/things/", { method: "POST", body: {} })).rejects.toMatchObject({ code: "unexpected_response" });
+    expect(getAccessToken()).toBe("access-1");
+    expect(count("POST /api/things/")).toBe(1);
+  });
+});
+
+describe("work left over from an earlier session (S2-08 review)", () => {
+  /** User 7 is signed in; `key` waits for release(); then 7 logs out and, when asked, 8 signs in. */
+  const later = (key: string, others: Record<string, () => Response> = {}): { release: (r: Response) => void; next: (signIn: boolean) => void; count: (key: string) => number; h: ReturnType<typeof hooks> } => {
+    const h = wire();
+    startSession({ ...tokenBody("token-7"), user: user({ id: 7 }) });
+    let release: (response: Response) => void = () => undefined;
+    const { count } = installFetch({ [key]: () => new Promise<Response>((resolve) => { release = resolve; }), ...others });
+    return {
+      h,
+      count,
+      release: (response) => { release(response); },
+      next: (signIn) => {
+        endSessionLocally("logout");
+        if (signIn) startSession({ ...tokenBody("token-8"), user: user({ id: 8 }) });
+      },
+    };
+  };
+  const failure = (promise: Promise<unknown>): Promise<unknown> => promise.then(() => "resolved", (e: unknown) => e);
+
+  test("a save of the previous user is never sent again with the next user's token (F1)", async () => {
+    const s = later("POST /api/things/");
+    const save = failure(apiRequest("/api/things/", { method: "POST", body: {} }));
+    s.next(true);
+    s.release(apiError(401, "token_revoked"));
+    expect(await save).toMatchObject({ code: "identity_changed" });
+    expect(s.count("POST /api/things/")).toBe(1);
+    expect(s.count(REFRESH)).toBe(0);
+    expect(getAccessToken()).toBe("token-8");
+    expect(s.h.lost).toEqual([]);
+  });
+
+  test("a save waiting for the previous user's refresh is not sent for the next one (F1)", async () => {
+    const s = later(REFRESH, { "POST /api/things/": () => json(201, {}) });
+    setAccessToken("token-7-old", 0);
+    const save = failure(apiRequest("/api/things/", { method: "POST", body: {} }));
+    await vi.waitFor(() => { expect(s.count(REFRESH)).toBe(1); });
+    s.next(true);
+    s.release(apiError(401, "token_revoked"));
+    expect(await save).toMatchObject({ code: "identity_changed" });
+    expect(s.count("POST /api/things/")).toBe(0);
+    expect(getAccessToken()).toBe("token-8"); // the late 401 does not end the new session either
+  });
+
+  test.each([[true, "token-8"], [false, null]])("a late password change stores no token (F2; next user signed in: %s)", async (signIn, expected) => {
+    const s = later("POST /api/auth/password/change/");
+    const change = failure(changePassword({ current_password: "a", new_password: "b" }));
+    s.next(signIn);
+    s.release(json(200, tokenBody("late-token-7")));
+    expect(await change).toMatchObject({ code: "identity_changed" });
+    expect(getAccessToken()).toBe(expected);
+  });
+
+  test("the next user's request does not wait for, or fail with, the previous user's refresh (F6)", async () => {
+    const s = later(REFRESH, { "GET /api/things/": () => json(200, { ok: true }) });
+    setAccessToken("token-7-old", 0);
+    const old = failure(refreshAccessToken("token-7-old"));
+    await vi.waitFor(() => { expect(s.count(REFRESH)).toBe(1); });
+    const releaseOld = s.release;
+    s.next(true);
+    setAccessToken("token-8-old", 0);
+    const things = failure(apiRequest("/api/things/"));
+    await vi.waitFor(() => { expect(s.count(REFRESH)).toBe(2); });
+    releaseOld(json(200, tokenBody("token-8-new", user({ id: 8 }))));
+    expect(await things).toBe("resolved");
+    expect(getAccessToken()).toBe("token-8-new");
+    void old;
+  });
+
+  test("a refresh that waited for the lock while the session changed is never sent (F6)", async () => {
+    let grant: () => void = () => undefined;
+    vi.stubGlobal("navigator", {
+      locks: { request: (_name: string, fn: () => Promise<unknown>) => new Promise<void>((resolve) => { grant = resolve; }).then(fn) },
+    });
+    const s = later(REFRESH);
+    setAccessToken("token-7-old", 0);
+    const old = failure(refreshAccessToken("token-7-old"));
+    s.next(false);
+    grant();
+    expect(await old).toMatchObject({ code: "identity_changed" });
+    expect(s.count(REFRESH)).toBe(0);
+  });
+
+  test("a late /me answer about the previous user is refused (F2)", async () => {
+    const s = later("GET /api/auth/me/");
+    const me = failure(fetchMe());
+    s.next(true);
+    s.release(json(200, user({ id: 7 })));
+    expect(await me).toMatchObject({ code: "identity_changed" });
+  });
+
+  test("a loud save that shares a quiet refresh still reports the lost session, once (F3)", async () => {
+    const s = later(REFRESH);
+    setAccessToken("token-7-old", 0);
+    const quiet = failure(refreshAccessToken("token-7-old", { quiet: true }));
+    const saves = [1, 2].map(() => failure(apiRequest("/api/things/", { method: "POST", body: {} })));
+    await vi.waitFor(() => { expect(s.count(REFRESH)).toBe(1); });
+    s.release(apiError(401, "token_revoked"));
+    await Promise.all([quiet, ...saves]);
+    expect(s.count(REFRESH)).toBe(1);
+    expect(s.h.lost).toEqual(["token_revoked"]);
+  });
+});
+
 describe("refresh timeout (review F3)", () => {
   test("a refresh that never answers is abandoned after 15 s, the session is kept and the lock is released", async () => {
     vi.useFakeTimers();
@@ -195,7 +337,7 @@ describe("logout racing a refresh (review F4)", () => {
     const other = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("inventory-auth");
     if (other !== null) other.onmessage = (event: MessageEvent<unknown>) => heard.push(event.data);
     installFetch({ [REFRESH]: () => apiError(401, "refresh_token_missing", "none") });
-    await expect(withSessionLostSuppressed(() => refreshAccessToken(null))).rejects.toMatchObject({ code: "refresh_token_missing" });
+    await expect(refreshAccessToken(null, { quiet: true })).rejects.toMatchObject({ code: "refresh_token_missing" });
     await new Promise((resolve) => setTimeout(resolve, 30));
     expect(h.lost).toEqual([]);
     expect(heard).toEqual([]);
