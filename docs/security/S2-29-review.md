@@ -91,3 +91,17 @@ Fix: remove `get_placeholder`, correct the comment and keep the tests, which mus
 
 ## Owner decisions
 The coordinator reports that the owner approved the designs in PR 40, shown with 3 decimals and with fractions for every unit. I did not verify that: PR 40 is not in this branch, and `docs/design/open-questions.md` Q19 here still says precision and fractions are undecided. This does not affect the verdict. The owner's own approval should be the record, and Q19 should be updated by its owning thread.
+
+---
+
+# Re-check at head 517b686 (diff 9fc754d..517b686), 2026-12-26
+
+## Verdict: APPROVED, on condition that the full CI run on this head is green. No finding remains open for S2-29.
+
+Checked by reading only; I ran nothing. The coordinator reports, not verified by me: 323 passed on PostgreSQL 16 in `test_decimal_quantities.py` and `test_membership_ban.py`, mypy and ruff clean, full CI still running.
+
+- **R1, closed.** A `Cast` is accepted only when its own output field is a QuantityField and everything inside it is accepted. This also holds for a `Cast` nested in a `bulk_update` Case. The cast-to-integer example is in the refusal test for update, save, bulk_update and insert. The outer cast that Django builds for plain-value `bulk_update` uses the QuantityField itself, so it still works.
+- **R2, closed.** `get_placeholder` and its comment are gone, and nothing else refers to it. `get_db_prep_save` still refuses expressions on both UPDATE and INSERT. Multi-row inserts on PostgreSQL can use UNNEST again; each value is checked before it goes into the array, and Django casts to plain `numeric[]`, so no check is lost.
+- The diff touches only `quantities.py`, its test file and this report. No test was removed or weakened.
+
+Carried to S2-05, as recorded above: the rest of F4 (one audit form for non-DRF writes) and F5 (strict grammar for imported text).
