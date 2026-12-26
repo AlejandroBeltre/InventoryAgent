@@ -20,6 +20,7 @@
   A.esc = esc;
   function fmtNum(n, o) { return new Intl.NumberFormat(loc(), o).format(n); }
   A.num = fmtNum;
+  A.dateTime = function (iso) { return new Intl.DateTimeFormat(loc(), { dateStyle: 'medium', timeStyle: 'short', timeZone: 'America/Santo_Domingo' }).format(new Date(iso)); };
   A.money = function (n) { return fmtNum(n, { style: 'currency', currency: CURRENCY }); };
   A.date = function (iso) { if (!iso) return '\u2014'; return new Intl.DateTimeFormat(loc(), { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(iso + 'T00:00:00Z')); };
   function fmt(str, p) {
@@ -54,6 +55,13 @@
   A.unitGroups = function (kinds) {
     return kinds.map(function (k) { return [t('unit.kind.' + k), A.data.units.filter(function (u) { return u.kind === k; }).map(function (u) { return [u.code, A.unitName(u.code) + (k === 'weight' || k === 'volume' ? ' (' + t('unit.' + u.code + '.abbr') + ')' : '')]; })]; });
   };
+  /* Quantities are exact decimals (Q19): QTY.decimals places at most, more is refused and never rounded. One constant, so the default is cheap to change. */
+  var QTY = { decimals: 3, max: '99999999999.999' }, QTY_RE = /^-?\d+(\.\d+)?$/;
+  A.QTY = QTY;
+  A.isQty = function (s) { s = String(s == null ? '' : s).trim(); return QTY_RE.test(s) && (s.split('.')[1] || '').length <= QTY.decimals && Math.abs(+s) <= +QTY.max; };
+  /* Live line under a quantity field: reads the value back with its unit, so 1.500 typed for fifteen hundred is noticed. */
+  function readsAs(f, v) { var it = f.unitOf ? A.data.itemById(+f.unitOf(L.form)) : null; return it && A.isQty(v) && +v !== 0 && !(f.positive && +v < 0) ? t('hint.quantity_reads_as', { quantity: A.qty(it.id, +v) }) : ''; }
+  var READS = {};
   A.netLabel = function (it) { return it.netQty ? t('net.label', { qty: A.num(it.netQty), unit: t('unit.' + it.netUnit + '.abbr') }) : '\u2014'; };
   A.qty = function (itemId, n) { var it = A.data.itemById(itemId); return A.num(n) + ' ' + A.unit(it.stockUnit, n); };
   A.packLabel = function (p) { var it = A.data.itemById(p.itemId); return t('pack.label', { qty: A.num(p.pack), stockUnit: A.unit(it.stockUnit, p.pack), packUnit: A.unit(p.packUnit, 1) }); };
@@ -116,9 +124,10 @@
     } else if (f.type === 'date') {
       ctl = '<input class="input" type="date"' + attrs + ' value="' + esc(v) + '">';
     } else {
-      ctl = '<input class="input" type="text"' + (f.type === 'int' ? ' inputmode="numeric"' : f.type === 'decimal' ? ' inputmode="decimal"' : '') + attrs + ' value="' + esc(v) + '"' + (f.type === 'text' && f.max ? ' maxlength="' + (f.max + 20) + '"' : '') + ' autocomplete="off">';
+      ctl = '<input class="input" type="text"' + (f.type === 'int' ? ' inputmode="numeric"' : (f.type === 'decimal' || f.type === 'qty') ? ' inputmode="decimal"' : '') + attrs + ' value="' + esc(v) + '"' + (f.type === 'text' && f.max ? ' maxlength="' + (f.max + 20) + '"' : '') + ' autocomplete="off">';
     }
-    return '<div class="field"><label for="' + id + '">' + lbl + '</label>' + ctl + (f.hint ? '<p class="hint" id="h-' + f.name + '">' + t(f.hint) + '</p>' : '') + (er ? '<p class="err" id="e-' + f.name + '">' + t(er[0], er[1]) + '</p>' : '') + '</div>';
+    if (f.type === 'qty') READS[f.name] = f;
+    return '<div class="field"><label for="' + id + '">' + lbl + '</label>' + ctl + (f.unitOf ? '<p class="reads" id="r-' + f.name + '" aria-live="polite">' + esc(readsAs(f, v)) + '</p>' : '') + (f.hint ? '<p class="hint" id="h-' + f.name + '">' + t(f.hint, { decimals: QTY.decimals }) + '</p>' : '') + (er ? '<p class="err" id="e-' + f.name + '">' + t(er[0], er[1]) + '</p>' : '') + '</div>';
   };
   A.validate = function (fields, vals) {
     var errs = {};
@@ -127,6 +136,13 @@
       if (f.type === 'checkbox') return;
       if (s === '') { if (f.req) e = [f.reqKey || 'val.required']; }
       else if (f.type === 'int') { if (!/^[+-]?\d+$/.test(s)) e = ['val.integer']; else if (f.min != null && +s < f.min) e = [f.minKey || 'val.min_integer', { min: f.min }]; }
+      else if (f.type === 'qty') {
+        if (!QTY_RE.test(s)) e = ['val.decimal_format'];
+        else if ((s.split('.')[1] || '').length > QTY.decimals) e = ['val.max_decimals', { max: QTY.decimals }];
+        else if (Math.abs(+s) > +QTY.max) e = ['val.max_quantity', { max: fmtNum(+QTY.max) }];
+        else if (f.positive && +s <= 0) e = ['val.positive_number'];
+        else if (f.min != null && +s < f.min) e = [f.minKey || 'val.min_number', { min: f.min }];
+      }
       else if (f.type === 'decimal') { if (!/^\d*\.?\d+$|^-\d*\.?\d+$/.test(s)) e = ['val.number']; else if (f.min != null && +s < f.min) e = ['val.min_number', { min: f.min }]; }
       else if (f.type === 'date') { if (isNaN(Date.parse(s))) e = ['val.date_invalid']; }
       else if (f.type === 'text' || f.type === 'textarea') { if (f.max && s.length > f.max) e = ['val.max_length', { max: f.max }]; }
@@ -202,6 +218,28 @@
     D.yes = onYes;
   };
 
+  /* ---------- step-up (fresh MFA proof), shared by security.html and team.html ---------- */
+  var SU = { err: null, attempts: 0, enabled: true, onOk: null };
+  function codeLine(c) { return '<p class="muted"><span class="code">' + t('common.error_code', { code: c }) + '</span></p>'; }
+  A.codeLine = codeLine;
+  A.stepUp = function (onOk, enabled) { SU = { err: null, attempts: 0, enabled: enabled !== false, onOk: onOk }; A.resetForm({}); A.dialog(stepHtml, { alert: true, focus: '#su-code' }); };
+  function stepHtml() {
+    var e = SU.err, locked = e && e.key === 'account_locked';
+    var banner = e ? A.banner(e.warn ? 'warning' : 'danger', t('err.' + e.key, e.params), '', { id: 'errsum', role: 'alert', extra: codeLine(e.key) + (e.clock ? '<p>' + t('mfa.clock_hint') + '</p>' : '') + (e.note ? '<p>' + t(e.note) + '</p>' : '') }) : '';
+    if (!SU.enabled) return '<h2 id="dlg-title">' + t('stepup.title') + '</h2>' + A.banner('warning', t('err.mfa_not_enabled'), t('stepup.not_enabled'), { role: 'alert', extra: codeLine('mfa_not_enabled') }) + '<div class="actions"><a class="btn btn-primary" href="login-mfa.html#enrol_intro_pw">' + t('security.enrol') + '</a>' + A.btn(t('common.cancel'), { act: 'dlg-close' }) + '</div>';
+    return '<h2 id="dlg-title">' + t('stepup.title') + '</h2><p>' + t('stepup.body', { minutes: 5 }) + '</p>' + banner + '<form data-form="stepup" novalidate><div class="field"><label for="su-code">' + t('mfa.code') + ' <span class="req" aria-hidden="true">*</span></label><input class="input mono" id="su-code" data-f="code" autocomplete="one-time-code" inputmode="text" spellcheck="false" aria-describedby="su-h"' + (e && e.key === 'invalid_mfa_code' ? ' aria-invalid="true"' : '') + (locked ? ' disabled' : '') + ' value="' + esc(L.form.code || '') + '"><p class="hint" id="su-h">' + t('mfa.code_hint') + '</p></div>' +
+      '<div class="actions">' + A.btn(t('stepup.submit'), { kind: 'primary', type: 'submit', disabled: locked }) + A.btn(t('common.cancel'), { act: 'dlg-close' }) + '</div></form><p class="hint">' + t('mock.demo_code') + '</p>';
+  }
+  function stepSubmit() {
+    var c = String(L.form.code || '').trim();
+    if (S.state === 'offline') { SU.err = { key: 'network_error', warn: true }; refresh('errsum'); return; }
+    if (S.state === 'error') { SU.err = { key: 'server_error' }; refresh('errsum'); return; }
+    if (c === '123456' || /^[A-Za-z2-7]{4}(-?[A-Za-z2-7]{4}){3}$/.test(c)) { var ok = SU.onOk; A.closeDialog(true); if (ok) ok(); return; }
+    SU.attempts++;
+    SU.err = SU.attempts >= 3 ? { key: 'account_locked', params: { minutes: 15 }, note: 'mfa.lockout_note' } : { key: 'invalid_mfa_code', clock: true };
+    L.form.code = ''; refresh(SU.attempts >= 3 ? 'errsum' : 'su-code');
+  }
+
   /* ---------- rendering ---------- */
   var NAV = [['items', 'nav.items', 'items.html', false, 'inventory_2'], ['suppliers', 'nav.suppliers', 'other.html#suppliers', false, 'local_shipping'], ['sales', 'nav.sales', 'other.html#sales', false, 'point_of_sale'], ['parts', 'nav.supplier_parts', 'parts.html', false, 'category'], ['purchases', 'nav.purchases', 'purchases.html', false, 'shopping_cart'], ['stock', 'nav.stock', 'stock.html', false, 'warehouse'], ['import', 'nav.import', 'import.html', true, 'upload_file']];
 
@@ -254,11 +292,11 @@
       '<div class="menuwrap"><button type="button" class="btn" id="usermenu" aria-haspopup="menu" aria-expanded="false" aria-controls="umenu" data-act="usermenu" title="' + t('user.menu') + '">' + icon('account_circle') + '<span class="menulbl">' + t('user.menu') + '</span>' + icon('expand_more') + '</button>' +
       '<div class="menu" id="umenu" role="menu" hidden><div class="who" role="presentation">' + t('user.signed_in_as', { email: USER }) + '<br>' + t('role.' + S.role) + '</div>' +
       '<button type="button" role="menuitem" data-act="go" data-href="security.html">' + icon('shield_lock') + t('user.security') + '</button><button type="button" role="menuitem" data-act="go" data-href="login.html#changepw">' + icon('password') + t('user.change_password') + '</button><button type="button" role="menuitem" data-act="go" data-href="login.html#logged_out">' + icon('logout') + t('user.logout') + '</button></div></div></header>' +
-      '<nav class="sidebar" id="sidebar" aria-label="' + t('a11y.main_nav') + '"><h2>' + t('nav.group_data') + '</h2>' + nav + '</nav><main id="main" tabindex="-1"></main></div>';
+      '<nav class="sidebar" id="sidebar" aria-label="' + t('a11y.main_nav') + '"><h2>' + t('nav.group_data') + '</h2>' + nav + (S.role === 'admin' ? '<h2 class="navgroup">' + t('nav.group_admin') + '</h2><a href="team.html"' + (O.nav === 'team' ? ' aria-current="page"' : '') + '>' + icon('admin_panel_settings') + t('nav.team') + '</a>' : '') + '</nav><main id="main" tabindex="-1"></main></div>';
   }
   function mainHtml() {
     var c = ctx(), pre = '';
-    if (O.needs === 'edit' && !c.canEdit || S.state === 'forbidden') return A.forbidden();
+    if (O.needs === 'edit' && !c.canEdit || O.needs === 'admin' && S.role !== 'admin' || S.state === 'forbidden') return A.forbidden();
     if (S.state === 'offline') pre = A.banner('warning', '', t('state.offline'), { role: 'status' });
     if (S.state === 'loading') return pre + '<h1>' + t(O.titleKey) + '</h1>' + A.skeleton();
     if (S.state === 'error') return pre + '<h1>' + t(O.titleKey) + '</h1>' + A.loadFailed();
@@ -331,7 +369,7 @@
   });
   document.addEventListener('input', function (e) {
     var el = e.target;
-    if (el.dataset.f) { L.form[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; L.dirty = true; if (O.onField) O.onField(el.dataset.f, ctx()); }
+    if (el.dataset.f) { L.form[el.dataset.f] = el.type === 'checkbox' ? el.checked : el.value; L.dirty = true; Object.keys(READS).forEach(function (n) { var r = document.getElementById('r-' + n); if (r) { var tx = readsAs(READS[n], L.form[n]); if (r.textContent !== tx) r.textContent = tx; } }); if (O.onField) O.onField(el.dataset.f, ctx()); }
     if (el.dataset.filter) { L.filters[el.dataset.filter] = el.value; L.page = 0; render(); }
   });
   document.addEventListener('change', function (e) {
@@ -342,6 +380,7 @@
   document.addEventListener('submit', function (e) {
     var f = e.target.closest('form[data-form]'); if (!f) return; e.preventDefault();
     if (f.dataset.form === 'relogin') { S.state = 'default'; A.closeDialog(true); render(); A.toast('common.saved'); return; }
+    if (f.dataset.form === 'stepup') { stepSubmit(); return; }
     if (O.onSubmit) O.onSubmit(f.dataset.form, ctx());
   });
   window.addEventListener('online', function () { A.toast('state.back_online'); });

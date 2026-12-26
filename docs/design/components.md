@@ -40,6 +40,8 @@ All colours, sizes and motion come from `tokens.json`. Every component works wit
 | **QR and setup key** | QR drawn client-side from `otpauth_uri` (inline SVG or canvas, dark squares on a white tile in both themes for scanner contrast) with a text alternative; the setup key is shown in groups of four beside a Copy key button and a warning to keep it private; the setup link sits in a collapsed details element. Never log or store the key. |
 | **Recovery codes list** | Ordered list of 10 codes, monospace, two columns; actions Copy all, Download as text file, Print (print stylesheet hides everything but the codes); a warning that they are shown once; a required checkbox before Continue. After leaving the screen the codes are cleared from memory. |
 | **Step-up dialog** | `alertdialog` with title, validity window text, one code field (TOTP or recovery), Verify and continue, Cancel; error banner with code; lockout disables the field; focus returns to the opener on cancel and the action continues on success. Reusable for any sensitive action. |
+| **One-time link** | Read-only monospace field with a primary Copy link button, who it is for and until when, a warning that it is shown once, and how to hand it over. Focus starts on Copy link. Cleared from memory when the dialog closes; never logged. |
+| **Password confirmation dialog** | Used by create link and reset. Effects first, then "Your password", then the action. Reset is an `alertdialog` with focus on Cancel and a danger button; errors appear in a banner with the code and the password is cleared. |
 | **MFA status** | Status pill (On, Off, Setup started), required-by-organisation banner with reason, recovery codes remaining with a warning at 3 or fewer. |
 
 ## Unit components (Q17)
@@ -48,6 +50,7 @@ All colours, sizes and motion come from `tokens.json`. Every component works wit
 |---|---|
 | **Unit select** | Native `select` with `optgroup` per kind (Weight, Volume, Count, Packaging; labels `unit.kind.*`). Option text is the singular unit name, with the abbreviation for weight and volume ("Pound (lb)"). Variants: all kinds (stock unit), weight and volume only (net content unit), packaging only (pack unit). Empty option "—". Names are copy keys by unit code, not free text. |
 | **Quantity with unit** | A number always followed by the unit name in the right plural ("1 bag", "200 bags"). Number is tabular, unit is plain text; right-aligned columns keep the unit with the number. Never a bare quantity. |
+| **Quantity field** | Text input with `inputmode=decimal`, up to 3 decimals (a setting, not a fixed text), decimal point only. Under it the read-back line ("Reads as 12.5 kilograms.", `aria-live=polite`, empty until the item is chosen and the number is valid), then the hint, then the error. Refuses, never rounds. |
 | **Net content label** | Quantity plus abbreviation ("5 lb", "454 g"); a dash when not set. |
 | **Pack label** | "{N} {stock unit} per {pack unit}" ("10 bags per box" / "10 bolsas por caja"); the stock unit follows the plural of N, the pack unit is singular. Used in lists, purchase part pickers and the live preview line on the part form. If either side is unknown it is never shown as a bare number. |
 
@@ -71,6 +74,8 @@ Font: Material Symbols Outlined, weight 400, fill 0, 20px (Apache-2.0). Mockups 
 | Back | `arrow_back` | Back | Atrás |
 | Previous and next page | `chevron_left`, `chevron_right` | Previous, Next | Anterior, Siguiente |
 | Language | `language` | group label "Language" | etiqueta de grupo "Idioma" |
+| Create one-time link, reset verification (icon plus text) | `link`, `lock_reset` | Create one-time link: Email, Reset: Email | Crear enlace de un solo uso: Correo, Restablecer: Correo |
+| Team verification (navigation) | `admin_panel_settings` | Team verification | Verificación del equipo |
 | Account menu | `account_circle`, `expand_more` | Account menu | Menú de cuenta |
 | Change password, log out | `password`, `logout` | Change password, Log out | Cambiar contraseña, Cerrar sesión |
 | Open navigation (narrow) | `menu` | Open navigation menu | Abrir el menú de navegación |
