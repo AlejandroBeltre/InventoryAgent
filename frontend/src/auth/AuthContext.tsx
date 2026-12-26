@@ -6,7 +6,7 @@ export const SIGNAL_DEBOUNCE_MS = 300;
 import { useTranslation } from "react-i18next";
 
 import * as authApi from "../api/auth";
-import { configureClient, endsSession, refreshAccessToken, withSessionLostSuppressed } from "../api/client";
+import { configureClient, endsSession, forgetSession, refreshAccessToken, signInCount } from "../api/client";
 import type { CrossTabSignal } from "../api/crossTab";
 import { clearAccessSession, getAccessToken } from "../api/tokenStore";
 import { appReload } from "./appReload";
@@ -62,7 +62,8 @@ export function authReducer(state: AuthState, action: Action): AuthState {
     case "signed_in":
       return { status: statusFor(action.user), user: action.user, sessionExpired: false, notice: null, bootError: null, sessionCode: null };
     case "user_reloaded":
-      return { ...state, status: statusFor(action.user), user: action.user };
+      // Only news about the user on screen. Anyone else's answer came too late (S2-08 review F2).
+      return state.user?.id === action.user.id ? { ...state, status: statusFor(action.user), user: action.user } : state;
     case "anonymous":
       return { status: "anonymous", user: null, sessionExpired: false, notice: action.notice, bootError: null, sessionCode: null };
     case "session_lost":
@@ -119,12 +120,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
 
   const boot = useCallback(async (): Promise<void> => {
     dispatch({ type: "booting" });
+    const signIns = signInCount();
     try {
       // Quiet: a visitor with no session is not "session lost" and must not tell other tabs so (F4).
-      await withSessionLostSuppressed(() => refreshAccessToken(null));
+      await refreshAccessToken(null, { quiet: true });
       const user = await authApi.fetchMe();
       dispatch({ type: "signed_in", user });
     } catch (error) {
+      if (signInCount() !== signIns) {
+        return; // the user signed in here while this ran: that sign-in decides what is shown
+      }
       if (isApiError(error) && error.status === 401) {
         dispatch({ type: "anonymous", notice: null }); // no session to restore: sign in
       } else {
@@ -150,7 +155,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     }
     verifying.current = true;
     try {
-      const me = await (quiet ? withSessionLostSuppressed(() => authApi.fetchMe()) : authApi.fetchMe());
+      const me = await authApi.fetchMe({ quiet });
       if (me.id !== shown.id) {
         clearAccessSession();
         appReload.run();
@@ -182,10 +187,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       if (ended || signals.has("signed_in")) {
         try {
           // Hint only: check through the cookie, quietly, under the Web Lock.
-          await withSessionLostSuppressed(() => refreshAccessToken(getAccessToken()));
+          await refreshAccessToken(getAccessToken(), { quiet: true });
         } catch (error) {
           if (isApiError(error) && error.status === 401 && error.code !== IDENTITY_CHANGED) {
-            clearAccessSession();
+            if (reason === "logout") {
+              forgetSession();
+            }
             dispatch(
               reason === "logout"
                 ? { type: "anonymous", notice: { kind: "logged_out" } }
@@ -226,7 +233,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       onRefreshed: () => {
         void verifyIdentity(false);
       },
-      shownUserId: () => stateRef.current.user?.id ?? null,
       onIdentityChanged: () => {
         appReload.run();
       },

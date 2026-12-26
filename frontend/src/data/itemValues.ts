@@ -37,7 +37,7 @@ export function validateItem(values: ItemValues): FieldErrors<keyof ItemValues> 
   if (name !== undefined) errors.name = name;
   if (values.stock_unit === "") errors.stock_unit = [{ key: "val.required" }];
 
-  const quantity = values.net_content_quantity.trim();
+  const quantity = values.net_content_quantity;
   if (quantity === "") {
     if (values.net_content_unit !== "") errors.net_content_quantity = [{ key: "val.net_content_both" }];
   } else if (!/^-?\d+(\.\d+)?$/.test(quantity)) {
@@ -50,7 +50,7 @@ export function validateItem(values: ItemValues): FieldErrors<keyof ItemValues> 
 }
 
 function netContent(values: ItemValues): Pick<ItemCreate, "net_content_quantity" | "net_content_unit"> {
-  const quantity = values.net_content_quantity.trim();
+  const quantity = values.net_content_quantity;
   return {
     net_content_quantity: quantity === "" ? null : quantity, // a string: decimals never pass through a float
     net_content_unit: values.net_content_unit === "" ? null : values.net_content_unit,

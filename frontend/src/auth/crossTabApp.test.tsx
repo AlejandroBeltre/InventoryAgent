@@ -6,6 +6,7 @@ import { apiError, installFetch, json, tokenBody, user } from "../test/fetchMock
 import { copy, renderApp } from "../test/render";
 import { anonymousRoutes, signedInRoutes } from "../test/setupApi";
 import { appReload } from "./appReload";
+import { authReducer, type AuthState } from "./AuthContext";
 
 const available = typeof BroadcastChannel !== "undefined";
 const REFRESH = "POST /api/auth/token/refresh/";
@@ -141,5 +142,17 @@ describe.skipIf(!available)("tabs of one browser (S2-07 review F1)", () => {
     await screen.findByRole("heading", { level: 1, name: copy("en", "auth.login_title") });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(heard).toEqual([]);
+  });
+});
+
+describe("late answers about the user (S2-08 review F2)", () => {
+  const shown = user({ id: 7 });
+  const base: AuthState = { status: "active", user: shown, sessionExpired: false, notice: null, bootError: null, sessionCode: null };
+
+  test("a reload never replaces the user on screen or signs anyone in", () => {
+    expect(authReducer(base, { type: "user_reloaded", user: user({ id: 8 }) })).toBe(base);
+    const anonymous: AuthState = { ...base, status: "anonymous", user: null };
+    expect(authReducer(anonymous, { type: "user_reloaded", user: shown })).toBe(anonymous);
+    expect(authReducer(base, { type: "user_reloaded", user: user({ id: 7, role: "viewer" }) }).user?.role).toBe("viewer");
   });
 });
