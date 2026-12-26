@@ -217,7 +217,7 @@ def test_every_history_route_needs_a_role_permission_and_has_no_delete() -> None
                 route.name,
                 method,
             )
-    assert seen == 10  # list and detail for each of the five resources
+    assert seen == 11  # list and detail for each of the five resources, and the stock overview
 
 
 def test_permission_instances_are_built_once_and_shared() -> None:
@@ -1328,6 +1328,102 @@ def test_purchase_supplier_filter_and_stock_filters(world: World) -> None:
     assert adj.get(url("stockadjustment"), {"reason": "theft"}).status_code == 400
 
 
+def test_purchase_received_filter(world: World) -> None:
+    pending = create("purchase", world.a, received_date=None)
+    received = create("purchase", world.a, ordered_date=day(9), received_date=day(4))
+    c = client(world.a)
+
+    def ids(value: str) -> list[int]:
+        return [r["id"] for r in body(c.get(url("purchase"), {"received": value}))["results"]]
+
+    assert ids("false") == [pending["id"]]
+    assert ids("true") == [received["id"]]
+    response = c.get(url("purchase"), {"received": "pending"})
+    assert response.status_code == 400 and body(response)["code"] == "invalid_filter"
+    assert c.get(url("sale"), {"received": "true"}).status_code == 400  # not a sale filter
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_rows_carry_the_stock_unit_of_their_item(world: World, kind: str) -> None:
+    with tenant_context(world.a.tenant):
+        item = Item.objects.create(sku="KG-1", name="cheese", stock_unit="kg")
+    row = create(kind, world.a, item=item.pk)
+    assert row["item_stock_unit"] == "kg"
+    c = client(world.a)
+    assert body(c.get(url(kind, row["id"])))["item_stock_unit"] == "kg"
+    sent = c.patch(url(kind, row["id"]), {"item_stock_unit": "lb"}, format="json")
+    assert sent.status_code == 200 and body(sent)["item_stock_unit"] == "kg"  # read only
+    with tenant_context(world.a.tenant):
+        assert Item.objects.get(pk=item.pk).stock_unit == "kg"
+
+
+# ---- stock overview ---------------------------------------------------------------------------
+
+OVERVIEW = "/api/stock-overview/"
+
+
+def test_overview_shows_the_latest_count_of_active_items_and_says_when_there_is_none(
+    world: World,
+) -> None:
+    counted, never = mk_item(world.a.tenant, "OV-1"), mk_item(world.a.tenant, "OV-2")
+    inactive = mk_item(world.a.tenant, "OV-3")
+    create("stockrecord", world.a, item=counted.pk, as_of_date=day(3), on_hand="7.250")
+    create("stockrecord", world.a, item=counted.pk, as_of_date=day(30), on_hand="99")
+    with tenant_context(world.a.tenant):
+        Item.objects.filter(pk=inactive.pk).update(is_active=False)
+    data = body(client(world.a, "viewer").get(OVERVIEW, {"search": "OV-"}))
+    assert data["results"] == [
+        {
+            "id": counted.pk,
+            "sku": "OV-1",
+            "name": "name-OV-1",
+            "stock_unit": "unit",
+            "latest_on_hand": "7.250",
+            "latest_count_date": day(3),
+        },
+        {
+            "id": never.pk,
+            "sku": "OV-2",
+            "name": "name-OV-2",
+            "stock_unit": "unit",
+            "latest_on_hand": None,
+            "latest_count_date": None,
+        },
+    ]
+
+
+def test_overview_never_shows_another_tenants_count(world: World) -> None:
+    mine = mk_item(world.a.tenant, "SAME-1")
+    theirs = mk_item(world.b.tenant, "SAME-1")
+    create("stockrecord", world.b, item=theirs.pk, on_hand="55")
+    rows = body(client(world.a).get(OVERVIEW, {"search": "SAME-1"}))["results"]
+    assert [(r["id"], r["latest_on_hand"]) for r in rows] == [(mine.pk, None)]
+
+
+def test_overview_is_read_only_ordered_and_strict(world: World) -> None:
+    for sku in ("ORD-2", "ORD-1"):
+        mk_item(world.a.tenant, sku)
+    c = client(world.a)
+    skus = [r["sku"] for r in body(c.get(OVERVIEW, {"search": "ORD-"}))["results"]]
+    assert skus == ["ORD-1", "ORD-2"]
+    down = body(c.get(OVERVIEW, {"search": "ORD-", "ordering": "-sku"}))["results"]
+    assert [r["sku"] for r in down] == ["ORD-2", "ORD-1"]
+    assert c.get(OVERVIEW, {"is_active": "false"}).status_code == 400
+    for method in ("post", "put", "patch", "delete"):
+        assert getattr(c, method)(OVERVIEW, {}, format="json").status_code == 405
+
+
+def test_overview_makes_a_fixed_number_of_queries(
+    world: World, django_assert_max_num_queries: Any
+) -> None:
+    c = client(world.a)
+    for n in range(12):
+        item = mk_item(world.a.tenant, f"Q-{n}")
+        create("stockrecord", world.a, item=item.pk)
+    with django_assert_max_num_queries(12):
+        assert len(body(c.get(OVERVIEW, {"search": "Q-"}))["results"]) == 12
+
+
 def test_filter_params_of_other_resources_are_unknown(world: World) -> None:
     c = client(world.a)
     assert c.get(url("sale"), {"is_stockout": "true"}).status_code == 400
@@ -1419,9 +1515,14 @@ def test_messages_are_in_the_callers_language(world: World) -> None:
 
 def test_every_history_route_is_in_the_cross_tenant_registry_with_all_declarations() -> None:
     expected = {f"history:{kind}-{suffix}" for kind in KINDS for suffix in ("list", "detail")}
+    expected.add("history:stockoverview-list")
     assert expected <= REGISTRY.names
     for endpoint in REGISTRY.endpoints:
         if not endpoint.url_name.startswith("history:"):
+            continue
+        if endpoint.url_name == "history:stockoverview-list":
+            assert not endpoint.writable and endpoint.read_only_reason
+            assert (endpoint.page_size_param, endpoint.max_page_size) == ("page_size", 100)
             continue
         assert endpoint.foreign_fk_payload is not None and endpoint.missing_fk_payload is not None
         assert endpoint.own_payload is not None

@@ -48,16 +48,26 @@ const ABBREVIATIONS: Readonly<Record<string, AbbreviationKey | undefined>> = {
 const KINDS = ["weight", "volume", "count", "packaging"] as const;
 export type UnitKind = (typeof KINDS)[number];
 export const ALL_KINDS: readonly UnitKind[] = KINDS;
+export const PACK_KINDS: readonly UnitKind[] = ["packaging"];
 export const NET_CONTENT_KINDS: readonly UnitKind[] = ["weight", "volume"];
 
 function capitalise(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-/** Singular name with a capital, as a label: "Bag", "Bolsa". */
-export function unitName(t: TFunction, code: string, fallback: string = code): string {
+function word(t: TFunction, code: string, count: number, fallback: string = code): string {
   const key = (NAMES as Readonly<Record<string, (typeof NAMES)[StockUnitCode] | undefined>>)[code];
-  return capitalise(key === undefined ? fallback : t(key, { count: 1 }));
+  return key === undefined ? fallback : t(key, { count });
+}
+
+/** Singular name with a capital, as a label: "Bag", "Bolsa". */
+export function unitName(t: TFunction, code: string, fallback?: string): string {
+  return capitalise(word(t, code, 1, fallback));
+}
+
+/** The word that follows a quantity (decimal text): "bag" after 1 or -1, "bags" after anything else. */
+export function unitWord(t: TFunction, code: string, quantity: string): string {
+  return word(t, code, /^-?0*1(\.0+)?$/.test(quantity) ? 1 : 2);
 }
 
 /** Options for a unit select, one group per kind; weight and volume show the abbreviation too. */

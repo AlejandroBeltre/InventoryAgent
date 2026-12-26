@@ -1,41 +1,37 @@
-// Endpoint functions for items, suppliers and units (S2-03, S2-21). Thin and typed; no state.
+// Endpoint functions for items, suppliers, supplier parts, locations and units (S2-03, S2-21). Thin and typed; no state.
 // Paths and query names are checked against the generated schema, so a renamed endpoint or
 // parameter fails the type check instead of failing in the browser.
 
 import { apiRequest } from "./client";
+import { allPages, MAX_PAGE_SIZE, resource, withQuery, type QueryOf } from "./query";
 import type { paths } from "./schema";
 import type {
   Item,
   ItemCreate,
   ItemPatch,
+  Location,
   Page,
   Supplier,
   SupplierCreate,
+  SupplierPart,
+  SupplierPartCreate,
+  SupplierPartPatch,
   SupplierPatch,
   Unit,
 } from "./types";
 
-type QueryOf<P extends keyof paths> = paths[P] extends { get: { parameters: { query?: infer Q } } } ? NonNullable<Q> : never;
-
 export type ItemQuery = QueryOf<"/api/items/">;
 export type SupplierQuery = QueryOf<"/api/suppliers/">;
 export type ItemOrdering = NonNullable<ItemQuery["ordering"]>[number];
+export type PartQuery = QueryOf<"/api/supplier-parts/">;
+export type PartOrdering = NonNullable<PartQuery["ordering"]>[number];
 export type SupplierOrdering = NonNullable<SupplierQuery["ordering"]>[number];
 
 const ITEMS = "/api/items/" satisfies keyof paths;
 const SUPPLIERS = "/api/suppliers/" satisfies keyof paths;
+const PARTS = "/api/supplier-parts/" satisfies keyof paths;
+const LOCATIONS = "/api/locations/" satisfies keyof paths;
 const UNITS = "/api/units/" satisfies keyof paths;
-
-function withQuery(path: string, query: Record<string, string | number | boolean | readonly string[] | undefined>): string {
-  const params = new URLSearchParams();
-  for (const [name, value] of Object.entries(query)) {
-    if (value !== undefined) {
-      params.set(name, Array.isArray(value) ? value.join(",") : String(value));
-    }
-  }
-  const text = params.toString();
-  return text === "" ? path : `${path}?${text}`;
-}
 
 export function listItems(query: ItemQuery, signal?: AbortSignal): Promise<Page<Item>> {
   return apiRequest(withQuery(ITEMS, query), { signal });
@@ -73,4 +69,22 @@ export function updateSupplier(id: number, body: SupplierPatch): Promise<Supplie
 export async function listUnits(signal?: AbortSignal): Promise<Unit[]> {
   const body = await apiRequest<{ results: Unit[] }>(UNITS, { signal });
   return body.results;
+}
+
+export const supplierParts = resource<SupplierPart, PartQuery, SupplierPartCreate, SupplierPartPatch>(PARTS);
+
+export function allItems(query: Pick<ItemQuery, "is_active">, signal?: AbortSignal): Promise<Item[]> {
+  return allPages((page) => listItems({ ...query, ordering: ["sku"], page, page_size: MAX_PAGE_SIZE }, signal));
+}
+
+export function allSuppliers(query: Pick<SupplierQuery, "is_active">, signal?: AbortSignal): Promise<Supplier[]> {
+  return allPages((page) => listSuppliers({ ...query, ordering: ["name"], page, page_size: MAX_PAGE_SIZE }, signal));
+}
+
+export function allSupplierParts(query: Pick<PartQuery, "item" | "supplier" | "is_active" | "ordering">, signal?: AbortSignal): Promise<SupplierPart[]> {
+  return allPages((page) => supplierParts.list({ ...query, page, page_size: MAX_PAGE_SIZE }, signal));
+}
+
+export function allLocations(signal?: AbortSignal): Promise<Location[]> {
+  return allPages((page) => apiRequest(withQuery(LOCATIONS, { page, page_size: MAX_PAGE_SIZE }), { signal }));
 }
