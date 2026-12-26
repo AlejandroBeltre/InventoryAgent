@@ -1,4 +1,5 @@
 import type { Item, ItemCreate, ItemPatch, NetContentUnitCode, StockUnitCode } from "../api/types";
+import { plainDecimal } from "../i18n/decimals";
 import { checkText, type FieldErrors } from "./recordForm";
 
 /** What the item form holds: text as typed, "" for an empty select. */
@@ -12,11 +13,6 @@ export interface ItemValues {
 }
 
 export const NEW_ITEM: ItemValues = { sku: "", name: "", stock_unit: "", net_content_quantity: "", net_content_unit: "", is_active: true };
-
-/** "5.000" from the API is edited as "5"; only zeros that say nothing are left out. */
-export function plainDecimal(value: string): string {
-  return value.includes(".") ? value.replace(/\.?0+$/, "") : value;
-}
 
 export function itemValues(item: Item): ItemValues {
   return {

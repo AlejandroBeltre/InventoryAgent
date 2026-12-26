@@ -43,6 +43,8 @@ select.input.autow { width: auto; }
 .input[aria-invalid="true"] { border-color: var(--danger); border-width: 2px; }
 .input:disabled { background: var(--surface-2); color: var(--text-muted); }
 .hint { font-size: var(--fs-sm); color: var(--text-muted); margin: var(--sp-1) 0 0; }
+.reads { font-size: var(--fs-sm); font-weight: 600; margin: var(--sp-1) 0 0; }
+.reads:empty { display: none; }
 .err { font-size: var(--fs-sm); color: var(--danger); margin: var(--sp-1) 0 0; font-weight: 600; }
 .err::before { content: "\2715  "; }
 .check { display: flex; gap: var(--sp-2); align-items: flex-start; }

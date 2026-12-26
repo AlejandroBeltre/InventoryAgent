@@ -16,6 +16,8 @@ export interface Column<Row> {
   label: ParseKeys;
   /** The server can order by this column. */
   sortable?: boolean;
+  /** Right-aligned with tabular figures. */
+  numeric?: boolean;
   cell: (row: Row) => React.ReactNode;
 }
 
@@ -24,9 +26,11 @@ interface DataTableProps<Row> {
   columns: Column<Row>[];
   rows: Row[];
   rowKey: (row: Row) => number;
-  sort: Sort;
-  onSort: (sort: Sort) => void;
-  actions: (row: Row) => React.ReactNode;
+  /** Left out when no column is sortable. */
+  sort?: Sort;
+  onSort?: (sort: Sort) => void;
+  /** Left out when a row has nothing to press. */
+  actions?: (row: Row) => React.ReactNode;
   busy: boolean;
 }
 
@@ -36,20 +40,21 @@ export function DataTable<Row>(props: DataTableProps<Row>): React.JSX.Element {
   const { t } = useTranslation();
 
   const header = (column: Column<Row>): React.JSX.Element => {
+    const align = column.numeric === true ? "num" : undefined;
     if (column.sortable !== true) {
       return (
-        <th scope="col" key={column.key}>
+        <th scope="col" key={column.key} className={align}>
           {t(column.label)}
         </th>
       );
     }
-    const direction = sort.key === column.key ? sort.direction : null;
+    const direction = sort?.key === column.key ? sort.direction : null;
     return (
-      <th scope="col" key={column.key} aria-sort={direction === null ? "none" : direction === "asc" ? "ascending" : "descending"}>
+      <th scope="col" key={column.key} className={align} aria-sort={direction === null ? "none" : direction === "asc" ? "ascending" : "descending"}>
         <button
           type="button"
           onClick={() => {
-            onSort({ key: column.key, direction: direction === "asc" ? "desc" : "asc" });
+            onSort?.({ key: column.key, direction: direction === "asc" ? "desc" : "asc" });
           }}
         >
           {t(column.label)}
@@ -66,20 +71,24 @@ export function DataTable<Row>(props: DataTableProps<Row>): React.JSX.Element {
         <thead>
           <tr>
             {columns.map(header)}
-            <th scope="col">
-              <span className="sr-only">{t("common.actions")}</span>
-            </th>
+            {actions === undefined ? null : (
+              <th scope="col">
+                <span className="sr-only">{t("common.actions")}</span>
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={rowKey(row)}>
               {columns.map((column) => (
-                <td key={column.key}>{column.cell(row)}</td>
+                <td key={column.key} className={column.numeric === true ? "num" : undefined}>{column.cell(row)}</td>
               ))}
-              <td>
-                <div className="rowactions">{actions(row)}</div>
-              </td>
+              {actions === undefined ? null : (
+                <td>
+                  <div className="rowactions">{actions(row)}</div>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>
