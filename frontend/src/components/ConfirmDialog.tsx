@@ -24,13 +24,19 @@ export function ConfirmDialog(props: ConfirmDialogProps): React.JSX.Element {
   const { title, body, confirmLabel, cancelLabel, busy, blocked, error, onConfirm, onCancel } = props;
   const { t } = useTranslation();
   const off = busy === true || blocked === true;
+  // Not while the request runs: it cannot be called back, so closing would look like a cancel.
+  const cancel = (): void => {
+    if (busy !== true) {
+      onCancel();
+    }
+  };
   return (
-    <Dialog titleId="confirm-title" initialFocusId="confirm-cancel" alert onClose={onCancel}>
+    <Dialog titleId="confirm-title" initialFocusId="confirm-cancel" alert onClose={cancel}>
       <h2 id="confirm-title">{title}</h2>
       <p>{body}</p>
       {error === undefined || error === null ? null : <ErrorBanner error={error} />}
       <div className="actions">
-        <button type="button" className="btn" id="confirm-cancel" onClick={onCancel}>
+        <button type="button" className="btn" id="confirm-cancel" aria-disabled={busy === true ? true : undefined} onClick={cancel}>
           {cancelLabel ?? t("common.cancel")}
         </button>
         <button
