@@ -42,6 +42,15 @@ when it asks for item and supplier, a new part has no row to lock, and item or s
 deactivation holds one row, so no cycle forms. These locks are taken after any user or token
 lock (a catalog request holds neither).
 
+SUPPORT DELETION (S2-22, `support.services`) takes plain FOR UPDATE on catalog and history rows,
+of ONE model and in id order: it has to exclude the FOR KEY SHARE of a racing child insert. While
+it holds them it only reads child rows, inserts audit events and, for a restore, lets the
+live-parent trigger take FOR KEY SHARE on the parents in the order above. A writer that key-shares
+several parents in another order (a bulk insert) can deadlock with it; PostgreSQL then aborts one
+of the two, nothing is half written, and the operator runs the command again.
+`CatalogViewSet.get_object(for_update=True)` also takes plain FOR UPDATE, on the single row an API
+update edits.
+
 MEMBERSHIP ROWS (S2-26) come BEFORE the user row: an administrator's MFA link or reset locks the
 membership rows (`services._lock`, ordered by pk) to authorise the action, then `lock_user` on the
 member. Never lock a membership row after a user row.
