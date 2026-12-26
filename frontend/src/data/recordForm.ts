@@ -73,6 +73,14 @@ export function checkText(value: string, max: number): FieldMessage[] | undefine
   return [...value].length > max ? [{ key: "val.max_length", values: { max } }] : undefined;
 }
 
+/**
+ * No answer from the application itself: the connection broke, or a gateway gave up waiting. It may
+ * have been saved, so nothing may claim that it was not (S2-08 review H1).
+ */
+function isUnanswered(problem: unknown): boolean {
+  return problem instanceof NetworkError || (isApiError(problem) && problem.status >= 502);
+}
+
 interface RecordFormOptions<Values extends object> {
   initial: Values;
   /** Label of every field, in screen order. */
@@ -153,9 +161,8 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
       await save(values, initial);
     } catch (problem) {
       if (!onScreen.current) {
-        // The form that would say it is gone (S2-08 review G2). Without an answer nobody knows
-        // whether it was saved, so only a refusal claims that nothing changed.
-        toast(problem instanceof NetworkError ? "err.network_error" : "toast.save_failed");
+        // The form that would say it is gone (S2-08 review G2).
+        toast(isUnanswered(problem) ? "err.network_error" : "toast.save_failed");
         return;
       }
       const server = serverProblems(problem, names, uniqueField);

@@ -194,13 +194,13 @@ Still open, not blocking: the owner's approval of the new `fl_oz` copy (first re
 - Reviewed: commit `9aedee5` on `claude/project-thread-28sej1` against `origin/main` (`9b75539`).
 - Checks run by the reviewer, in a copy outside the repository: the full backend suite on a throwaway PostgreSQL 16 (2544 passed, 4 skipped), 468 frontend tests, type check and lint. Throwaway tests were added for the points below; those of the frontend use a mocked API, not a browser.
 
-## Verdict: APPROVED
+## Verdict for `9aedee5`: APPROVED (current HEAD: see "Part 2, re-review" below)
 
 No Critical, High or Medium findings. Nothing found lets data cross a tenant, be written under another user, or be saved with a value the user did not enter. Four Low findings are open and do not block. G1 and G2 concern lost input and a save failure that is not shown, and are best fixed in this PR.
 
 ## Findings
 
-### G1 (Low, open). A late answer in the supplier part dialog closes the next dialog
+### G1 (Low, fixed in `e02e89f`). A late answer in the supplier part dialog closes the next dialog
 
 `frontend/src/data/ItemParts.tsx:109-113` (`onSaved` always calls `setEditing(null)`).
 
@@ -210,7 +210,7 @@ Related, `ItemParts.tsx:52-57`: the dialog is drawn inside the table. If the rel
 
 Fix: close only the dialog that made the save, and draw the dialog outside `table()` so a failed reload cannot remove it. Add a test for each.
 
-### G2 (Low, open). A failed save is not shown when the user has left the form
+### G2 (Low, fixed in `e02e89f`). A failed save is not shown when the user has left the form
 
 `frontend/src/data/recordForm.ts:150-164`, used by every form of the data screens and by the part dialog.
 
@@ -218,7 +218,7 @@ Reproduced: press Save on an item, open another page from the menu, and the save
 
 Fix: when the form is no longer mounted, report the failure where the user is now, for example in the same area as the toasts, naming the record. New words need design copy in both languages. Add a test.
 
-### G3 (Low, open). A choice list can miss a row without saying so
+### G3 (Low, fixed in `e02e89f`). A choice list can miss a row without saying so
 
 `frontend/src/api/query.ts:42-54` (`allPages`).
 
@@ -226,7 +226,7 @@ The comment says a select never silently lacks rows. Reproduced on the function:
 
 Fix: compare the number of rows collected with the latest `count`, and read again or fail when they differ.
 
-### G4 (Low, open). A supplier id in the URL is converted before the server sees it
+### G4 (Low, fixed in `e02e89f`). A supplier id in the URL is converted before the server sees it
 
 `frontend/src/data/PartsPage.tsx:27-29`.
 
@@ -266,3 +266,32 @@ Fix: send the text as it is, as the item unit filter does.
 ## Still open from part 1
 
 The owner's confirmation of the `fl_oz` words, now recorded as awaiting confirmation in `APPROVALS.md`.
+
+## Part 2, re-review, 2026-12-26
+
+- Reviewed: the changes of `e02e89f`, at HEAD `0a86cc5`. HEAD is a merge of `main` and is identical to the automatic merge of its two parents. What it brings from `main` (S2-23, S2-30) was not reviewed here.
+- Checks run by the reviewer, in a copy outside the repository: 475 frontend tests, type check and lint pass. Each fix was undone one at a time (five changes) and at least one test failed each time. The backend suite was not run again; the author's commit changes no backend file.
+
+### Verdict for `0a86cc5`: APPROVED
+
+| Finding | Status | Evidence |
+|---|---|---|
+| G1 part dialog | Fixed | A late save closes only its own dialog, and a table that fails to reload leaves the open dialog and its text. Both are tested |
+| G2 late failure not shown | Fixed | A message appears on the page the user is on. Tested for a refusal and for a lost connection. The wording has one gap, H1 |
+| G3 missing row in a choice list | Fixed for the reported case | The list is read again when the count changes and fails visibly after three tries. One rare case remains, H2 |
+| G4 supplier id in the URL | Fixed | The text is sent unchanged, so the server refuses what is not an id |
+| G5 test coverage and load | Open, Info | No change asked for in this PR |
+| `fl_oz` words | Recorded as approved | `APPROVALS.md` quotes the owner's "yes" with a chat message id. The reviewer has no access to that chat and could not check it |
+
+### H1 (Low, new, not blocking). The late failure message can be wrong after a server error
+
+`frontend/src/data/recordForm.ts:155-159`.
+
+Every failure except a lost connection shows "Could not save. Nothing was changed." For a 5xx that is not certain: a gateway timeout (504) can arrive after the save was committed. Reproduced with a 504. The code comment states the right rule, that only a refusal may claim nothing changed, but the check covers only `NetworkError`. A user who believes the message may enter the same sale or purchase twice.
+
+Fix: use `toast.save_failed` only for a 4xx answer, and wording that does not claim the outcome for everything else. If no approved wording fits, design adds it.
+
+### H2 (Info). Remaining limits
+
+- `allPages` still misses a row if, between two pages, one row leaves the list and another enters it, so the count stays the same (reproduced on the function). This is much rarer than G3. A server-side search field would remove it.
+- The late message does not name the record and disappears after four seconds. When another dialog is open it is outside that dialog, so by reading it is drawn behind the backdrop and a screen reader may not announce it.
