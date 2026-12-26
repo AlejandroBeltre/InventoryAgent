@@ -17,7 +17,7 @@ import logging
 import re
 import warnings
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
@@ -39,12 +39,12 @@ MAX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024
 MAX_ZIP_ENTRIES = 1000
 MAX_NODES = 5_000_000  # elements plus attributes in the whole workbook
 MAX_PART_NODES = 100_000  # in a part that openpyxl holds in memory as a whole
+MAX_TOKEN_BYTES = 1024 * 1024  # one start tag with its attributes, which expat builds first
 MAX_ITEM_NODES = 20_000  # in one row or one string, also held as a whole
 MAX_DEPTH = 100  # nested elements
 MAX_SHEETS = 50
 MAX_SHEET_ROW = 1_048_576  # the last row Excel has
 MAX_CSV_VALUES = 1000  # in one record
-MAX_HEADERS = 50
 MAX_VALUE_CHARS = 300
 STRING_TAG = f"{{{SHEET_MAIN_NS}}}si"
 DELIMITERS = (",", ";", "\t")
@@ -98,9 +98,17 @@ class Table:
     blank_rows: int = 0
 
 
-def read_table(content: bytes, file_format: str, *, max_rows: int, known: Any) -> Table:
+def read_table(
+    content: bytes,
+    file_format: str,
+    *,
+    max_rows: int,
+    known: Callable[[str], bool],
+    check_header: Callable[[dict[int, str]], Any] = lambda header: None,
+) -> Table:
     """`known(header_text)` says whether a header is a template column; it finds the CSV
-    delimiter."""
+    delimiter. `check_header` refuses a wrong header before any row is read, so the template also
+    bounds how many cells each row keeps."""
     if file_format == "csv":
         source = _csv_rows(content, known)
     else:
@@ -113,9 +121,7 @@ def read_table(content: bytes, file_format: str, *, max_rows: int, known: Any) -
                 raise FileProblem("missing_header")
             header = row
             table.header = {i: cell.text for i, cell in row.cells.items()}
-            if len(table.header) > MAX_HEADERS:
-                strange = [text[:50] for text in table.header.values() if not known(text)]
-                raise FileProblem("unknown_columns", columns=[printable(t) for t in strange[:10]])
+            check_header(table.header)
         elif not row.cells:
             table.blank_rows += 1
         elif len(table.rows) == max_rows:
@@ -215,9 +221,13 @@ class _XmlScan:
         parser.StartElementHandler = self.start
         parser.EndElementHandler = self.end
         parser.StartDoctypeDeclHandler = self.doctype
+        fed = 0
         try:
             while chunk := source.read(64 * 1024):
                 parser.Parse(chunk, False)
+                fed += len(chunk)
+                if fed - max(parser.CurrentByteIndex, 0) > MAX_TOKEN_BYTES:
+                    raise FileProblem("too_complex")  # still inside one unfinished token
             parser.Parse(b"", True)
         except expat.ExpatError:
             raise FileProblem("unreadable") from None

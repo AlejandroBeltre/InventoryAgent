@@ -25,7 +25,18 @@ type ErrKey =
   | "err.validation_error"
   | "err.password_incorrect"
   | "err.reset_token_invalid"
-  | "err.invalid_mfa_code";
+  | "err.invalid_mfa_code"
+  | "err.mfa_challenge_expired"
+  | "err.mfa_challenge_invalid"
+  | "err.mfa_already_enabled"
+  | "err.mfa_not_enabled"
+  | "err.mfa_no_pending_enrolment"
+  | "err.mfa_no_pending_replacement"
+  | "err.mfa_required_by_policy"
+  | "err.mfa_enrolment_link_required"
+  | "err.mfa_enrolment_link_invalid"
+  | "err.step_up_required"
+  | "mfa.link_required_body";
 
 export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
   invalid_credentials: "err.login_failed",
@@ -49,6 +60,18 @@ export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
   current_password_incorrect: "err.password_incorrect",
   invalid_reset_token: "err.reset_token_invalid",
   invalid_mfa_code: "err.invalid_mfa_code",
+  // The password was right, but MFA must be set up first and that needs an administrator's link.
+  mfa_enrollment_required: "mfa.link_required_body",
+  mfa_challenge_expired: "err.mfa_challenge_expired",
+  mfa_challenge_invalid: "err.mfa_challenge_invalid",
+  mfa_already_enabled: "err.mfa_already_enabled",
+  mfa_not_enabled: "err.mfa_not_enabled",
+  mfa_no_pending_enrolment: "err.mfa_no_pending_enrolment",
+  mfa_no_pending_replacement: "err.mfa_no_pending_replacement",
+  mfa_required_by_policy: "err.mfa_required_by_policy",
+  mfa_enrolment_link_required: "err.mfa_enrolment_link_required",
+  mfa_enrolment_link_invalid: "err.mfa_enrolment_link_invalid",
+  step_up_required: "err.step_up_required",
 };
 
 const PASSWORD_PROBLEM_KEYS = {

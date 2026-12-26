@@ -1,17 +1,60 @@
 # S2-05 security review: CSV and Excel import engine
 
-Branch `claude/project-thread-w6lzep`, head 1e582f0, diff `origin/main...HEAD`. Reviewer: security agent.
+Branch `claude/project-thread-w6lzep`, first reviewed at 1e582f0, re-reviewed at 5c98346 and 02a9582, diff `origin/main...HEAD`. Reviewer: security agent.
 Skipped: `.mo` files and the generated `frontend/src/api/schema.d.ts`.
 
 **Method: code reading only.** Nothing was run in this review. The full suite passing on PostgreSQL is author-reported. The attack files below come from reading our code and the installed openpyxl 3.1.5 source. Memory figures are estimates. Each fix needs a test that fails on the current code.
 
-## Verdict: BLOCKED
+## Final verdict: APPROVED (not blocked)
 
-Findings 1, 2 and 3 must be fixed and re-reviewed. The limits meant to protect the worker's memory can be bypassed by a small crafted workbook, and a plain CSV has no such limit. The worker is shared by all tenants and also sends password-reset emails and flushes login failures (`accounts/tasks.py`).
+First review at 1e582f0: blocked on findings 1 to 3, with 4 to 7 also required. Re-review at 5c98346 (`git diff 1e582f0..5c98346`): findings 1 to 7 are closed, each with a test. It raised two new Low findings (10 and 11). Second re-review at 02a9582: both are closed, each with a test. No finding is open in the code; finding 8 is a follow-up task.
 
-Tenant isolation, the status machine, the all-or-nothing commit, bulk validation, roles and the edited guard tests are sound. Findings 4 to 7 are also required in this PR, but are small.
+The later merge of `main` (f5fd477) brings in S2-33, which has its own review, and changes no backend file.
 
-## Findings
+Both re-reviews were also code reading only. The author reports 888 import, catalog, history and i18n tests passing on PostgreSQL, and 50,000-row files taking under 25 s and about 240 MB. CI must be green before merge.
+
+Conditions on the human merge:
+- The follow-up tasks are in `docs/backlog.csv`: S2-35 (import queue, worker memory limit, sweep schedule; finding 4) and S2-36 (retention, upload rate limit, lock on the open-jobs count; finding 8). The author reports that the backlog thread is adding them. They were not in this branch at f5fd477.
+
+## Re-review of 5c98346
+
+| Finding | Status | Evidence |
+|---|---|---|
+| 1. Scan switched off by a namespace | Closed | The separator is `}` (`readers.py:214`) and `ExpatError` refuses the file (`:222`). Test with `xmlns:x="a b"` |
+| 2. Limits trusted the root tag | Closed | `_Archive.open` scans every part before anyone reads it, including through `read`, with the small limit by default. The large limit comes only from `open_streamed`, used for strings and sheets. A part scanned as streamed is scanned again when read whole. One `si` is limited like one `row`, and nested ones do not reset the count. Depth is limited. Tests for each |
+| 3. CSV without a cell limit | Closed | At most 1,000 values in a record and 50 header columns. Rows keep the cells under a header plus one stray. XLSX rows follow the same rule. Finding 11 was what remained, and is closed |
+| 4. Unlimited sheets | Closed in code | At most 50 sheets, one part cannot back two sheets, and the node budget covers the whole workbook |
+| 5. Large Excel integer | Closed | `to_integral_value`; `1e30` and `1e300` reject their row with `max_quantity` |
+| 6. Formula after a separator | Closed | A formula start after `;`, `,` or a tab gets an apostrophe |
+| 7. Cell values in warnings | Closed | Warnings are suppressed around the workbook and each row |
+| 8. Retention and rate limit | Follow-up | Task S2-36 |
+| 9. Info | Handled | `MemoryError` passes through, `x005F_` is decoded correctly, and variation selectors are refused. The author states that R-V4 is in the PR as the owner's choice; I did not check the PR text |
+
+The new code was also checked for new problems. Only the manifest, strings, workbook, relationships and styles are parsed now, so other parts are never opened. A part that is opened still has its DTD refused first. Decoded escapes such as `_x0000_` or a lone surrogate reach the strict text field and are refused, and are escaped in reports. The guard tests were not changed again.
+
+### 10. Low, closed in 02a9582: one start tag with millions of attributes
+
+**Closed:** `_XmlScan.run` compares the bytes given to expat with `CurrentByteIndex` after each 64 KB chunk and refuses an unfinished token longer than 1 MB. ElementTree reads a part only after this scan. Tests: an oversized tag is refused long before its end, and a 5 MB text still passes. As found at 5c98346:
+
+`backend/imports/readers.py:194-202` and `:219`
+
+Attributes are counted in the start-element callback. By then expat has buffered the whole tag and Python has built the dictionary of its attributes. A tag with a few million distinct attributes fits in the upload limit. The estimate is several hundred MB, up to about 1 GB, for a short time before `too_complex` is raised. It needs a deliberately crafted file from a signed-in admin or buyer, and the worker memory limit of finding 4 would contain it.
+
+**Required fix:** after each chunk, compare the bytes given to expat with `parser.CurrentByteIndex`, and refuse the part when an unfinished token is longer than about 1 MB. Test with one oversized tag.
+
+### 11. Low, closed in 02a9582: a wrong header is refused only after all rows are read
+
+**Closed:** `match_header` runs when the header is read, before any data row, so a row keeps at most the template's columns plus one stray cell. The rules and error codes are unchanged. Test for CSV and XLSX. As found at 5c98346:
+
+`backend/imports/readers.py:116` and `backend/imports/evaluate.py`, `_match_header`
+
+A header with up to 50 unknown columns is accepted while reading, so 50,000 rows of 51 cells are kept before the file is refused. The estimate is 300 to 500 MB. The largest template has 8 columns.
+
+**Required fix:** refuse unknown and repeated columns when the header is read, before the rows.
+
+## Findings of the first review (1e582f0)
+
+Line numbers refer to 1e582f0. The current status is in the table above.
 
 ### 1. Medium, blocking: the XML scan can be switched off by one namespace declaration
 
@@ -117,7 +160,7 @@ For a date cell outside the valid range, openpyxl calls `warn()` with the coordi
 | `validate_new_records` | Equivalent to `validate_record` for new rows. Field validators and `clean()` run for each row. Every CheckConstraint and UniqueConstraint of the six models is in the database. Relations are checked by the scoped `bulk_create` and NOT NULL |
 | Lock order | Part, item, supplier, each in pk order with no-key locks, the same as the single-record checks. The job row comes last. No new cycle found |
 | Audit | Rows and events share one transaction. Every created row is recorded with its values and the committing user. No change to the audit table or its grants |
-| Logs and errors | Unexpected errors log the type and the traceback places, not the message. The Celery failure carries only the class name. Finding 7 is the exception |
+| Logs and errors | Unexpected errors log the type and the traceback places, not the message. The Celery failure carries only the class name. Finding 7 was the exception and is fixed |
 | Approval integrity | Not touched. No purchase-order or approval code |
 | Licences | openpyxl 3.1.5 and et_xmlfile 2.0.0 are MIT, confirmed in the installed metadata. The version is capped because a private class is used |
 
@@ -131,7 +174,3 @@ For a date cell outside the valid range, openpyxl calls `warn()` with the coordi
 ## Known and open, not findings
 
 File storage in Postgres awaits the owner's answer. `imports.sweep` still has to be scheduled by `infra`; until then a job whose worker was killed stays in a working status, shown as stalled, until the tenant's next upload.
-
-## To unblock
-
-Fix findings 1 to 7 with tests, open the tasks named in findings 4 and 8, and request a re-review.

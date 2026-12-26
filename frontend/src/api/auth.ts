@@ -44,7 +44,7 @@ export async function login(email: string, password: string): Promise<LoginOutco
       auth: false,
       body: { email, password },
     });
-    return finishSignIn(response);
+    return { kind: "signed_in", user: finishSignIn(response) };
   } catch (error) {
     if (isApiError(error) && error.status === 401) {
       const challenge = challengeOf(error);
@@ -73,17 +73,18 @@ export async function verifyMfa(challenge: string, rawCode: string): Promise<Log
     auth: false,
     body,
   });
-  return finishSignIn(response);
+  return { kind: "signed_in", user: finishSignIn(response) };
 }
 
-function finishSignIn(response: TokenResponse): LoginOutcome {
+/** Start the session a completed sign-in answered with (login, MFA verify, MFA enrolment). */
+export function finishSignIn(response: TokenResponse): CurrentUser {
   const { user } = response;
   if (user === undefined) {
     throw new ApiError({ status: 200, code: "unexpected_response", detail: "" });
   }
   startSession({ ...response, user });
   announce({ kind: "signed_in" }); // a signal only: other tabs check for themselves, no token is shared
-  return { kind: "signed_in", user };
+  return user;
 }
 
 /** Revoke this login. Refreshes first when the access token expired (S2-01 F9, done by apiRequest). */
