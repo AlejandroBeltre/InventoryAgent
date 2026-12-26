@@ -105,9 +105,9 @@ Tick each; note what to change.
 **B2. Two-step verification (`mockups/login-mfa.html`, `mockups/security.html`)**
 - [ ] Verify screen: type 123456 (auto-advance, auto-submit); anything else shows the error with the clock hint; try Backspace, arrows and paste. Use a recovery code; locked; rate limited; expired step; the two session edge screens.
 - [ ] Forced setup: explanation, QR placeholder with setup key and Copy key, confirm code, ten recovery codes shown once with the "I saved them" box. New: the one-time link views (`link_signin`, `link_required`, `link_invalid`).
-- [ ] Account security: status, regenerate codes (step-up), turn off (blocked when required: switch role to Approver or open "enabled_required"), replace authenticator (step-up, then the `replace_*` views; the current app works until the new one is confirmed), step-up preview dialog (three wrong tries lock).
+- [ ] Account security: status, regenerate codes (step-up), turn off (blocked when required: switch role to Approver or Administrator, or open "enabled_required"), replace authenticator (step-up, then the `replace_*` views; the current app works until the new one is confirmed), step-up preview dialog (three wrong tries lock).
 - [ ] Team verification (`mockups/team.html`, administrators only): status per member, create a one-time link, reset, and the link shown once. Is the wording clear about checking who is asking? Switch the role to see it disappear.
-- [ ] Decide Q23 to Q26 (Q20 to Q22 were decided on 2026-12-23).
+- [ ] Decide Q23 to Q25 (Q20 to Q22 were decided on 2026-12-23, Q26 on 2026-12-26).
 
 **D2. Units (decided Q17; items.html, parts.html, purchases.html, stock.html)**
 - [ ] Items list: stock unit and net content columns, stock-unit filter. Item form: stock unit select grouped by kind, net content quantity plus unit (try only one of the two to see the both-or-neither error).

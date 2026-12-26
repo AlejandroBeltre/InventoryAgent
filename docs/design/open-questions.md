@@ -27,7 +27,7 @@ The SOW does not decide these. Each has a recommendation; the mockups and copy f
 | Q15 | Import limits | File size and row cap are not in the SOW. Mockups show 10 MB and 50,000 rows as placeholders | Decide the real limits with backend-dev; the UI reads them from the API (api-needs N6). |
 | Q16 | Email verification on login lockout | Showing "account locked" can reveal that an email has an account. A. Apply the same lockout counter to unknown emails so the message is not an oracle. B. Show the same generic message always | **A**, requested of backend/security in api-needs N3. UI is written for either. |
 
-## MFA screens: decisions (Q20 to Q22 decided, Q23 to Q26 still open)
+## MFA screens: decisions (Q20 to Q22 and Q26 decided, Q23 to Q25 still open)
 
 | # | Question | Notes |
 |---|---|---|
@@ -37,7 +37,7 @@ The SOW does not decide these. Each has a recommendation; the mockups and copy f
 | Q23 | Session policy changes (review F2) | When policy tightens or MFA is enabled, older sessions should be asked to verify again; the screen `mfa_required_relogin` is designed for it and needs the backend code (api-needs N22). |
 | Q24 | Recovery-code use notice (review F9) | Using a recovery code gives full power and nobody is told. Needs the email provider; no screen yet. |
 | Q25 | Auto-advance digit boxes | Owner asked for auto-advance. They are less friendly to screen readers than one field; mitigations: group label, per-box labels, a visible Verify button, paste support. The step-up dialog uses a single field. Recommendation: keep boxes at login, single field elsewhere. |
-| Q26 | **OPEN: must administrators use two-step verification?** | The SOW requires it only for approvers (FR-A4), but an administrator can now reset an approver's. Asked on 2026-12-26 in the S2-26 thread. | The mockups assume yes. If the answer is no, an administrator without it confirms with the password alone; no new screen is needed. |
+| Q26 | **DECIDED 2026-12-26: administrators must use two-step verification too** | Owner decision ("Yes, require it for admins"), because an administrator can reset an approver's. It goes beyond FR-A4, which requires it for approvers. Every administrator enrols before signing in; an organisation's first administrator gets the one-time link from an operator command, with no screen. | Applied in the mockups, copy (`security.required_reason.role_admin`) and `flows.md`. |
 
 ## Other owner decisions that affect the screens (2026-12-23)
 

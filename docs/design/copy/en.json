@@ -207,6 +207,7 @@
   "security.status_pending": "Setup started, not finished",
   "security.required": "Required by your organisation",
   "security.required_reason.role_approver": "It is required because your role is Approver.",
+  "security.required_reason.role_admin": "It is required because your role is Administrator.",
   "security.required_reason.tenant_setting": "It is required for everyone by your organisation's settings.",
   "security.required_reason.admin_reset": "It is required because an administrator reset it.",
   "security.recovery_low": "{count, plural, one {Only # recovery code is left. Create a new set.} other {Only # recovery codes are left. Create a new set.}}",
