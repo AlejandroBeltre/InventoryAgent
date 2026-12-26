@@ -112,7 +112,7 @@ Tick each; note what to change.
 **D2. Units (decided Q17; items.html, parts.html, purchases.html, stock.html)**
 - [ ] Items list: stock unit and net content columns, stock-unit filter. Item form: stock unit select grouped by kind, net content quantity plus unit (try only one of the two to see the both-or-neither error).
 - [ ] Supplier parts (new nav entry): "10 bags per box" is always shown with its units; the live preview under the form; deactivate and reactivate, no delete.
-- [ ] Purchases and Stock show quantities with units ("200 bags"). Quantities are decimal (Q19): in a purchase for QUE-150 (kilograms) try 12.5, 1.500, 2.1255, "12,5" and 0, and read the line under the field. Confirm the two defaults in Q19: 3 decimals, and fractions also for bags and boxes.
+- [ ] Purchases and Stock show quantities with units ("200 bags"). Quantities are decimal (Q19): in a purchase for QUE-150 (kilograms) try 12.5, 1.500, 2.1255, "12,5" and 0, and read the line under the field. Up to 3 decimals, and fractions also for bags and boxes, were approved on 2026-12-26 (Q19).
 
 **E. Stock (`mockups/stock.html`)**
 - [ ] Look at: overview with tier and stale badges, counts (negative blocked), adjustments (zero blocked, reason required), stockouts (ongoing).

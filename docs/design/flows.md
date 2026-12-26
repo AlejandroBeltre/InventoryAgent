@@ -70,7 +70,7 @@ Purpose: frame for all screens. Data: user (email, role), tenant name, language.
 
 Applies to sales, purchases, stock counts, adjustments, minimum order and units per pack, for every unit, bags and boxes included. Lead time stays a whole number of days. Unit costs keep their own rule.
 
-- **Precision**: up to 3 decimals and up to 99,999,999,999.999. This is a working default the owner can change, so every text takes the number as a placeholder (`{decimals}`, `{max}`). A finer number is refused with `val.max_decimals`; it is never rounded or cut.
+- **Precision**: up to 3 decimals and up to 99,999,999,999.999. Approved by the owner on 2026-12-26. Every text still takes the number as a placeholder (`{decimals}`, `{max}`). A finer number is refused with `val.max_decimals`; it is never rounded or cut.
 - **Typing**: digits and one decimal point, in both languages, `inputmode="decimal"`. A comma, spaces, an exponent, a plus sign or a missing leading digit is refused with `val.decimal_format`. A leading minus is allowed only for adjustments.
 - **Limits**: greater than 0 for sales, purchases, minimum order and units per pack (`val.positive_number`); 0 or more for counts (`val.stock_negative`); not zero for adjustments (`val.delta_zero`); `val.max_quantity` above the maximum.
 - **Read-back line**: once an item is chosen and the number is valid, a line under the field says how it will be saved ("Reads as 1.5 kilograms."), in a polite live region. It is there because "1.500" typed for fifteen hundred used to fail as a non-integer and would now be saved as one and a half. The units-per-pack field already has the pack preview for this.
