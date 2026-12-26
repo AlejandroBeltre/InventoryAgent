@@ -3,9 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
+import { isApiError } from "../api/errors";
 import { useAuth } from "../auth/AuthContext";
 import { Banner, ErrorBanner } from "../components/Banner";
 import { FormSummary, PasswordField, type SummaryItem } from "../components/Field";
+import { StepUpDialog } from "../components/StepUpDialog";
 import { useFailure } from "../components/useFailure";
 import { usePageTitle } from "../components/usePageTitle";
 import { PASSWORD_MIN_LENGTH } from "../i18n/errorText";
@@ -23,6 +25,7 @@ export function ChangePasswordPage(): React.JSX.Element {
   const [errors, setErrors] = useState<Errors>({});
   const [done, setDone] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [askStepUp, setAskStepUp] = useState(false);
   const failure = useFailure();
   const summaryRef = useRef<HTMLDivElement>(null);
   const bannerRef = useRef<HTMLDivElement>(null);
@@ -41,8 +44,7 @@ export function ChangePasswordPage(): React.JSX.Element {
 
   const home = state.status === "no_tenant" ? "/no-organisation" : "/";
 
-  const submit = async (event: React.SyntheticEvent): Promise<void> => {
-    event.preventDefault();
+  const submit = async (): Promise<void> => {
     if (busy || failure.blocked) {
       return;
     }
@@ -73,6 +75,10 @@ export function ChangePasswordPage(): React.JSX.Element {
       setConfirm("");
       setDone(true);
     } catch (problem) {
+      if (isApiError(problem) && problem.code === "step_up_required") {
+        setAskStepUp(true); // the form is kept and sent again after the verification
+        return;
+      }
       setCurrent("");
       const messages = newPasswordMessages(t, problem);
       if (isCurrentPasswordError(problem)) {
@@ -82,7 +88,7 @@ export function ChangePasswordPage(): React.JSX.Element {
         setErrors({ password: messages });
         setSummaryVersion((v) => v + 1);
       } else {
-        // includes step_up_required (no step-up screen is designed yet), password_unchanged, 429s
+        // includes password_unchanged and 429s
         failure.set(problem);
       }
     } finally {
@@ -101,7 +107,10 @@ export function ChangePasswordPage(): React.JSX.Element {
       <h1>{t("pw.title")}</h1>
       {done ? <Banner kind="success" title={t("pw.done")} /> : null}
       {failure.error === null ? null : <ErrorBanner ref={bannerRef} error={failure.error} id="pw-error" />}
-      <form onSubmit={(event) => void submit(event)} noValidate>
+      <form onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }} noValidate>
         <FormSummary ref={summaryRef} items={summary} />
         <PasswordField
           id="pw-current"
@@ -139,6 +148,17 @@ export function ChangePasswordPage(): React.JSX.Element {
           <Link to={home}>{t("common.cancel")}</Link>
         </div>
       </form>
+      {askStepUp ? (
+        <StepUpDialog
+          onVerified={() => {
+            setAskStepUp(false);
+            void submit();
+          }}
+          onClose={() => {
+            setAskStepUp(false);
+          }}
+        />
+      ) : null}
     </>
   );
 }

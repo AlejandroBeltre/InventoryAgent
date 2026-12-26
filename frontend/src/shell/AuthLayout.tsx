@@ -9,7 +9,7 @@ import { OfflineBanner } from "./Connectivity";
 import { useFocusMainOnNavigate } from "./useFocusMain";
 
 /** Centered card for login, reset, password change and the no-organisation state (login.html). */
-export function AuthLayout({ children }: { children: React.ReactNode }): React.JSX.Element {
+export function AuthLayout({ wide, children }: { wide?: boolean; children: React.ReactNode }): React.JSX.Element {
   const { t } = useTranslation();
   const location = useLocation();
   const mainRef = useRef<HTMLElement>(null);
@@ -20,7 +20,7 @@ export function AuthLayout({ children }: { children: React.ReactNode }): React.J
         {t("a11y.skip_to_content")}
       </a>
       <main id="main" tabIndex={-1} className="centerpage" ref={mainRef}>
-        <div className="authcard">
+        <div className={wide === true ? "authcard wide" : "authcard"}>
           <OfflineBanner />
           <div className="card">
             <div className="authtop">
