@@ -7,12 +7,14 @@ interface DialogProps {
   initialFocusId?: string;
   /** Session-expired: not dismissible with Esc, role alertdialog. */
   sticky?: boolean;
+  /** A question that needs an answer (confirmations): role alertdialog, still dismissible with Esc. */
+  alert?: boolean;
   onClose?: () => void;
   children: React.ReactNode;
 }
 
 /** Native modal <dialog>: focus trapped by the browser, focus returns to the opener on close. */
-export function Dialog({ titleId, initialFocusId, sticky, onClose, children }: DialogProps): React.JSX.Element {
+export function Dialog({ titleId, initialFocusId, sticky, alert, onClose, children }: DialogProps): React.JSX.Element {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -45,11 +47,12 @@ export function Dialog({ titleId, initialFocusId, sticky, onClose, children }: D
     <dialog
       ref={ref}
       aria-labelledby={titleId}
-      role={sticky === true ? "alertdialog" : undefined}
+      role={sticky === true || alert === true ? "alertdialog" : undefined}
       onCancel={(event) => {
         if (sticky === true) {
           event.preventDefault();
         } else {
+          event.preventDefault(); // the owner closes it by unmounting, so state and DOM agree
           onClose?.();
         }
       }}

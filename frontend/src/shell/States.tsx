@@ -96,6 +96,24 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   return <ServerErrorState error={describeError(t, error)} onRetry={onRetry} />;
 }
 
+/** A list or record that could not be loaded: never shown as an empty list (NFR-1). */
+export function LoadFailedBanner({ error, onRetry }: { error: unknown; onRetry: () => void }): React.JSX.Element {
+  const { t } = useTranslation();
+  const described = describeError(t, error);
+  return (
+    <Banner kind="danger" title={t("state.load_failed_title")}>
+      <p>{t("state.load_failed_body")}</p>
+      {described.text === "" ? null : <p>{described.text}</p>}
+      <ErrorCodeLine code={described.code} requestId={described.requestId} />
+      <p>
+        <button type="button" className="btn" onClick={onRetry}>
+          {t("common.retry")}
+        </button>
+      </p>
+    </Banner>
+  );
+}
+
 /** Destination that belongs to a later task. Not a fake screen: the heading only, clearly marked. */
 export function ComingSoonState({ titleKey }: { titleKey: "nav.items" | "nav.suppliers" | "nav.sales" | "nav.purchases" | "nav.stock" | "nav.import" }): React.JSX.Element {
   const { t } = useTranslation();
