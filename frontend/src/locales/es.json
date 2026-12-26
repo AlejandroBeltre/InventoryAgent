@@ -207,6 +207,7 @@
   "security.status_pending": "Configuración iniciada, sin terminar",
   "security.required": "Exigida por su organización",
   "security.required_reason.role_approver": "Es obligatoria porque su rol es Aprobador.",
+  "security.required_reason.role_admin": "Es obligatoria porque su rol es Administrador.",
   "security.required_reason.tenant_setting": "Es obligatoria para todos según la configuración de su organización.",
   "security.required_reason.admin_reset": "Es obligatoria porque un administrador la restableció.",
   "security.recovery_low": "{count, plural, one {Solo queda # código de recuperación. Cree un juego nuevo.} other {Solo quedan # códigos de recuperación. Cree un juego nuevo.}}",
