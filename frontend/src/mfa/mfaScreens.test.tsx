@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
@@ -394,6 +394,56 @@ describe("account security", () => {
     await waitFor(() => {
       expect(screen.queryByText(CODES[0] as string)).not.toBeInTheDocument();
     });
+  });
+
+  test.each(["Cancel", "Escape"])("a step-up closed with %s while its code is checked does nothing", async (how) => {
+    let answer: (response: Response) => void = () => undefined;
+    const { count } = installFetch({
+      ...signedInRoutes(),
+      [STATUS]: () => json(200, mfaStatus()),
+      [STEP_UP]: () => new Promise<Response>((resolve) => { answer = resolve; }),
+      "POST /api/auth/mfa/recovery-codes/regenerate/": () => json(200, { recovery_codes: CODES }),
+    });
+    await renderApp({ route: "/account/security" });
+    const u = userEvent.setup();
+    await u.click(await screen.findByRole("button", { name: copy("en", "security.regenerate") }));
+    await stepUp(u);
+    const dialog = screen.getByRole("alertdialog");
+    if (how === "Cancel") {
+      await u.click(within(dialog).getByRole("button", { name: copy("en", "common.cancel") }));
+    } else {
+      fireEvent(dialog, new Event("cancel", { cancelable: true })); // what the browser sends for Esc
+    }
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await act(async () => {
+      answer(json(200, { status: "verified", max_age_minutes: 5 }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(count(STEP_UP)).toBe(1);
+    expect(count("POST /api/auth/mfa/recovery-codes/regenerate/")).toBe(0);
+  });
+
+  test("a replacement cannot be cancelled while its code is checked, so the new codes are never lost", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    installFetch({
+      ...signedInRoutes(),
+      [REPLACE]: () => json(200, { ...pending, expires_in: 900 }),
+      [REPLACE_CONFIRM]: () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    await renderApp({ route: "/account/security/replace" });
+    const u = userEvent.setup();
+    await heading("mfa.replace_title");
+    await u.type(screen.getByLabelText(/^Password/), "a-long-password");
+    await u.click(button("mfa.enrol_start"));
+    await heading("mfa.scan_title");
+    await u.click(button("common.next"));
+    await typeCode(u);
+    expect(button("mfa.replace_cancel")).toHaveAttribute("aria-disabled", "true");
+    await u.click(button("mfa.replace_cancel"));
+    await u.click(button("common.back"));
+    answer(json(200, { status: "replaced", recovery_codes: CODES }));
+    await heading("mfa.codes_title");
+    expect(screen.getByText(CODES[0] as string)).toBeInTheDocument();
   });
 
   test("a proof that went stale before the action asks again", async () => {

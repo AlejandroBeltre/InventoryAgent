@@ -274,8 +274,18 @@ export function SetupFlow(props: SetupFlowProps): React.JSX.Element {
     );
   }
 
+  // Not while a request runs: a confirmed code cannot be called back, and its recovery codes would be lost.
   const cancel = (
-    <button type="button" className="link-btn" onClick={onCancel}>
+    <button
+      type="button"
+      className="link-btn"
+      aria-disabled={busy ? true : undefined}
+      onClick={() => {
+        if (!running.current) {
+          onCancel();
+        }
+      }}
+    >
       {cancelLabel}
     </button>
   );
@@ -374,7 +384,11 @@ export function SetupFlow(props: SetupFlowProps): React.JSX.Element {
             <button
               type="button"
               className="btn"
+              aria-disabled={busy ? true : undefined}
               onClick={() => {
+                if (running.current) {
+                  return;
+                }
                 failure.clear();
                 setCode("");
                 setStep("scan");
