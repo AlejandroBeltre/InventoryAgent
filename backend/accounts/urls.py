@@ -22,6 +22,13 @@ urlpatterns = [
     path("mfa/verify/", mfa_views.MfaVerifyView.as_view(), name="mfa-verify"),
     path("mfa/enroll/begin/", mfa_views.MfaEnrolBeginView.as_view(), name="mfa-enroll-begin"),
     path("mfa/enroll/confirm/", mfa_views.MfaEnrolConfirmView.as_view(), name="mfa-enroll-confirm"),
+    # S2-26: move to a new authenticator.
+    path("mfa/replace/begin/", mfa_views.MfaReplaceBeginView.as_view(), name="mfa-replace-begin"),
+    path(
+        "mfa/replace/confirm/",
+        mfa_views.MfaReplaceConfirmView.as_view(),
+        name="mfa-replace-confirm",
+    ),
     path("mfa/status/", mfa_views.MfaStatusView.as_view(), name="mfa-status"),
     path("mfa/step-up/", mfa_views.MfaStepUpView.as_view(), name="mfa-step-up"),
     path(

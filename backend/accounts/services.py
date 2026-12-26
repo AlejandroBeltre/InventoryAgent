@@ -31,6 +31,7 @@ from django.db.models import Q
 from tenants.context import get_current_tenant, tenant_context
 from tenants.models import Tenant
 
+from . import enrolment_links, locking, mfa, tokens
 from ._write_guard import service_writes
 from .exceptions import (
     ActorNotAdminError,
@@ -41,6 +42,7 @@ from .exceptions import (
     ElevatedFlagRoleError,
     InvalidRoleError,
     LastAdminError,
+    MemberInactiveError,
     MembershipConflictError,
     MembershipNotFoundError,
     MissingActionError,
@@ -201,6 +203,27 @@ def _commit_change(
     return _emit(event, actor, target, before)
 
 
+def _apply_mfa_role(membership: Membership, actor: User | None) -> None:
+    """When a member becomes an approver or administrator, remove an authenticator they set up
+    without an administrator's link: whoever knew the password could have set it up (S2-26
+    review F1). They enrol again with a link, issued as usual. Without a trusted authenticator their
+    sessions end too, so none carries the new role without a second factor (re-review R1).
+
+    The user row is locked even when there is nothing to remove, so an enrolment in flight either
+    commits first and is seen here, or sees the new role and needs a link."""
+    if membership.role not in mfa.MFA_ROLES:
+        return
+    user = locking.lock_user(membership.user_id)
+    if user is None:  # a deactivated account: refuse rather than leave its authenticator trusted
+        if mfa.self_made(User.objects.get(pk=membership.user_id)):
+            raise MemberInactiveError("Reactivate the account before granting this role")
+        return
+    if mfa.self_made(user):
+        mfa.admin_reset(user, actor=actor, reason="role_granted")
+    elif not mfa.is_enabled(user):  # a login without a second factor must not carry the new role
+        tokens.invalidate_all_tokens(user, tokens.REVOKED_BY_ROLE)
+
+
 def _create(
     event: str,
     actor: User | None,
@@ -222,7 +245,9 @@ def _create(
     except IntegrityError as exc:
         # Lost a race with another creation for the same user; the DB constraint won.
         raise UserAlreadyMemberError("The user already has a membership") from exc
-    return _emit(event, actor, membership, None)
+    _emit(event, actor, membership, None)
+    _apply_mfa_role(membership, actor)
+    return membership
 
 
 @_service
@@ -386,7 +411,9 @@ def change_role(*, actor: User, membership_id: int, role: str) -> Membership:
         _guard_last_admin(target, locked.admins)
     before = _snapshot(target)
     target.role = parsed.value
-    return _commit_change("membership.role_changed", actor, target, before)
+    _commit_change("membership.role_changed", actor, target, before)
+    _apply_mfa_role(target, actor)
+    return target
 
 
 @_service
@@ -466,3 +493,75 @@ def set_require_mfa_for_all(*, actor: User, value: bool) -> Tenant:
         payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
     )
     return tenant
+
+
+# ---- MFA of a member: enrolment link and reset (S2-26) -------------------------------------------
+#
+# Lock order: the membership rows (`_lock`), then the user row (`locking.lock_user`), then the
+# order in accounts/locking.py. Nothing locks a membership row after a user row.
+
+
+def _lock_active_user(membership: Membership) -> User:
+    """The user behind `membership`, row locked; refused unless user and membership are active."""
+    user = locking.lock_user(membership.user_id) if membership.is_active else None
+    if user is None:
+        raise MemberInactiveError("The member is not active in this tenant")
+    return user
+
+
+def _lock_mfa_target(actor: User, membership_id: int) -> User:
+    target = _lock(actor, membership_id).require_target()
+    _no_self(actor, target)
+    return _lock_active_user(target)
+
+
+def _issue_link(user: User, actor: User | None) -> enrolment_links.IssuedLink:
+    if mfa.is_enabled(user):
+        raise mfa.MfaAlreadyEnabled("MFA is already enabled; reset it first")
+    return enrolment_links.issue(user, actor=actor)
+
+
+@_service
+def issue_mfa_enrolment_link(*, actor: User, membership_id: int) -> enrolment_links.IssuedLink:
+    """Admin-only: a one-time link for another member who has no MFA yet. It ends any earlier
+    link. The caller enforces the admin's own re-authentication (password, and step-up)."""
+    return _issue_link(_lock_mfa_target(actor, membership_id), actor)
+
+
+@_service
+def reset_member_mfa(*, actor: User, membership_id: int) -> enrolment_links.IssuedLink:
+    """Admin-only: remove another member's authenticator and recovery codes, end their sessions
+    and issue the link they need to enrol again. All of it happens, or none of it."""
+    user = _lock_mfa_target(actor, membership_id)
+    mfa.admin_reset(user, actor=actor)
+    return _issue_link(user, actor)
+
+
+def operator_mfa_link(
+    *, tenant_ref: str, email: str, reset: bool = False
+) -> enrolment_links.IssuedLink:
+    """Entry point for the `mfa_enrolment_link` management command, for a tenant whose only
+    administrator cannot sign in (nobody else could issue the link). No acting user: the audit
+    events have no actor. Refusals raise BootstrapRefused and write nothing. Not for requests.
+    """
+    tenant = _find_tenant(tenant_ref)
+    if not tenant.is_active:
+        raise BootstrapRefused("tenant_inactive", f"Tenant {tenant.slug!r} is not active")
+    user = _find_user(email)
+    with tenant_context(tenant), transaction.atomic():
+        membership = Membership.objects.select_for_update().filter(user_id=user.pk).first()
+        if membership is None:
+            raise BootstrapRefused(
+                "not_a_member", f"User {user.pk} is not a member of tenant {tenant.slug!r}"
+            )
+        try:
+            locked = _lock_active_user(membership)
+            if reset:
+                mfa.admin_reset(locked, actor=None)
+            return _issue_link(locked, None)
+        except MemberInactiveError as exc:
+            raise BootstrapRefused("member_inactive", str(exc)) from exc
+        except mfa.MfaAlreadyEnabled as exc:
+            raise BootstrapRefused("mfa_already_enabled", "Pass --reset to remove it") from exc
+        except mfa.MfaNotEnabled as exc:
+            raise BootstrapRefused("mfa_not_enabled", "Nothing to reset; omit --reset") from exc
