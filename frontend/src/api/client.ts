@@ -382,7 +382,7 @@ async function respond(path: string, options: RequestOptions): Promise<Response>
     fetchNetwork(url(path), buildInit(options, token), undefined, upload === undefined ? withFetch : (input, init) => xhrFetch(input, init, upload.onProgress));
   const auth = options.auth ?? true;
   if (options.bearer !== undefined) {
-    return finish<T>(await fetchNetwork(url(path), buildInit(options, options.bearer)));
+    return send(options.bearer);
   }
   if (!auth) {
     return send(null);
