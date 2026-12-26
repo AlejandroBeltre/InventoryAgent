@@ -11,6 +11,7 @@ accounts.services.
 
 from __future__ import annotations
 
+from datetime import datetime
 from enum import StrEnum
 from typing import Any
 
@@ -97,6 +98,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     # Access and refresh tokens issued before this moment are refused (password change or
     # reset, "log out everywhere"). None means no cut-off has ever been set.
     token_valid_after = models.DateTimeField(null=True, blank=True)
+    # S2-26: an administrator reset this user's MFA and they have not enrolled again yet. While
+    # it is set, MFA is required (accounts.mfa.policy_for) and enrolling needs an enrolment
+    # link, so a reset never leaves an account that the password alone can take over.
+    mfa_reset_pending = models.BooleanField(default=False)
     # FR-G5: Spanish or English, chosen per user. Keep in step with settings.LANGUAGES
     # (a test pins it); a language change needs a migration, which is deliberate.
     locale = models.CharField(
@@ -417,6 +422,52 @@ class RefreshTokenRecord(models.Model):
         return f"{self.family_id[:8]}/{self.jti[:8]}"
 
 
+class MfaEnrolmentLinkQuerySet(TenantQuerySet["MfaEnrolmentLink"]):
+    def live(self, now: datetime) -> MfaEnrolmentLinkQuerySet:
+        """Not used, not replaced and not expired."""
+        return self.filter(used_at__isnull=True, revoked_at__isnull=True, expires_at__gt=now)
+
+
+class MfaEnrolmentLinkManager(TenantManager["MfaEnrolmentLink"]):
+    def get_queryset(self) -> MfaEnrolmentLinkQuerySet:
+        tenant = get_current_tenant()
+        return MfaEnrolmentLinkQuerySet(self.model, using=self._db).filter(tenant_id=tenant.pk)
+
+    def live(self, now: datetime) -> MfaEnrolmentLinkQuerySet:
+        return self.get_queryset().live(now)
+
+
+class MfaEnrolmentLink(TenantOwnedModel):
+    """A one-time link that lets one user set up MFA (S2-26). Tenant-owned: an administrator of
+    the tenant issues it. Only the SHA-256 of its 256-bit token is stored. Written only by
+    accounts.enrolment_links, with the user row locked; who issued it is in the audit log.
+    """
+
+    user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
+    token_hash = models.CharField(max_length=64)
+    created_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    objects: MfaEnrolmentLinkManager = MfaEnrolmentLinkManager()
+
+    class Meta(TenantOwnedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "token_hash"], name="accounts_mfalink_token_unique"
+            ),
+            models.UniqueConstraint(
+                fields=["tenant", "user"],
+                condition=models.Q(used_at__isnull=True, revoked_at__isnull=True),
+                name="accounts_mfalink_one_open_per_user",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"mfa-link:{self.user_id}"
+
+
 class MfaCredential(models.Model):
     """A user's TOTP authenticator (S2-02). Not tenant data: the account is not tenant-owned.
 
@@ -425,6 +476,10 @@ class MfaCredential(models.Model):
     sealed (`accounts.mfa_crypto`): `secret_encrypted` is Fernet ciphertext under the key named
     by `key_id`. `last_used_step` is the newest TOTP time step ever accepted, so a code (or a
     step before it) can never be used twice. Written only by accounts.mfa.
+
+    S2-26: `enrolment_link` is the one-time link a pending enrolment was started with (None when
+    policy did not ask for one). The `replacement_*` fields hold the sealed secret of a NEW
+    authenticator while the active one keeps working; they are set and cleared together.
     """
 
     user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="+")
@@ -433,6 +488,29 @@ class MfaCredential(models.Model):
     created_at = models.DateTimeField()
     confirmed_at = models.DateTimeField(null=True, blank=True)
     last_used_step = models.BigIntegerField(null=True, blank=True)
+    enrolment_link = models.ForeignKey(
+        MfaEnrolmentLink, on_delete=models.PROTECT, null=True, blank=True, related_name="+"
+    )
+    replacement_key_id = models.CharField(max_length=32, blank=True, default="")
+    replacement_secret_encrypted = models.TextField(blank=True, default="")
+    replacement_started_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    replacement_started_at__isnull=True,
+                    replacement_key_id="",
+                    replacement_secret_encrypted="",
+                )
+                | (
+                    models.Q(replacement_started_at__isnull=False, confirmed_at__isnull=False)
+                    & ~models.Q(replacement_key_id="")
+                    & ~models.Q(replacement_secret_encrypted="")
+                ),
+                name="accounts_mfacredential_replacement_whole",
+            )
+        ]
 
     def __str__(self) -> str:
         return f"mfa:{self.user_id}"

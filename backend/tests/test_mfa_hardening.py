@@ -23,7 +23,7 @@ from tenants.context import tenant_context
 from tests.auth_helpers import bearer, login, platform_events, refresh
 from tests.harness.world import PASSWORD, World
 from tests.i18n_tools import BACKEND
-from tests.mfa_helpers import authed, code_for, enable_mfa, mfa_post
+from tests.mfa_helpers import authed, begin_with_link, code_for, enable_mfa, mfa_post
 from tests.test_auth_settings_and_i18n import GOOD_FERNET_KEY, PROD, settings_run
 
 # ---- F1: public and patterned keys never pass in production ---------------------
@@ -164,7 +164,7 @@ def test_challenge_and_enrolment_responses_are_no_store(world: World) -> None:
     for response in (verify_needed, enrol_needed):
         assert response.status_code == 401
         assert response["Cache-Control"] == "no-store" and response["Pragma"] == "no-cache"
-    begun = mfa_post(bearer(enrol_needed.json()["challenge"]), "mfa-enroll-begin")
+    begun = begin_with_link(bearer(enrol_needed.json()["challenge"]), world.a.users["approver"])
     assert begun["Cache-Control"] == "no-store" and begun["Pragma"] == "no-cache"
     secret = begun.json()["secret"]
     done = mfa_post(
@@ -258,7 +258,7 @@ def test_forced_enrolment_ends_sessions_made_before_it(world: World) -> None:
     approver = world.a.users["approver"]
     old = World.client_for(approver)  # an old session of the approver
     challenge = bearer(login(approver.email).json()["challenge"])
-    secret = mfa_post(challenge, "mfa-enroll-begin").json()["secret"]
+    secret = begin_with_link(challenge, approver).json()["secret"]
     done = mfa_post(challenge, "mfa-enroll-confirm", {"code": code_for(secret)})
     assert done.status_code == 200
     assert old.get(reverse("accounts:me")).status_code == 401

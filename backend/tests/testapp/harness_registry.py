@@ -14,6 +14,8 @@ from tests.harness.registry import Allowlist, Endpoint, Registry
 from . import api
 from .models import Part, Widget
 
+UNPAGINATED = "Test-only view with no pagination class: it returns every row the caller owns."
+
 
 def seed_widget(tenant: Tenant) -> Widget:
     widget: Widget = Widget.objects.create(name=f"secret-{tenant.slug}-{uuid.uuid4().hex[:8]}")
@@ -28,6 +30,7 @@ def widget_endpoint(prefix: str, kind: str) -> Endpoint:
         seed=seed_widget,
         marker=lambda o: str(o.name),
         payload=lambda victim: {"name": f"hijack-{uuid.uuid4().hex}"},
+        unpaginated_reason=UNPAGINATED if kind == "list" else "",
     )
 
 

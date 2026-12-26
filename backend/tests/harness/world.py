@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from accounts import tokens
+from accounts import mfa, tokens
 from accounts.models import User
 from accounts.roles import Role
 from catalog.models import Item, Location, Supplier
 from catalog.services import ensure_default_location
+from django.utils import timezone
 from history.models import Sale
 from rest_framework.test import APIClient
 from tenants.context import tenant_context
@@ -48,7 +49,9 @@ class World:
         tenant comes from the DRF authentication hook (tenants.api), exactly as in production.
         """
         client = APIClient()
-        client.credentials(HTTP_AUTHORIZATION=f"Bearer {tokens.issue_token_pair(user).access}")
+        proof = timezone.now() if mfa.is_enabled(user) else None  # as a login with MFA has
+        access = tokens.issue_token_pair(user, mfa_verified_at=proof).access
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {access}")
         return client
 
     @staticmethod
