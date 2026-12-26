@@ -1372,6 +1372,95 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/members/:
+    get:
+      operationId: members_list
+      description: Members of the caller's organisation, for administrators. Read
+        only.
+      parameters:
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - email
+            - id
+            - role
+            - two_step
+            - -email
+            - -id
+            - -role
+            - -two_step
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: email. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: role
+        schema:
+          type: string
+          enum:
+          - admin
+          - buyer
+          - approver
+          - viewer
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: user__email'
+      - in: query
+        name: two_step
+        schema:
+          type: string
+          enum:
+          - 'on'
+          - pending
+          - 'off'
+      - in: query
+        name: two_step_missing
+        schema:
+          type: boolean
+      tags:
+      - members
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedMemberList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/members/{membership_id}/mfa/enrolment-link/:
     post:
       operationId: members_mfa_enrolment_link_create
@@ -3659,6 +3748,59 @@ components:
       - logged_out
       type: string
       description: '* `logged_out` - logged_out'
+    Member:
+      type: object
+      description: One member of the organisation. `id` is the membership id the member
+        actions take.
+      properties:
+        id:
+          type: integer
+          minimum: 1
+          readOnly: true
+        email:
+          type: string
+          format: email
+          readOnly: true
+        role:
+          allOf:
+          - $ref: '#/components/schemas/RoleEnum'
+          readOnly: true
+        is_active:
+          type: boolean
+          readOnly: true
+          description: 'False: this person cannot sign in here.'
+        is_self:
+          type: boolean
+          readOnly: true
+          description: True on the caller's own row.
+        two_step:
+          allOf:
+          - $ref: '#/components/schemas/TwoStepEnum'
+          readOnly: true
+          description: |-
+            pending: setup was started and not confirmed.
+
+            * `on` - on
+            * `pending` - pending
+            * `off` - off
+        two_step_required:
+          type: boolean
+          readOnly: true
+        link_expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+          description: Set while a one-time setup link is unused.
+      required:
+      - email
+      - id
+      - is_active
+      - is_self
+      - link_expires_at
+      - role
+      - two_step
+      - two_step_required
     MfaCodeRequest:
       type: object
       properties:
@@ -3992,6 +4134,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Location'
+    PaginatedMemberList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Member'
     PaginatedPurchaseList:
       type: object
       required:
@@ -5049,6 +5214,16 @@ components:
       - expires_in
       - token_type
       - user
+    TwoStepEnum:
+      enum:
+      - 'on'
+      - pending
+      - 'off'
+      type: string
+      description: |-
+        * `on` - on
+        * `pending` - pending
+        * `off` - off
     Unit:
       type: object
       description: One unit of the controlled list, named in the request language.

@@ -60,8 +60,8 @@ describe("role-aware navigation", () => {
 
   test("destinations of later tasks render a placeholder route", async () => {
     installFetch(signedInRoutes());
-    await renderApp({ route: "/suppliers" });
-    expect(await screen.findByRole("heading", { level: 1, name: "Suppliers" })).toBeInTheDocument();
+    await renderApp({ route: "/sales" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Sales" })).toBeInTheDocument();
     expect(screen.getByTestId("coming-soon")).toBeInTheDocument();
   });
 });

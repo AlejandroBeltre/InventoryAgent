@@ -8,12 +8,16 @@ import io
 from typing import Any
 
 import pytest
+from django.test import RequestFactory
 from imports import tasks
 from imports.models import ImportFile, ImportJob
 from imports.parsers import ImportFileParser, ImportUploadBroken
 from kombu.exceptions import OperationalError
+from rest_framework.request import Request
+from tenants.api import TenantContextMixin
 from tenants.context import tenant_context
 
+from tests.harness.routes import enumerate_routes
 from tests.harness.world import World
 from tests.import_helpers import (
     HEADERS,
@@ -164,6 +168,36 @@ def test_only_editors_import(world: World, role: str, allowed: bool) -> None:
         route("import-list") + "templates/items/",
     ):
         assert api.get(path).status_code == 200, path
+
+
+def test_every_import_route_needs_a_role_permission() -> None:
+    """Reads need VIEW, writes EDIT_DATA; the read-only routes have no other method."""
+    seen = {}
+    for found in enumerate_routes("config.urls"):
+        if found.name is None or not found.name.startswith("imports:"):
+            continue
+        view_class: Any = getattr(found.callback, "cls", None)
+        assert issubclass(view_class, TenantContextMixin), found.name
+        assert [p.__name__ for p in view_class.permission_classes] == ["Can_view"], found.name
+        actions = getattr(found.callback, "actions", None)
+        methods = (
+            set(actions) if actions else {m for m in ("get", "post") if hasattr(view_class, m)}
+        )
+        seen[found.name.removeprefix("imports:")] = methods - {"head"}
+        for method in methods - {"get", "head"}:
+            view = view_class()
+            view.request = Request(RequestFactory().generic(method.upper(), "/"))
+            assert [type(p).__name__ for p in view.get_permissions()] == ["Can_edit_data"]
+    assert seen == {
+        "options": {"get"},
+        "template": {"get"},
+        "import-list": {"get", "post"},
+        "import-detail": {"get"},
+        "import-commit": {"post"},
+        "import-cancel": {"post"},
+        "import-error-report": {"get"},
+        "importerror-list": {"get"},
+    }
 
 
 def test_someone_without_a_membership_reads_nothing(world: World) -> None:
