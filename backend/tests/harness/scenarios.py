@@ -434,7 +434,8 @@ def assert_page_size_param_is_read(
     """The view really reads the declared page_size_param (S2-24 review finding 1).
 
     `owned` is how many rows the caller's list shows in full. Asking for one fewer must give
-    exactly one fewer; a view that ignores the parameter gives its default page instead.
+    exactly one fewer; a view that ignores the parameter gives its default page instead. The
+    request names page 1, like the boundary requests, so it proves the same query they send.
     """
     if endpoint.page_size_param is None:
         return
@@ -443,7 +444,7 @@ def assert_page_size_param_is_read(
         f"the view reads {endpoint.page_size_param!r}. Seed at least two rows"
     )
     size = owned - 1
-    query = urlencode({endpoint.page_size_param: str(size)})
+    query = urlencode({endpoint.page_size_param: str(size), "page": "1"})
     _, listed = _list_body(send(client, "GET", f"{list_url}?{query}"), who)
     assert len(listed) == size, (
         f"{who}: {endpoint.url_name} was asked for {endpoint.page_size_param}={size} and listed "
