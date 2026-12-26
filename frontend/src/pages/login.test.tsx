@@ -239,16 +239,18 @@ describe("login screen", () => {
       expect(await screen.findByRole("heading", { level: 1, name: copy("en", "auth.login_title") })).toBeInTheDocument();
     });
 
-    test("mfa_enrollment_required has no designed screen: the server message and code are shown", async () => {
+    test("mfa_enrollment_required explains that a one-time link is needed, and shows no setup", async () => {
       installFetch({
         ...anonymousRoutes(),
-        "POST /api/auth/login/": () => apiError(401, "mfa_enrollment_required", "Your account must set up two-factor authentication before signing in.", challenge),
+        "POST /api/auth/login/": () => apiError(401, "mfa_enrollment_required", "x", challenge),
       });
       await renderApp({ route: "/login" });
-      await fillAndSubmit(userEvent.setup());
-      const alert = await screen.findByRole("alert");
-      expect(alert).toHaveTextContent("must set up two-factor authentication");
-      expect(alert).toHaveTextContent("Error code: mfa_enrollment_required");
+      const u = userEvent.setup();
+      await fillAndSubmit(u);
+      expect(await screen.findByRole("heading", { level: 1, name: copy("en", "mfa.link_required_title") })).toHaveFocus();
+      expect(screen.getByRole("alert")).toHaveTextContent("Error code: mfa_enrolment_link_required");
+      await u.click(screen.getByRole("button", { name: copy("en", "mfa.back_to_signin") }));
+      expect(await screen.findByRole("heading", { level: 1, name: copy("en", "auth.login_title") })).toBeInTheDocument();
     });
   });
 

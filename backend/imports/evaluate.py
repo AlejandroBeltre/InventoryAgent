@@ -69,7 +69,11 @@ def evaluate(
     """Raises FileProblem when the file as a whole cannot be used."""
     keys = header_keys(entity)
     table = read_table(
-        content, file_format, max_rows=max_rows, known=lambda text: normal_header(text) in keys
+        content,
+        file_format,
+        max_rows=max_rows,
+        known=lambda text: normal_header(text) in keys,
+        check_header=lambda header: match_header(entity, header),
     )
     return _Evaluator(entity, table, on_progress).run()
 
@@ -88,6 +92,32 @@ def _suppliers_by_name(wanted: set[str]) -> dict[str, Any]:
     return {s.name: s for chunk in _chunks(wanted) for s in Supplier.objects.filter(name__in=chunk)}
 
 
+def match_header(entity: Entity, header: dict[int, str]) -> dict[int, Column]:
+    """The template column of each header, or FileProblem."""
+    accepted = header_keys(entity)
+    by_key = {column.key: column for column in COLUMNS[entity]}
+    matched: dict[int, Column] = {}
+    unknown: list[str] = []
+    repeated: list[str] = []
+    for index, text in header.items():
+        key = accepted.get(normal_header(text))
+        if key is None:
+            unknown.append(printable(text[:50]))
+        elif by_key[key] in matched.values():
+            repeated.append(key)
+        else:
+            matched[index] = by_key[key]
+    missing = [c.key for c in by_key.values() if c.required and c not in matched.values()]
+    for code, names in (
+        ("missing_columns", missing),
+        ("duplicate_columns", repeated),
+        ("unknown_columns", unknown),
+    ):
+        if names:
+            raise FileProblem(code, columns=names[:MAX_LISTED])
+    return matched
+
+
 class _Evaluator:
     def __init__(
         self, entity: Entity, table: Table, on_progress: Callable[[int, int], None]
@@ -97,7 +127,7 @@ class _Evaluator:
         self.on_progress = on_progress
         self.errors: list[RowError] = []
         self.warnings: list[dict[str, Any]] = []
-        self.columns = self._match_header()
+        self.columns = match_header(entity, table.header)
         self.position = {column.key: index for index, column in self.columns.items()}
         self.location: Location | None = None
         if entity in HISTORY_ENTITIES:
@@ -132,32 +162,6 @@ class _Evaluator:
             warnings=self.warnings,
             digest=self._digest(valid),
         )
-
-    # ---- the header ----
-
-    def _match_header(self) -> dict[int, Column]:
-        accepted = header_keys(self.entity)
-        by_key = {column.key: column for column in COLUMNS[self.entity]}
-        matched: dict[int, Column] = {}
-        unknown: list[str] = []
-        repeated: list[str] = []
-        for index, text in self.table.header.items():
-            key = accepted.get(normal_header(text))
-            if key is None:
-                unknown.append(printable(text[:50]))
-            elif by_key[key] in matched.values():
-                repeated.append(key)
-            else:
-                matched[index] = by_key[key]
-        missing = [c.key for c in by_key.values() if c.required and c not in matched.values()]
-        for code, names in (
-            ("missing_columns", missing),
-            ("duplicate_columns", repeated),
-            ("unknown_columns", unknown),
-        ):
-            if names:
-                raise FileProblem(code, columns=names[:MAX_LISTED])
-        return matched
 
     # ---- one row ----
 

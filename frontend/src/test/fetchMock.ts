@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 
-import type { CurrentUser, Role, TokenResponse } from "../api/types";
+import type { CurrentUser, MfaStatus, Role, TokenResponse } from "../api/types";
 
 export interface RecordedCall {
   method: string;
@@ -38,6 +38,18 @@ export function userWithRole(role: Role): CurrentUser {
 
 export function tokenBody(token: string, withUser?: CurrentUser, expiresIn = 600): TokenResponse {
   return { token_type: "Bearer", access_token: token, expires_in: expiresIn, ...(withUser === undefined ? {} : { user: withUser }) };
+}
+
+export function mfaStatus(overrides: Partial<MfaStatus> = {}): MfaStatus {
+  return {
+    enabled: true,
+    enrolment_pending: false,
+    required: false,
+    required_reason: null,
+    recovery_codes_remaining: 8,
+    step_up: { fresh: false, max_age_minutes: 5 },
+    ...overrides,
+  };
 }
 
 export function apiError(status: number, code: string, detail = "server text", extra: Record<string, unknown> = {}): Response {

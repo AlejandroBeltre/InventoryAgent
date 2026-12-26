@@ -14,10 +14,12 @@ import pytest
 from django.utils import translation
 from imports import readers
 from imports.entities import COLUMNS
+from imports.evaluate import evaluate
 from imports.messages import JOB_MESSAGES, ROW_MESSAGES, WARNING_MESSAGES, render
 from imports.models import Entity
 from imports.report import spreadsheet_safe
 from openpyxl import Workbook
+from tenants.context import tenant_context
 
 from tests.harness.world import World
 from tests.import_helpers import (
@@ -304,18 +306,34 @@ def test_a_csv_record_with_too_many_values(world: World, content: bytes) -> None
     assert failure(world, content)["code"] == "too_complex"
 
 
-def test_a_header_with_too_many_columns(world: World) -> None:
-    header = [*SALES, *[f"x{n}" for n in range(readers.MAX_HEADERS)]]
-    for fmt, content in (("csv", csv_bytes([header])), ("xlsx", xlsx_bytes([header]))):
-        table = pytest.raises(
-            readers.FileProblem,
-            readers.read_table,
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_a_wrong_header_is_refused_before_the_rows_are_read(world: World, fmt: str) -> None:
+    rows = [[*SALES, *[f"x{n}" for n in range(40)]], *[["a"] * 44] * 5]
+    content = csv_bytes(rows) if fmt == "csv" else xlsx_bytes(rows)
+    seen: list[int] = []
+    with tenant_context(world.a.tenant), pytest.raises(readers.FileProblem) as caught:
+        evaluate(
+            Entity.SALES,
             content,
             fmt,
-            max_rows=10,
-            known=lambda text: text in SALES,
-        ).value
-        assert (table.code, table.params["columns"][0]) == ("unknown_columns", "x0")
+            max_rows=1,  # reading the rows would be `too_many_rows`
+            on_progress=lambda done, total: seen.append(done),
+        )
+    assert (caught.value.code, caught.value.params["columns"][0]) == ("unknown_columns", "x0")
+    assert seen == []
+
+
+def test_one_tag_with_too_many_attributes_is_refused_before_it_is_built() -> None:
+    attributes = b"".join(b' a%d=""' % n for n in range(1_000_000))
+    source = io.BytesIO(b"<sst><si" + attributes + b"/></sst>")
+    with pytest.raises(readers.FileProblem, match="too_complex"):
+        readers._XmlScan(readers.MAX_NODES).run(source)
+    assert source.tell() < 2 * readers.MAX_TOKEN_BYTES  # stopped long before its end
+
+
+def test_a_long_text_is_not_mistaken_for_a_long_tag() -> None:
+    source = io.BytesIO(b"<sst><si><t>" + b"a" * 5_000_000 + b"</t></si></sst>")
+    assert readers._XmlScan(readers.MAX_NODES).run(source) == 3
 
 
 @pytest.mark.parametrize("fmt", ["csv", "xlsx"])
