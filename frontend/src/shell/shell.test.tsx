@@ -51,11 +51,10 @@ describe("role-aware navigation", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(`Your role (${copy("en", `role.${role}`)})`);
   });
 
-  test.each<Role>(["admin", "buyer"])("%s opening /import gets the coming-soon placeholder, not a fake screen", async (role) => {
+  test.each<Role>(["admin", "buyer"])("%s opening /import gets the wizard", async (role) => {
     installFetch(signedInRoutes(userWithRole(role)));
     await renderApp({ route: "/import" });
-    expect(await screen.findByRole("heading", { level: 1, name: "Import" })).toBeInTheDocument();
-    expect(screen.getByTestId("coming-soon")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: copy("en", "import.title") })).toBeInTheDocument();
   });
 });
 
