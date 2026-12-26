@@ -55,7 +55,9 @@ Source: `backend/accounts/roles.py`. Data screens need VIEW to read and EDIT_DAT
 | Stock: overview, counts, adjustments, stockouts | read, create, edit (no delete) | read, create, edit (no delete) | read | read |
 | Import wizard and recent imports | yes | yes | forbidden (403 page) | forbidden (403 page) |
 | Team verification | yes | forbidden (403 page, not in the navigation) | forbidden | forbidden |
-| MFA step | provisional (S2-02: required for approvers, optional for all if tenant setting) | | | |
+| MFA step | required (Q26) | optional, required if the tenant setting is on | required | optional, required if the tenant setting is on |
+
+After an administrator reset, two-step verification is required for that member, whatever the role, until they set it up again.
 
 The elevated-approver flag changes nothing on these screens.
 
