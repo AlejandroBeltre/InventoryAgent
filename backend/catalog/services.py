@@ -6,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
-from .models import Item, Location, Supplier
+from .models import Item, Location, Supplier, SupplierPart
 
 DEFAULT_LOCATION_CODE = "MAIN"
 DEFAULT_LOCATION_NAME = "Main"
@@ -67,3 +67,30 @@ def check_part_parents_active(item_id: int, supplier_id: int, *, reactivating: b
         )
     if errors:
         raise ValidationError(errors)
+
+
+class InactiveReference(ValidationError):
+    """A new record of a bulk load names a row that is inactive (or gone) by now."""
+
+
+def lock_active_rows(model: type[Item | Supplier | SupplierPart], ids: set[int]) -> None:
+    """The bulk form of the inactive-reference checks: lock every named row and require it active.
+
+    One no-key row lock for each, in pk order. Call it for supplier parts, then items, then
+    suppliers: the order of accounts/locking.py, which the single-record checks follow too. The
+    caller's transaction holds the locks, so a deactivation either is seen here or waits.
+    """
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("lock_active_rows needs an open transaction")
+    if not ids:
+        return
+    rows = (
+        model.objects.select_for_update(no_key=True, of=("self",))
+        .filter(pk__in=ids)
+        .order_by("pk")
+        .values_list("pk", "is_active")
+    )
+    if {pk for pk, is_active in rows if is_active} != ids:
+        raise InactiveReference(
+            _("The data changed: a referenced record is no longer active."), code="stale_reference"
+        )

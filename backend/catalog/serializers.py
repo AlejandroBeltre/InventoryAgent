@@ -46,6 +46,11 @@ from .units import pack_label as render_pack_label
 BIDI_CONTROLS = frozenset(
     "\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 )
+# Characters that show nothing (R-V4, S2-03 review): two different SKUs would look the same.
+# Unicode format characters (Cf: zero-width space and joiners, BOM, soft hyphen), line and
+# paragraph separators, and the letters and symbols that are drawn blank.
+INVISIBLE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
+BLANK_CHARACTERS = frozenset("\u034f\u115f\u1160\u2800\u3164\uffa0")
 MAX_DECIMAL_DIGITS = 40
 
 
@@ -77,6 +82,7 @@ class StrictCharField(serializers.CharField):
         "whitespace": _("Leading or trailing spaces are not allowed."),
         "invalid_type": _("A text value is required."),
         "control_characters": _("Control and direction-override characters are not allowed."),
+        "invisible_characters": _("Invisible characters are not allowed."),
     }
 
     def __init__(self, **kwargs: Any) -> None:
@@ -96,6 +102,11 @@ class StrictCharField(serializers.CharField):
                 self.fail("whitespace")
             if any(unicodedata.category(ch) == "Cc" or ch in BIDI_CONTROLS for ch in value):
                 self.fail("control_characters")
+            if any(
+                unicodedata.category(ch) in INVISIBLE_CATEGORIES or ch in BLANK_CHARACTERS
+                for ch in value
+            ):
+                self.fail("invisible_characters")
         return value
 
 

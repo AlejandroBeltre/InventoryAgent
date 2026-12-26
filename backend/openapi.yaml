@@ -658,6 +658,440 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: rate_limited.
+  /api/import-errors/:
+    get:
+      operationId: import_errors_list
+      description: Why rows were rejected, one entry per reason. Filter by `job`.
+      parameters:
+      - in: query
+        name: job
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - code
+            - column
+            - id
+            - row
+            - -code
+            - -column
+            - -id
+            - -row
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: value, code'
+      tags:
+      - import-errors
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedImportRowErrorList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/imports/:
+    get:
+      operationId: imports_list
+      description: Import jobs.
+      parameters:
+      - in: query
+        name: entity
+        schema:
+          type: string
+          enum:
+          - items
+          - suppliers
+          - supplier_parts
+          - sales
+          - purchases
+          - stock
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - created_at
+            - entity
+            - file_name
+            - id
+            - status
+            - -created_at
+            - -entity
+            - -file_name
+            - -id
+            - -status
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: -id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: file_name'
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - check_queued
+          - checking
+          - ready
+          - queued
+          - running
+          - succeeded
+          - completed_with_rejections
+          - failed
+          - cancelled
+          - expired
+      tags:
+      - imports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedImportJobList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: imports_create
+      description: Upload a CSV or XLSX file as the raw request body and start its
+        check. Problems found while reading the file end the job in `failed`.
+      parameters:
+      - in: header
+        name: X-File-Name
+        schema:
+          type: string
+        description: The file name with its extension, percent-encoded as UTF-8.
+        required: true
+      - in: query
+        name: entity
+        schema:
+          type: string
+          enum:
+          - items
+          - purchases
+          - sales
+          - stock
+          - supplier_parts
+          - suppliers
+        required: true
+      tags:
+      - imports
+      requestBody:
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJobDetail'
+          description: ''
+        '400':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: wrong_type, empty_file, upload_failed, invalid_file_name or
+            a parameter.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: too_many_open_imports.
+        '413':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: file_too_large.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: queue_unavailable.
+  /api/imports/{id}/:
+    get:
+      operationId: imports_retrieve
+      description: Import jobs.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - imports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJobDetail'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/imports/{id}/cancel/:
+    post:
+      operationId: imports_cancel_create
+      description: Drop an import that was not committed, and its file.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - imports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJobDetail'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: import_not_cancellable.
+  /api/imports/{id}/commit/:
+    post:
+      operationId: imports_commit_create
+      description: Import the valid rows of a checked file, all or none, in the background.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - imports
+      security:
+      - jwtAuth: []
+      responses:
+        '202':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportJobDetail'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: import_not_ready or no_valid_rows.
+  /api/imports/{id}/error-report/:
+    get:
+      operationId: imports_error_report_retrieve
+      description: The rejected rows as a CSV file, in the caller's language.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - imports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/imports/options/:
+    get:
+      operationId: imports_options_retrieve
+      description: The upload limits and the template columns, in the request language.
+      tags:
+      - imports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ImportOptions'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/imports/templates/{entity}/:
+    get:
+      operationId: imports_templates_retrieve
+      description: Download the template of one entity.
+      parameters:
+      - in: path
+        name: entity
+        schema:
+          type: string
+          enum:
+          - items
+          - purchases
+          - sales
+          - stock
+          - supplier_parts
+          - suppliers
+        required: true
+      - in: query
+        name: language
+        schema:
+          type: string
+          enum:
+          - en
+          - es
+        description: 'Language of the headers. Default: the caller''s.'
+      - in: query
+        name: type
+        schema:
+          type: string
+          enum:
+          - csv
+          - xlsx
+          default: csv
+      tags:
+      - imports
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema:
+                type: string
+                format: binary
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/items/:
     get:
       operationId: items_list
@@ -2617,6 +3051,14 @@ paths:
           $ref: '#/components/responses/Forbidden'
 components:
   schemas:
+    CodeEnum:
+      enum:
+      - same_file_imported
+      - similar_key
+      type: string
+      description: |-
+        * `same_file_imported` - same_file_imported
+        * `similar_key` - similar_key
     CurrentUser:
       type: object
       description: The caller, read from the database (never from the token).
@@ -2668,6 +3110,22 @@ components:
         * `no_membership` - no_membership
         * `membership_inactive` - membership_inactive
         * `tenant_inactive` - tenant_inactive
+    EntityEnum:
+      enum:
+      - items
+      - suppliers
+      - supplier_parts
+      - sales
+      - purchases
+      - stock
+      type: string
+      description: |-
+        * `items` - items
+        * `suppliers` - suppliers
+        * `supplier_parts` - supplier_parts
+        * `sales` - sales
+        * `purchases` - purchases
+        * `stock` - stock
     Error:
       type: object
       description: Every failure of the API. Clients branch on `code` (stable, machine-readable);
@@ -2720,6 +3178,363 @@ components:
       required:
       - code
       - message
+    ImportColumn:
+      type: object
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        required:
+          type: boolean
+        hint:
+          type: string
+      required:
+      - hint
+      - key
+      - label
+      - required
+    ImportJob:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        entity:
+          $ref: '#/components/schemas/EntityEnum'
+        file_name:
+          type: string
+          readOnly: true
+        file_format:
+          type: string
+        file_size:
+          type: integer
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/ImportStatusEnum'
+        total_rows:
+          type: integer
+          readOnly: true
+          nullable: true
+        rows_checked:
+          type: integer
+          readOnly: true
+        blank_rows:
+          type: integer
+          readOnly: true
+        valid_rows:
+          type: integer
+          readOnly: true
+          nullable: true
+        invalid_rows:
+          type: integer
+          readOnly: true
+          nullable: true
+        imported_rows:
+          type: integer
+          readOnly: true
+        error:
+          allOf:
+          - $ref: '#/components/schemas/ImportProblem'
+          nullable: true
+          readOnly: true
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportWarning'
+          readOnly: true
+        can_commit:
+          type: boolean
+          readOnly: true
+          description: 'The commit is allowed now: checked with valid rows, or failed
+            and retryable.'
+        is_stalled:
+          type: boolean
+          readOnly: true
+          description: No sign of life from the worker for too long; the job will
+            be marked failed.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        checked_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        commit_requested_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+      required:
+      - blank_rows
+      - can_commit
+      - checked_at
+      - commit_requested_at
+      - created_at
+      - entity
+      - error
+      - file_format
+      - file_name
+      - file_size
+      - finished_at
+      - id
+      - imported_rows
+      - invalid_rows
+      - is_stalled
+      - rows_checked
+      - status
+      - total_rows
+      - valid_rows
+      - warnings
+    ImportJobDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        entity:
+          $ref: '#/components/schemas/EntityEnum'
+        file_name:
+          type: string
+          readOnly: true
+        file_format:
+          type: string
+        file_size:
+          type: integer
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/ImportStatusEnum'
+        total_rows:
+          type: integer
+          readOnly: true
+          nullable: true
+        rows_checked:
+          type: integer
+          readOnly: true
+        blank_rows:
+          type: integer
+          readOnly: true
+        valid_rows:
+          type: integer
+          readOnly: true
+          nullable: true
+        invalid_rows:
+          type: integer
+          readOnly: true
+          nullable: true
+        imported_rows:
+          type: integer
+          readOnly: true
+        error:
+          allOf:
+          - $ref: '#/components/schemas/ImportProblem'
+          nullable: true
+          readOnly: true
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportWarning'
+          readOnly: true
+        can_commit:
+          type: boolean
+          readOnly: true
+          description: 'The commit is allowed now: checked with valid rows, or failed
+            and retryable.'
+        is_stalled:
+          type: boolean
+          readOnly: true
+          description: No sign of life from the worker for too long; the job will
+            be marked failed.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        checked_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        commit_requested_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        finished_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
+        preview:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportPreviewRow'
+          readOnly: true
+      required:
+      - blank_rows
+      - can_commit
+      - checked_at
+      - commit_requested_at
+      - created_at
+      - entity
+      - error
+      - file_format
+      - file_name
+      - file_size
+      - finished_at
+      - id
+      - imported_rows
+      - invalid_rows
+      - is_stalled
+      - preview
+      - rows_checked
+      - status
+      - total_rows
+      - valid_rows
+      - warnings
+    ImportOptions:
+      type: object
+      properties:
+        max_file_bytes:
+          type: integer
+        max_rows:
+          type: integer
+        templates:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportTemplate'
+      required:
+      - max_file_bytes
+      - max_rows
+      - templates
+    ImportPreviewRow:
+      type: object
+      properties:
+        row:
+          type: integer
+          description: 'As the spreadsheet numbers it: the header is row 1.'
+        values:
+          type: object
+          additionalProperties: {}
+          description: The record as it will be stored.
+      required:
+      - row
+      - values
+    ImportProblem:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        params:
+          type: object
+          additionalProperties: {}
+        reference:
+          type: string
+          description: 'For support: the same reference is in the worker log. Often
+            empty.'
+      required:
+      - code
+      - message
+      - params
+      - reference
+    ImportRowError:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        job:
+          type: integer
+        row:
+          type: integer
+          readOnly: true
+        column:
+          type: string
+          readOnly: true
+        column_label:
+          type: string
+          readOnly: true
+          description: The column as the template names it; empty when the whole row
+            is refused.
+        value:
+          type: string
+          readOnly: true
+        code:
+          type: string
+          readOnly: true
+        params:
+          readOnly: true
+        message:
+          type: string
+          readOnly: true
+      required:
+      - code
+      - column
+      - column_label
+      - id
+      - job
+      - message
+      - params
+      - row
+      - value
+    ImportStatusEnum:
+      enum:
+      - check_queued
+      - checking
+      - ready
+      - queued
+      - running
+      - succeeded
+      - completed_with_rejections
+      - failed
+      - cancelled
+      - expired
+      type: string
+      description: |-
+        * `check_queued` - check_queued
+        * `checking` - checking
+        * `ready` - ready
+        * `queued` - queued
+        * `running` - running
+        * `succeeded` - succeeded
+        * `completed_with_rejections` - completed_with_rejections
+        * `failed` - failed
+        * `cancelled` - cancelled
+        * `expired` - expired
+    ImportTemplate:
+      type: object
+      properties:
+        entity:
+          $ref: '#/components/schemas/EntityEnum'
+        columns:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportColumn'
+      required:
+      - columns
+      - entity
+    ImportWarning:
+      type: object
+      properties:
+        code:
+          $ref: '#/components/schemas/CodeEnum'
+        message:
+          type: string
+        params:
+          type: object
+          additionalProperties: {}
+      required:
+      - code
+      - message
+      - params
     Item:
       type: object
       properties:
@@ -3085,6 +3900,52 @@ components:
       - bar
       - jar
       - pallet
+    PaginatedImportJobList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportJob'
+    PaginatedImportRowErrorList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ImportRowError'
     PaginatedItemList:
       type: object
       required:

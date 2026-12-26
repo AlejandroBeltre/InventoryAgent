@@ -42,6 +42,10 @@ when it asks for item and supplier, a new part has no row to lock, and item or s
 deactivation holds one row, so no cycle forms. These locks are taken after any user or token
 lock (a catalog request holds neither).
 
+A bulk load (S2-05, `catalog.services.lock_active_rows`) takes the same locks for whole sets, in the
+same order: every supplier part, then every item, then every supplier, each set in pk order. It
+updates its own import job row last, so cancelling a job never waits for catalog rows.
+
 MEMBERSHIP ROWS (S2-26) come BEFORE the user row: an administrator's MFA link or reset locks the
 membership rows (`services._lock`, ordered by pk) to authorise the action, then `lock_user` on the
 member. Never lock a membership row after a user row.
