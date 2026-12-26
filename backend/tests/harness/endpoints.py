@@ -14,6 +14,7 @@ from typing import Any
 from accounts import mfa, mfa_views
 from accounts import views as auth_views
 from accounts.models import Membership, MfaEnrolmentLink, User
+from accounts.roles import Role
 from catalog import views as catalog_views
 from catalog.models import Item, Location, Supplier, SupplierPart
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
@@ -632,3 +633,25 @@ for _name in ("members:mfa-enrolment-link", "members:mfa-reset"):
             read_only_reason=_ACTION_ONLY,
         )
     )
+
+
+# ---- S2-30: the member list ----------------------------------------------------------------------
+
+REGISTRY.register(
+    Endpoint(
+        url_name="members:member-list",
+        kind="list",
+        model=Membership,
+        seed=_seed_member,
+        marker=lambda o: o.user.email,
+        also_snapshot=(MfaEnrolmentLink,),
+        writable=False,
+        read_only_reason=(
+            "Read only: only GET is routed (POST, PUT, PATCH and DELETE are 405). Managing members "
+            "is S6-03."
+        ),
+        page_size_param="page_size",
+        max_page_size=100,
+        reader_roles=frozenset({Role.ADMIN}),
+    )
+)

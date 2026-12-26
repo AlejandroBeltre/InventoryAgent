@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
+from accounts.roles import Role
 from tenants.models import Tenant, TenantOwnedModel
 
 from .routes import Route
@@ -85,6 +86,10 @@ class Endpoint:
                a page boundary (S2-13 review F1).
     readable   True if an own-tenant admin GET is expected to return 200 with the
                row's marker (the positive control that proves the URL is wired).
+    reader_roles  the roles that may GET a list route (default: every role). For a route only
+               some roles may read, the harness requires 403 for each of the others, so the
+               declaration is itself tested and cannot hide a skipped check. Must include admin
+               (the positive controls use it).
     """
 
     url_name: str
@@ -109,6 +114,7 @@ class Endpoint:
     page_size_param: str | None = None
     max_page_size: int | None = None
     no_foreign_keys_reason: str = ""
+    reader_roles: frozenset[Role] = frozenset(Role)
 
     def __post_init__(self) -> None:
         if not self.writable and not self.read_only_reason.strip():
@@ -130,6 +136,11 @@ class Endpoint:
             )
         if (self.page_size_param is None) != (self.max_page_size is None):
             raise ValueError(f"{self.url_name}: page_size_param and max_page_size go together")
+
+        if Role.ADMIN not in self.reader_roles:
+            raise ValueError(f"{self.url_name}: reader_roles must include admin")
+        if self.kind == "detail" and self.reader_roles != frozenset(Role):
+            raise ValueError(f"{self.url_name}: reader_roles is for list routes only")
 
     def own_body(self, own_obj: Any) -> dict[str, Any]:
         """The positive-control body: valid in the caller's own tenant."""
