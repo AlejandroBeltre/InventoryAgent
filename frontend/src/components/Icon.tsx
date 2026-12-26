@@ -22,7 +22,6 @@ export type IconName =
   | "check_circle"
   | "info"
   | "arrow_back"
-  | "construction"
   | "add"
   | "edit"
   | "block"
@@ -33,7 +32,8 @@ export type IconName =
   | "arrow_upward"
   | "arrow_downward"
   | "chevron_left"
-  | "chevron_right";
+  | "chevron_right"
+  | "download";
 
 /** Decorative glyph. The accessible name always comes from visible text or an aria-label. */
 export function Icon({ name, className }: { name: IconName; className?: string }): React.JSX.Element {

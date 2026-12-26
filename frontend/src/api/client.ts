@@ -22,6 +22,7 @@ import {
   setAccessToken,
 } from "./tokenStore";
 import type { CurrentUser, TokenResponse } from "./types";
+import { xhrFetch } from "./xhrFetch";
 
 const env = import.meta.env as Record<string, string | undefined>;
 export const API_BASE_URL: string = (env["VITE_API_BASE_URL"] ?? "").replace(/\/+$/, "");
@@ -173,7 +174,10 @@ function toApiError(response: Response, body: Record<string, unknown>): ApiError
   });
 }
 
-async function fetchNetwork(input: string, init: RequestInit, timeoutMs?: number): Promise<Response> {
+type Transport = (input: string, init: RequestInit) => Promise<Response>;
+const withFetch: Transport = (input, init) => fetch(input, init);
+
+async function fetchNetwork(input: string, init: RequestInit, timeoutMs?: number, transport: Transport = withFetch): Promise<Response> {
   const controller = timeoutMs === undefined ? null : new AbortController();
   let timedOut = false;
   const timer =
@@ -185,7 +189,7 @@ async function fetchNetwork(input: string, init: RequestInit, timeoutMs?: number
         }, timeoutMs);
   let response: Response;
   try {
-    response = await fetch(input, controller === null ? init : { ...init, signal: controller.signal });
+    response = await transport(input, controller === null ? init : { ...init, signal: controller.signal });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError" && !timedOut) {
       throw error; // aborted by the caller
@@ -305,6 +309,8 @@ export interface RequestOptions {
   /** Do not open the session-expired dialog or tell other tabs when the session is dead. */
   quiet?: boolean;
   signal?: AbortSignal;
+  /** A file sent as the whole body, byte for byte, instead of `body`. */
+  upload?: { file: Blob; headers: Record<string, string>; onProgress: (fraction: number) => void };
 }
 
 function buildInit(options: RequestOptions, token: string | null): RequestInit {
@@ -321,6 +327,10 @@ function buildInit(options: RequestOptions, token: string | null): RequestInit {
   const init: RequestInit = { method: options.method ?? "GET", headers };
   if (options.body !== undefined) {
     init.body = JSON.stringify(options.body);
+  }
+  if (options.upload !== undefined) {
+    Object.assign(headers, options.upload.headers, { "Content-Type": "application/octet-stream" });
+    init.body = options.upload.file;
   }
   if (options.signal !== undefined) {
     init.signal = options.signal;
@@ -341,9 +351,36 @@ async function finish<T>(response: Response): Promise<T> {
 }
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  return finish<T>(await respond(path, options));
+}
+
+/** GET a file. Failures are JSON, like everywhere else. */
+export async function apiDownload(path: string, signal?: AbortSignal): Promise<Blob> {
+  const startedIn = epoch;
+  const response = await respond(path, { signal });
+  if (!response.ok) {
+    return finish<never>(response);
+  }
+  let file: Blob;
+  try {
+    file = await response.blob();
+  } catch (error) {
+    throw signal?.aborted === true ? error : new NetworkError({ cause: error }); // cut half-way: never save a part of a file
+  }
+  if (epoch !== startedIn) {
+    throw sessionChanged();
+  }
+  return file;
+}
+
+/** Send a request with the session's token, refreshing it when needed. Answers of any status but a final 401. */
+async function respond(path: string, options: RequestOptions): Promise<Response> {
+  const { upload } = options;
+  const send = (token: string | null): Promise<Response> =>
+    fetchNetwork(url(path), buildInit(options, token), undefined, upload === undefined ? withFetch : (input, init) => xhrFetch(input, init, upload.onProgress));
   const auth = options.auth ?? true;
   if (!auth) {
-    return finish<T>(await fetchNetwork(url(path), buildInit(options, null)));
+    return send(null);
   }
   const quiet = options.quiet ?? false;
   const startedIn = epoch;
@@ -360,16 +397,16 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     sameSession();
   }
   const usedToken = getAccessToken();
-  const first = await fetchNetwork(url(path), buildInit(options, usedToken));
+  const first = await send(usedToken);
   if (first.status !== 401) {
-    return finish<T>(first);
+    return first;
   }
   // The server refused the token (revoked, rotated by another tab, clock skew): refresh and
   // retry exactly once.
   sameSession();
   await refreshAccessToken(usedToken, { quiet });
   sameSession();
-  const second = await fetchNetwork(url(path), buildInit(options, getAccessToken()));
+  const second = await send(getAccessToken());
   if (second.status === 401) {
     const error = toApiError(second, await readBody(second));
     sameSession();
@@ -377,7 +414,7 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
     reportLoss(quiet);
     throw error;
   }
-  return finish<T>(second);
+  return second;
 }
 
 /** True when the error means the session is over (used by callers that must not show it twice). */

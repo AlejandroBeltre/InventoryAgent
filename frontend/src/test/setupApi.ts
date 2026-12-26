@@ -9,6 +9,8 @@ export function signedInRoutes(me: CurrentUser = user()): Record<string, Handler
     // The landing page is Items: an empty catalog unless the test says otherwise.
     "GET /api/items/": () => json(200, { count: 0, next: null, previous: null, results: [] }),
     "GET /api/units/": () => json(200, { results: [] }),
+    // Items asks whether the last import failed: nobody imported anything yet.
+    "GET /api/imports/": () => json(200, { count: 0, next: null, previous: null, results: [] }),
   };
 }
 

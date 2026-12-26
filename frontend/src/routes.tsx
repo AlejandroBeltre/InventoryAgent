@@ -2,7 +2,7 @@ import type React from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 
 import { useAuth } from "./auth/AuthContext";
-import { canEditData, navItemFor } from "./auth/roles";
+import { canEditData } from "./auth/roles";
 import { ItemPage, NewItemPage } from "./data/ItemPage";
 import { ItemsPage } from "./data/ItemsPage";
 import { NewPartPage, PartPage } from "./data/PartPage";
@@ -14,6 +14,7 @@ import { StockPage } from "./data/StockPage";
 import { AdjustmentPage, CountPage, NewAdjustmentPage, NewCountPage, NewStockoutPage, StockoutPage } from "./data/StockRecordPages";
 import { NewSupplierPage, SupplierPage } from "./data/SupplierPage";
 import { SuppliersPage } from "./data/SuppliersPage";
+import { ImportPage } from "./imports/ImportPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
 import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
 import { LoginPage } from "./pages/LoginPage";
@@ -21,7 +22,7 @@ import { NoOrganisationPage } from "./pages/NoOrganisationPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
 import { AppShell } from "./shell/AppShell";
 import { AuthLayout } from "./shell/AuthLayout";
-import { ComingSoonState, ErrorState, ForbiddenState, LoadingState, NotFoundState } from "./shell/States";
+import { ErrorState, ForbiddenState, LoadingState, NotFoundState } from "./shell/States";
 
 /** Signed-in users only. Not signed in: login, remembering where the user was going. */
 function RequireAuth(): React.JSX.Element {
@@ -90,14 +91,10 @@ function PublicPage({ children }: { children: React.ReactNode }): React.JSX.Elem
   return <AuthLayout>{children}</AuthLayout>;
 }
 
-function Placeholder({ id }: { id: "import" }): React.JSX.Element {
-  return <ComingSoonState titleKey={navItemFor(id).labelKey} />;
-}
-
 /** Import is for admin and buyer. Any other role opening the URL gets Forbidden, not a hidden page. */
 function ImportRoute(): React.JSX.Element {
   const { state } = useAuth();
-  return canEditData(state.user?.role ?? null) ? <Placeholder id="import" /> : <ForbiddenState />;
+  return canEditData(state.user?.role ?? null) ? <ImportPage /> : <ForbiddenState />;
 }
 
 export function AppRoutes(): React.JSX.Element {
