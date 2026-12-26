@@ -40,6 +40,8 @@ Scope: S2-01 (auth screens), S2-02 (MFA placeholder only), S2-07 (app shell, i18
 6. **Two languages are equal.** Every string is keyed; the mockups render from the same keys in both languages; layouts tolerate Spanish being ~25% longer.
 7. **Honest data.** Screens show only data the backend has or marks it "proposed" (see api-needs.md).
 
+**Round 4 (2026-12-26)** adds decimal quantities on every quantity field (Q19) and the S2-26 screens: one-time enrolment link, replace authenticator, and Team verification for administrators (Q20, Q22). These were opened and exercised in Chromium in both languages.
+
 ## Roles matrix per screen
 
 Source: `backend/accounts/roles.py`. Data screens need VIEW to read and EDIT_DATA to change (admin, buyer). Approver and viewer are read-only on data in Sprint 2 (approver acts on proposals in a later sprint). N/A means not reachable.
@@ -52,6 +54,7 @@ Source: `backend/accounts/roles.py`. Data screens need VIEW to read and EDIT_DAT
 | Sales, purchases | read, create, edit (no delete, Q14) | read, create, edit (no delete) | read | read |
 | Stock: overview, counts, adjustments, stockouts | read, create, edit (no delete) | read, create, edit (no delete) | read | read |
 | Import wizard and recent imports | yes | yes | forbidden (403 page) | forbidden (403 page) |
+| Team verification | yes | forbidden (403 page, not in the navigation) | forbidden | forbidden |
 | MFA step | provisional (S2-02: required for approvers, optional for all if tenant setting) | | | |
 
 The elevated-approver flag changes nothing on these screens.
@@ -101,14 +104,15 @@ Tick each; note what to change.
 
 **B2. Two-step verification (`mockups/login-mfa.html`, `mockups/security.html`)**
 - [ ] Verify screen: type 123456 (auto-advance, auto-submit); anything else shows the error with the clock hint; try Backspace, arrows and paste. Use a recovery code; locked; rate limited; expired step; the two session edge screens.
-- [ ] Forced setup: explanation, QR placeholder with setup key and Copy key, confirm code, ten recovery codes shown once with the "I saved them" box. The Open decision banner is out of date: Q20 is decided (one-time enrolment link) and its step is not designed yet.
-- [ ] Account security: status, regenerate codes (step-up), turn off (blocked when required: switch role to Approver or open "enabled_required"), replace authenticator placeholder (Q22 decided, not designed yet), step-up preview dialog (three wrong tries lock).
-- [ ] Decide Q23 to Q25 (Q20 to Q22 were decided on 2026-12-23).
+- [ ] Forced setup: explanation, QR placeholder with setup key and Copy key, confirm code, ten recovery codes shown once with the "I saved them" box. New: the one-time link views (`link_signin`, `link_required`, `link_invalid`).
+- [ ] Account security: status, regenerate codes (step-up), turn off (blocked when required: switch role to Approver or open "enabled_required"), replace authenticator (step-up, then the `replace_*` views; the current app works until the new one is confirmed), step-up preview dialog (three wrong tries lock).
+- [ ] Team verification (`mockups/team.html`, administrators only): status per member, create a one-time link, reset, and the link shown once. Is the wording clear about checking who is asking? Switch the role to see it disappear.
+- [ ] Decide Q23 to Q26 (Q20 to Q22 were decided on 2026-12-23).
 
 **D2. Units (decided Q17; items.html, parts.html, purchases.html, stock.html)**
 - [ ] Items list: stock unit and net content columns, stock-unit filter. Item form: stock unit select grouped by kind, net content quantity plus unit (try only one of the two to see the both-or-neither error).
 - [ ] Supplier parts (new nav entry): "10 bags per box" is always shown with its units; the live preview under the form; deactivate and reactivate, no delete.
-- [ ] Purchases and Stock show quantities with units ("200 bags"). The mockups still show whole numbers; all quantities become decimal (Q19, decided).
+- [ ] Purchases and Stock show quantities with units ("200 bags"). Quantities are decimal (Q19): in a purchase for QUE-150 (kilograms) try 12.5, 1.500, 2.1255, "12,5" and 0, and read the line under the field. Confirm the two defaults in Q19: 3 decimals, and fractions also for bags and boxes.
 
 **E. Stock (`mockups/stock.html`)**
 - [ ] Look at: overview with tier and stale badges, counts (negative blocked), adjustments (zero blocked, reason required), stockouts (ongoing).
