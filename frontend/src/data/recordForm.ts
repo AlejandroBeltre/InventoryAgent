@@ -5,14 +5,27 @@ import { useTranslation } from "react-i18next";
 import { endsSession } from "../api/client";
 import { IDENTITY_CHANGED, isApiError } from "../api/errors";
 import type { SummaryItem } from "../components/Field";
+import { formatDecimal } from "../i18n/decimals";
+import type { Language } from "../i18n/language";
+import { useLanguage } from "../i18n/useLanguage";
 import { useFailure, type FailureState } from "../components/useFailure";
 
 /** A problem found in the browser (a copy key, so it follows a language change) or the server's own words. */
-export type FieldMessage = { key: ParseKeys; values?: Record<string, number> } | { text: string };
+export type FieldMessage = { key: ParseKeys; values?: Record<string, number | { decimal: string }> } | { text: string };
 export type FieldErrors<Name extends string> = Partial<Record<Name, FieldMessage[]>>;
 
-export function messageText(t: TFunction, message: FieldMessage): string {
-  return "text" in message ? message.text : t(message.key, message.values ?? {});
+export function messageText(t: TFunction, language: Language, message: FieldMessage): string {
+  if ("text" in message) {
+    return message.text;
+  }
+  const values = Object.entries(message.values ?? {}).map(([name, value]) => [name, typeof value === "number" ? value : formatDecimal(value.decimal, language)]);
+  return t(message.key, Object.fromEntries(values) as Record<string, string | number>);
+}
+
+/** A half-typed date reads as "" in the browser: without this an unfinished date would be saved as none. */
+function isUnreadable(id: string): boolean {
+  const input = document.getElementById(id);
+  return input instanceof HTMLInputElement && input.validity.badInput;
 }
 
 interface ServerProblems<Name extends string> {
@@ -21,8 +34,11 @@ interface ServerProblems<Name extends string> {
   other: string[];
 }
 
-/** `errors` of a 400 invalid_request: {field: [{message, code}]}, in the request language. */
-export function serverProblems<Name extends string>(error: unknown, names: readonly Name[]): ServerProblems<Name> | null {
+/**
+ * `errors` of a 400 invalid_request: {field: [{message, code}]}, in the request language.
+ * A duplicate of several fields together names none of them: it goes under `uniqueField`.
+ */
+export function serverProblems<Name extends string>(error: unknown, names: readonly Name[], uniqueField?: Name): ServerProblems<Name> | null {
   if (!isApiError(error) || error.code !== "invalid_request") {
     return null;
   }
@@ -36,11 +52,12 @@ export function serverProblems<Name extends string>(error: unknown, names: reado
       const message = typeof entry === "object" && entry !== null ? (entry as { message?: unknown }).message : entry;
       return typeof message === "string" ? message : JSON.stringify(entry);
     });
-    const field = names.find((known) => known === name);
+    const duplicate = Array.isArray(list) && list.length > 0 && (list as unknown[]).every((entry) => (entry as { code?: unknown } | null)?.code === "unique");
+    const field = names.find((known) => known === name) ?? (name === "non_field_errors" && duplicate ? uniqueField : undefined);
     if (field === undefined) {
       result.other.push(...texts);
     } else {
-      result.fields[field] = texts.map((text) => ({ text }));
+      result.fields[field] = [...(result.fields[field] ?? []), ...texts.map((text) => ({ text }))];
     }
   }
   return result;
@@ -62,10 +79,15 @@ interface RecordFormOptions<Values extends object> {
   /** Fields judged together: changing one clears the messages of all of them. */
   linked?: readonly (keyof Values & string)[];
   save: (values: Values, initial: Values) => Promise<unknown>;
+  /** Where the server's "already exists" goes when it is about several fields together. */
+  uniqueField?: keyof Values & string;
+  /** Start of the field ids. Needed when two forms are on the page at once. */
+  idPrefix?: string;
   onSaved: () => void;
 }
 
 export interface RecordForm<Values extends object> {
+  idPrefix: string;
   values: Values;
   set: <Name extends keyof Values & string>(name: Name, value: Values[Name]) => void;
   /** Messages under one field. */
@@ -85,8 +107,9 @@ export interface RecordForm<Values extends object> {
 /** State of a create or edit form: validation on submit, server problems, focus, unsaved changes. */
 export function useRecordForm<Values extends object>(options: RecordFormOptions<Values>): RecordForm<Values> {
   type Name = keyof Values & string;
-  const { labels, validate, linked, save, onSaved } = options;
+  const { labels, validate, linked, uniqueField, save, onSaved, idPrefix = "field" } = options;
   const { t } = useTranslation();
+  const { language } = useLanguage();
   const [initial] = useState(options.initial);
   const [values, setValues] = useState(initial);
   const [errors, setErrors] = useState<FieldErrors<Name>>({});
@@ -96,8 +119,8 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
   const failure = useFailure();
   const names = Object.keys(labels) as Name[];
 
-  const fieldId = (name: Name): string => `field-${name}`;
-  const errorsOf = (name: Name): string[] => (errors[name] ?? []).map((message) => messageText(t, message));
+  const fieldId = (name: Name): string => `${idPrefix}-${name}`;
+  const errorsOf = (name: Name): string[] => (errors[name] ?? []).map((message) => messageText(t, language, message));
 
   const refuse = (found: FieldErrors<Name>): void => {
     setErrors(found);
@@ -111,6 +134,11 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
     failure.clear();
     setOther([]);
     const found = validate(values);
+    for (const name of names) {
+      if (isUnreadable(fieldId(name))) {
+        found[name] = [{ key: "val.date_invalid" }];
+      }
+    }
     if (names.some((name) => found[name] !== undefined)) {
       refuse(found);
       return;
@@ -120,7 +148,7 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
     try {
       await save(values, initial);
     } catch (problem) {
-      const server = serverProblems(problem, names);
+      const server = serverProblems(problem, names, uniqueField);
       if (server !== null && Object.keys(server.fields).length > 0) {
         refuse(server.fields);
       }
@@ -140,6 +168,7 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
   };
 
   return {
+    idPrefix,
     values,
     set: (name, value) => {
       setValues((current) => ({ ...current, [name]: value }));

@@ -31,6 +31,7 @@ function api(routes: Record<string, Handler | Handler[]> = {}, role: Role = "adm
     "GET /api/suppliers/": () => page([MILL]),
     "GET /api/suppliers/3/": () => json(200, MILL),
     "GET /api/units/": () => json(200, { results: UNITS }),
+    "GET /api/supplier-parts/": () => page([]),
     ...routes,
   });
 }

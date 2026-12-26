@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 
-import { itemPatchBody, NEW_ITEM, plainDecimal, validateItem, type ItemValues } from "./itemValues";
+import { itemPatchBody, NEW_ITEM, validateItem, type ItemValues } from "./itemValues";
+import { plainDecimal } from "../i18n/decimals";
 
 const VALID: ItemValues = { ...NEW_ITEM, sku: "A", name: "B", stock_unit: "bag" };
 

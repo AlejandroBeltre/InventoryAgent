@@ -8,6 +8,7 @@ import type { Item, Unit } from "../api/types";
 import { CheckboxField, SelectField, TextField } from "../components/Field";
 import { ALL_KINDS, NET_CONTENT_KINDS, unitGroups } from "../i18n/units";
 import { NotFoundState } from "../shell/States";
+import { ItemParts } from "./ItemParts";
 import { itemCreateBody, itemPatchBody, itemValues, NEW_ITEM, validateItem, type ItemValues } from "./itemValues";
 import { useRecordForm } from "./recordForm";
 import { CreateOnly, parseRecordId, RecordLoader, RecordScreen, useSaved } from "./RecordScreen";
@@ -37,7 +38,7 @@ function ItemForm({ item, units }: { item: Item | null; units: Unit[] }): React.
   const { values, set, errorsOf, fieldId } = form;
 
   return (
-    <RecordScreen titleKey={item === null ? "items.new_title" : "items.edit_title"} form={form} onLeave={onLeave}>
+    <RecordScreen titleKey={item === null ? "items.new_title" : "items.edit_title"} form={form} onLeave={onLeave} section={item === null ? null : <ItemParts item={item} units={units} />}>
       {(disabled) => (
         <>
           <TextField id={fieldId("sku")} label={t("field.sku")} value={values.sku} onChange={(v) => { set("sku", v); }} error={errorsOf("sku")} required autoComplete="off" disabled={disabled} />
