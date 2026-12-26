@@ -126,7 +126,7 @@ class MfaAccountUnavailable(MfaError):
 @dataclass(frozen=True)
 class Policy:
     required: bool
-    reason: str | None  # "role" | "tenant_setting" | "admin_reset" | None
+    reason: str | None  # "role_approver" | "role_admin" | "tenant_setting" | "admin_reset" | None
 
 
 @dataclass(frozen=True)
