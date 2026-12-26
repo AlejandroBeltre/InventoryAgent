@@ -1,6 +1,6 @@
 # Frontend
 
-React, TypeScript and Vite. Spanish and English through react-i18next. Task S2-07: app shell, i18n and authentication screens. Data screens (S2-08) and the import wizard (S2-09) are not here yet; their routes show a placeholder.
+React, TypeScript and Vite. Spanish and English through react-i18next. The app shell, i18n and authentication screens are S2-07; items and suppliers are the first part of S2-08. Supplier parts, sales, purchases and stock (S2-08) and the import wizard (S2-09) are not here yet; their routes show a placeholder.
 
 ## Run it
 
@@ -19,7 +19,10 @@ Commands: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 ## Rules the code follows
 
 - **Tokens.** The access token lives in memory (`src/api/tokenStore.ts`). It is never in localStorage, sessionStorage, a cookie, the URL or the console. The refresh token is an HttpOnly cookie the code cannot read; it is sent only to `POST /api/auth/token/refresh/` (with `credentials: "include"` and `X-Auth-Refresh: 1`) and, by its cookie path, to logout.
-- **Refresh.** Single-flight in a tab (one shared promise) and across tabs (Web Locks, `navigator.locks`, with a `BroadcastChannel` that hands the new access token to the other tabs). Where Web Locks is missing the fallback is single-flight inside one tab only; two tabs could then refresh at the same moment and the server would end the session as a reuse. Every supported current browser has both APIs. A request is retried once after a successful refresh. Logout refreshes first when the access token has expired.
+- **Refresh.** Single-flight in a tab (one shared promise) and across tabs (Web Locks, `navigator.locks`; a `BroadcastChannel` carries signals only, never a token). Where Web Locks is missing the fallback is single-flight inside one tab only; two tabs could then refresh at the same moment and the server would end the session as a reuse. Every supported current browser has both APIs. A request is retried once after a successful refresh. Logout refreshes first when the access token has expired.
+- **Identity.** A refresh answers with the user the new token acts for. If that is not the user on screen (another tab signed in as someone else), the token is dropped, no waiting request is retried and the app reloads (S2-07 review F7).
+- **API types.** `src/api/schema.d.ts` is generated from `backend/openapi.yaml`: run `npm run generate:api` after a backend change and commit the result. `src/api/schema.test.ts` fails when it is stale. `src/api/types.ts` only names those types; never write a shape by hand.
+- **Data screens.** `src/data/ListScreen.tsx` (search, filters, order and page in the URL) and `src/data/RecordScreen.tsx` with `recordForm.ts` (validation, server messages word for word, unsaved changes) are shared; a new entity adds its columns, fields and rules. An edit sends only the changed fields.
 - **No hardcoded strings.** The local ESLint rule `local/no-literal-jsx` (`eslint-rules/`) fails on JSX text and on `aria-label`, `title`, `placeholder`, `alt` literals. `src/lint.test.ts` proves it fails.
 - **Copy.** `src/locales/en.json` and `es.json` are copies of `docs/design/copy/*.json` (owned by the design agent). `src/i18n/copy.test.ts` fails if they differ from the design files, if the two languages differ in keys or placeholders, or if a key used in code is missing. To change copy, ask design to change `docs/design/copy`, then copy the files here. Never edit them here. Keys are flat (`keySeparator: false`) and messages are ICU (`i18next-icu`).
 - **Theme.** `src/theme/tokens.css` is `docs/design/tokens.json` as CSS custom properties (light, dark by `prefers-color-scheme`, `[data-theme]` override, compact density, reduced motion). `src/theme/tokens.test.ts` fails if it drifts and recomputes every WCAG pair in `docs/design/accessibility.md`. Every button, input, select and icon button uses the one `--control-height`.
