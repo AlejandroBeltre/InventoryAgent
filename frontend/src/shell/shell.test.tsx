@@ -29,12 +29,12 @@ describe("role-aware navigation", () => {
     ["buyer", true],
     ["approver", false],
     ["viewer", false],
-  ])("%s sees the five data destinations, Import only if %s", async (role, canImport) => {
+  ])("%s sees the five data destinations, Import only if %s, Team verification only as administrator", async (role, canImport) => {
     installFetch(signedInRoutes(userWithRole(role)));
     await renderApp({ route: "/items" });
     const nav = await screen.findByRole("navigation", { name: copy("en", "a11y.main_nav") });
     const names = within(nav).getAllByRole("link").map(visibleText);
-    expect(names).toEqual([...ALL.map((id) => copy("en", navItemFor(id).labelKey)), ...(canImport ? [copy("en", "nav.import")] : [])]);
+    expect(names).toEqual([...ALL.map((id) => copy("en", navItemFor(id).labelKey)), ...(canImport ? [copy("en", "nav.import")] : []), ...(role === "admin" ? [copy("en", "nav.team")] : [])]);
     expect(within(nav).getByRole("link", { name: "Items" })).toHaveAttribute("aria-current", "page");
   });
 
