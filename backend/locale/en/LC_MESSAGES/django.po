@@ -238,8 +238,8 @@ msgstr "Net content needs both a quantity and a unit, or neither."
 msgid "The filter %(param)s must be one of the allowed unit codes."
 msgstr "The filter %(param)s must be one of the allowed unit codes."
 
-msgid "%(quantity)d %(stock_unit)s per %(pack_unit)s"
-msgstr "%(quantity)d %(stock_unit)s per %(pack_unit)s"
+msgid "%(quantity)s %(stock_unit)s per %(pack_unit)s"
+msgstr "%(quantity)s %(stock_unit)s per %(pack_unit)s"
 
 msgid "%(quantity)s %(unit)s"
 msgstr "%(quantity)s %(unit)s"
@@ -389,3 +389,27 @@ msgstr "This item is inactive: its supplier parts cannot be reactivated."
 
 msgid "This supplier is inactive: its supplier parts cannot be reactivated."
 msgstr "This supplier is inactive: its supplier parts cannot be reactivated."
+
+msgid "Ask your administrator for a link to set up two-factor authentication."
+msgstr "Ask your administrator for a link to set up two-factor authentication."
+
+msgid "This setup link is not valid or has expired. Ask your administrator for a new one."
+msgstr "This setup link is not valid or has expired. Ask your administrator for a new one."
+
+msgid "There is no authenticator change in progress, or it has expired. Start again."
+msgstr "There is no authenticator change in progress, or it has expired. Start again."
+
+msgid "There is no such member in your organisation."
+msgstr "There is no such member in your organisation."
+
+msgid "You cannot do this to your own account. Ask another administrator."
+msgstr "You cannot do this to your own account. Ask another administrator."
+
+msgid "This member is not active."
+msgstr "This member is not active."
+
+msgid "Another change was made at the same time. Nothing was saved; try again."
+msgstr "Another change was made at the same time. Nothing was saved; try again."
+
+msgid "You do not have permission to perform this action."
+msgstr "You do not have permission to perform this action."

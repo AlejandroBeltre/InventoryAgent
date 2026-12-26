@@ -77,6 +77,10 @@ class MfaEnrolBeginResponseSerializer(serializers.Serializer[Any]):
     secret = serializers.CharField(help_text="Base32 TOTP secret, shown once.")
     otpauth_uri = serializers.CharField(help_text="otpauth:// URI for the QR code.")
     issuer = serializers.CharField()
+    expires_in = serializers.IntegerField(
+        required=False,
+        help_text="Replacing an authenticator only: seconds left to confirm the new one.",
+    )
 
 
 class MfaEnrolConfirmResponseSerializer(serializers.Serializer[Any]):
@@ -103,7 +107,9 @@ class MfaStatusSerializer(serializers.Serializer[Any]):
     enrolment_pending = serializers.BooleanField()
     # The body key is `required`; DRF moves declared fields off the class, so the name is safe.
     required = serializers.BooleanField()  # type: ignore[assignment]
-    required_reason = _choice(["role", "tenant_setting"], allow_null=True)
+    required_reason = _choice(
+        ["role_approver", "role_admin", "tenant_setting", "admin_reset"], allow_null=True
+    )
     recovery_codes_remaining = serializers.IntegerField(min_value=0)
     step_up = MfaStepUpStateSerializer()
 
@@ -115,6 +121,21 @@ class MfaStepUpResponseSerializer(serializers.Serializer[Any]):
 
 class MfaRecoveryCodesSerializer(serializers.Serializer[Any]):
     recovery_codes = serializers.ListField(child=serializers.CharField())
+
+
+class MfaReplaceConfirmResponseSerializer(serializers.Serializer[Any]):
+    status = _choice(["replaced"])
+    recovery_codes = serializers.ListField(
+        child=serializers.CharField(), help_text="A new set, shown once; the old set is dead."
+    )
+
+
+class MfaEnrolmentLinkSerializer(serializers.Serializer[Any]):
+    """The one-time link, shown once. Hand it to the member over a trusted channel."""
+
+    status = _choice(["issued"])
+    enrolment_url = serializers.CharField(help_text="The token is in the URL fragment.")
+    expires_at = serializers.DateTimeField()
 
 
 class MfaDisableResponseSerializer(serializers.Serializer[Any]):

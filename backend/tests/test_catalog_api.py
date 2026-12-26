@@ -417,7 +417,6 @@ def test_body_must_be_a_json_object(world: World) -> None:
         ({"unit_cost": "1" * 11}, "unit_cost", "max_whole_digits"),
         ({"unit_cost": None}, "unit_cost", "null"),
         ({"lead_time_days": 1.5}, "lead_time_days", "invalid"),
-        ({"moq": "5"}, "moq", "invalid"),
         ({"supplier": None}, "supplier", "null"),
         ({"item": "abc"}, "item", "does_not_exist"),
         ({"item": True}, "item", "does_not_exist"),
@@ -458,7 +457,7 @@ def test_supplier_part_boundary_values_are_accepted(world: World) -> None:
     )
     assert response.status_code == 201
     data = body(response)
-    assert (data["moq"], data["pack_size"], data["lead_time_days"]) == (1, 1, 0)
+    assert (data["moq"], data["pack_size"], data["lead_time_days"]) == ("1.000", "1.000", 0)
     assert data["unit_cost"] == "0.0000"  # money is a string: never a float
     assert data["supplier_name"] == supplier.name and data["item_sku"] == item.sku
     other = mk_item(world.a.tenant, "SKU-INT")
@@ -703,7 +702,7 @@ def test_supplier_and_item_of_a_part_cannot_change_but_the_numbers_can(world: Wo
     assert moved.status_code == 400
     assert body(moved)["errors"]["item"][0]["code"] == "immutable"
     same = c.put(detail, part_body(supplier, item, moq=4), format="json")
-    assert same.status_code == 200 and body(same)["moq"] == 4
+    assert same.status_code == 200 and body(same)["moq"] == "4.000"
     (event,) = events(world.a.tenant, "supplierpart.updated")
     assert set(event.payload["changes"]) == {
         "moq",

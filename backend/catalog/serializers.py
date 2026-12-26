@@ -1,11 +1,12 @@
 """Serializers for items, suppliers, supplier parts and locations (FR-B1, FR-B5).
 
 Units come from the controlled list in units.py (codes, case-sensitive). Rules are the model
-rules (pack size and MOQ >= 1, lead time >= 0, unit cost a non-negative Decimal, net content both
-or neither), checked here for a clean 400 and again by the model validators and the database
-CheckConstraints. Nothing is corrected silently: text is not trimmed, JSON floats are refused for
-money, booleans and integers must have the right JSON type, unknown fields are refused. A related
-id of another tenant is indistinguishable from an id that does not exist.
+rules (pack size and MOQ above zero with at most 3 decimals, lead time >= 0, unit cost a
+non-negative Decimal, net content both or neither), checked here for a clean 400 and again by the
+model validators and the database CheckConstraints. Nothing is corrected silently: text is not
+trimmed, JSON floats are refused for money and quantities, booleans and integers must have the
+right JSON type, unknown fields are refused. A related id of another tenant is indistinguishable
+from an id that does not exist.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from .models import (
     Supplier,
     SupplierPart,
 )
+from .quantities import QUANTITY_DECIMAL_PLACES, QUANTITY_MAX_DIGITS, QUANTITY_STEP
 from .services import check_part_parents_active
 from .units import (
     ALL_CODES,
@@ -120,7 +122,8 @@ class StrictBooleanField(serializers.BooleanField):
 
 
 class StrictDecimalField(serializers.DecimalField):
-    """Money as a decimal string (or an integer). A JSON float is refused: no binary rounding."""
+    """Money or a quantity as a decimal string (or an integer). A JSON float is refused: no
+    binary rounding."""
 
     default_error_messages = {
         "float_not_allowed": _('Send decimal numbers as strings, for example "12.50".'),
@@ -138,6 +141,17 @@ class StrictDecimalField(serializers.DecimalField):
             if data.startswith("-") and not data.strip("-0."):
                 self.fail("negative_zero")
         return super().to_internal_value(data)
+
+
+class StrictQuantityField(StrictDecimalField):
+    """A stock quantity: at most 3 decimals, refused (never rounded) beyond that. By default it
+    must be above zero; pass `min_value` to change that (None for a signed quantity)."""
+
+    def __init__(self, **kwargs: Any) -> None:
+        kwargs.setdefault("min_value", QUANTITY_STEP)
+        super().__init__(
+            max_digits=QUANTITY_MAX_DIGITS, decimal_places=QUANTITY_DECIMAL_PLACES, **kwargs
+        )
 
 
 class UnitCodeField(serializers.Field):  # type: ignore[type-arg]
@@ -313,8 +327,8 @@ class SupplierSerializer(StrictFieldsSerializer):
 class SupplierPartSerializer(StrictFieldsSerializer):
     supplier = TenantRelatedField(model=Supplier)
     item = TenantRelatedField(model=Item)
-    moq = StrictIntegerField(min_value=1, max_value=INT_MAX, required=False)
-    pack_size = StrictIntegerField(min_value=1, max_value=INT_MAX, required=False)
+    moq = StrictQuantityField(required=False, help_text="Above zero, in stock units.")
+    pack_size = StrictQuantityField(required=False, help_text="Above zero, in stock units.")
     pack_unit = UnitCodeField(codes=PACKAGING_CODES)
     lead_time_days = StrictIntegerField(min_value=0, max_value=INT_MAX)
     unit_cost = StrictDecimalField(
