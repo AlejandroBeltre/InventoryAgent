@@ -29,6 +29,21 @@ def test_endpoint_is_cross_tenant_safe(endpoint: Endpoint, world: World) -> None
     run_all_scenarios(endpoint, world)
 
 
+# Production lists that return every row in one response. Keep this list short.
+UNPAGINATED_LISTS: frozenset[str] = frozenset()
+
+
+def test_the_unpaginated_production_lists_are_pinned() -> None:
+    """S2-24 review finding 2: the harness cannot tell a complete bare array from one cut at N
+    rows, so it takes `unpaginated_reason` on trust. Adding a list here must be a visible change."""
+    declared = {e.url_name for e in REGISTRY.endpoints if e.unpaginated_reason}
+    assert declared == UNPAGINATED_LISTS, (
+        "the production lists registered with an unpaginated_reason changed. Paginate the list, or "
+        "update UNPAGINATED_LISTS in a PR where the security agent checks the view's queryset for "
+        "a slice or limit"
+    )
+
+
 def _urlconf_offenders(source: str, rel: str) -> list[str]:
     """Any code that could route requests through a different URL conf at runtime."""
     found: list[str] = []
