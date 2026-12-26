@@ -100,3 +100,70 @@ Fix, in this PR or the next S2-08 part: make quietness a property of the call an
 ## To unblock
 
 Fix F1 and F2 with the listed tests, then request a re-review of `client.ts`, `auth.ts`, `tokenStore.ts` and `AuthContext.tsx`.
+
+---
+
+# Re-review, 2026-12-26
+
+- Reviewed: commit `8516845`. The merge `be626ac` brings only documentation from `main`.
+- Checks run by the reviewer, in a copy outside the repository: 395 frontend tests pass, type check and lint pass; the sequences from the first review were repeated and extended through the real `AuthProvider` with a mocked API; 13 guards were removed one at a time to see whether a test in the repository fails.
+
+## Verdict: APPROVED
+
+F1, F2 and F3 are fixed. Two Low findings (F5, F6) are open and do not block; both are small and are best closed in this PR.
+
+## Status of the first findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| F1 pending write retried as the next user | Fixed | The late 401 and the request queued for the Web Lock are both rejected with `identity_changed`. No second POST; the new user's token stays |
+| F2 password change | Fixed | A late answer stores no token, after a logout and after another sign-in |
+| F2 `/me` answers | Fixed | A late answer is refused by the epoch, and the reducer ignores another user |
+| F2 boot | Fixed | A login that completes during a boot wins, whether the boot is waiting on `/me`, on a successful refresh or on a refused one |
+| F2 `stateRef` gap | Fixed | The owner is set together with the token, not in an effect |
+| F3 silent save during a quiet check | Fixed | The dialog opens, and signing in again closes it |
+| F4 trim | Fixed | Spaces are now refused with a message |
+| F4 `fl_oz` copy | Open, owner | No approval of the new words found in the design documents. The owner merging the PR counts as approval under `APPROVALS.md` |
+
+## Problems looked for in the rewrite
+
+- **Lost dialog or stuck state:** none found. A loss found by a quiet call is reported by its caller or by the next ordinary call.
+- **Owner stale or null:** the owner is kept while the session-expired dialog is open, so a sign-in as another user in a second tab still reloads this one (tested). After a boot whose `/me` is refused, the owner stays set on the login page; the worst case is one extra reload. The owner is null only when nobody is signed in, or if the server left the user out of a refresh answer, which the API contract does not allow.
+- **`inflight` across epochs:** cleared when the epoch changes, and an old refresh cannot clear a newer one. An answer from an older epoch neither stores a token nor ends the new session.
+
+## New findings
+
+### F5 (Low, open, not blocking). A login that completes over another user's session keeps that user's page
+
+`frontend/src/api/auth.ts:79-87` (`finishSignIn` accepts the answer whatever happened meanwhile), `frontend/src/routes.tsx:45-51` (the data area is not tied to the user).
+
+Reproduced: a login as A is in flight; another tab signs in as B; this tab boots into B's session and shows B's items; then A's login answers. The token and the user become A, but B's rows stay on screen and no new list is requested, even when B is in another tenant.
+
+By reading, a form B had open would stay too, and saving it would send its contents as A. Token and displayed user agree, so this is not the F1 or F2 mismatch. It needs two sign-ins as different users in one browser within one login round trip.
+
+Fix: give the data area a React key of the user id, so a change of user always starts from an empty page. Add a test.
+
+### F6 (Low, open, not blocking). Some guards have no test
+
+Removing each of these leaves the repository's tests green:
+
+| Guard | Effect of removing it |
+|---|---|
+| `AuthContext.tsx:130` sign-in check in `boot` | Real: a finished login is replaced by the login page. The reviewer's tests fail without it. The first review asked for this test |
+| `recordForm.ts:131` message for `identity_changed` | A save can fail with no message |
+| `client.ts:91` clearing `inflight` | By reading: the next user's request could fail because of the old refresh |
+| `client.ts:281` epoch check after the lock, `AuthContext.tsx:194` `forgetSession` | No wrong token or write: other checks catch it. An extra refresh or reload is possible |
+
+The first `sameSession()` after a 401 (`client.ts:369`) is also not tested alone, but the check at `:371` covers it.
+
+The other seven guards each fail at least one test when removed: the session check in `apiRequest`, the epoch checks in `performRefresh`, `changePassword` and `fetchMe`, the owner comparison, the reducer check, and the loss report for a request sharing a quiet refresh.
+
+Fix: add tests for at least the first two rows.
+
+### F7 (Info). A late successful save can move the next user's page
+
+By reading: if A's save succeeds after A logged out and B signed in, the save is correctly recorded as A's, but its completion handler may still navigate B to the list. No data is written as B.
+
+## Not verified
+
+The races were tested with a mocked API only, not in a browser with real cookies and Web Locks. Playwright coverage remains on the S2-07 list of later tasks.

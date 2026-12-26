@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
+import { startSession } from "../api/client";
 import { setOnline } from "../api/connectivity";
 import type { Item, Role, Supplier, Unit } from "../api/types";
 import type { Language } from "../i18n/language";
@@ -251,6 +252,36 @@ describe("item form", () => {
     await u.click(save());
     await screen.findByText(copy("en", "common.saved"));
     expect(calls.find((c) => c.method === "PATCH")?.body).toEqual({ name: "Arroz selecto 5 lb" });
+  });
+
+  test("a save cut off by a new sign-in says so and keeps the form (S2-08 review F6)", async () => {
+    api({
+      "PATCH /api/items/1/": () => {
+        startSession({ ...tokenBody("new-session"), user: userWithRole("admin") });
+        return apiError(401, "token_revoked");
+      },
+    });
+    const u = await open("/items/1");
+    await u.type(await screen.findByRole("textbox", { name: /^Name/ }), " x");
+    await u.click(save());
+    expect(await screen.findByText(/identity_changed/)).toBeInTheDocument();
+    expect(field("field.name")).toHaveValue("Arroz selecto x");
+  });
+
+  test("a save that answers after the user moved on does not pull them back (S2-08 review F7)", async () => {
+    let release: (response: Response) => void = () => undefined;
+    api({ "PATCH /api/items/1/": () => new Promise<Response>((resolve) => { release = resolve; }) });
+    const u = await open("/items/1");
+    await u.type(await screen.findByRole("textbox", { name: /^Name/ }), " x");
+    await u.click(save());
+    await u.click(screen.getByRole("link", { name: "Suppliers" }));
+    await screen.findByText("Molinos del Cibao");
+    await act(async () => {
+      release(json(200, RICE));
+      await Promise.resolve();
+    });
+    expect(await screen.findByText(copy("en", "common.saved"))).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Suppliers" })).toBeInTheDocument();
   });
 
   test("a lost connection keeps the form and says nothing was reached", async () => {

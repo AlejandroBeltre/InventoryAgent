@@ -166,10 +166,19 @@ export function RecordScreen<Values extends object>({ titleKey, form, onLeave, c
 export function useSaved(path: string): { onSaved: () => void; onLeave: () => void } {
   const toast = useToast();
   const back = useBackToList(path);
+  const onScreen = useRef(false);
+  useEffect(() => {
+    onScreen.current = true;
+    return () => {
+      onScreen.current = false;
+    };
+  }, []);
   return {
     onSaved: () => {
       toast("common.saved");
-      back(true);
+      if (onScreen.current) {
+        back(true); // a late answer must not move whoever is on another page by now (S2-08 review F7)
+      }
     },
     onLeave: () => {
       back(false);

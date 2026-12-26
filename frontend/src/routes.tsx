@@ -47,7 +47,9 @@ function RequireTenant(): React.JSX.Element {
   if (state.status === "no_tenant") {
     return <Navigate to="/no-organisation" replace />;
   }
-  return <AppShell />;
+  // The key drops every list, form and toast when the user or the organisation changes, so nothing
+  // of one is ever shown to, or saved by, the next (S2-08 review F5).
+  return <AppShell key={`${String(state.user?.id)}:${String(state.user?.tenant?.id)}`} />;
 }
 
 function RequireNoTenant(): React.JSX.Element {
