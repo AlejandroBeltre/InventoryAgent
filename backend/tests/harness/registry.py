@@ -83,6 +83,11 @@ class Endpoint:
                for an unpaginated list). With `max_page_size` (the largest size the route
                accepts) it lets the differential check put the victim's extra row exactly across
                a page boundary (S2-13 review F1).
+    unpaginated_reason  a written reason why a list route returns every row in one response.
+               A list route MUST give either page_size_param or this (never both): registration
+               fails otherwise, so the choice is explicit and reviewed (S2-03 review R-H1). The
+               harness recognises DRF-style pagination by its shape, but not a bare array cut at
+               N rows or a custom "has more" header, so state here what makes the list complete.
     readable   True if an own-tenant admin GET is expected to return 200 with the
                row's marker (the positive control that proves the URL is wired).
     """
@@ -108,6 +113,7 @@ class Endpoint:
     not_deletable_reason: str = ""
     page_size_param: str | None = None
     max_page_size: int | None = None
+    unpaginated_reason: str = ""
     no_foreign_keys_reason: str = ""
 
     def __post_init__(self) -> None:
@@ -130,6 +136,18 @@ class Endpoint:
             )
         if (self.page_size_param is None) != (self.max_page_size is None):
             raise ValueError(f"{self.url_name}: page_size_param and max_page_size go together")
+        paginated = self.page_size_param is not None
+        unpaginated = bool(self.unpaginated_reason.strip())
+        if self.kind == "detail" and (paginated or unpaginated):
+            raise ValueError(
+                f"{self.url_name}: page_size_param and unpaginated_reason are for list routes only"
+            )
+        if self.kind == "list" and paginated == unpaginated:
+            raise ValueError(
+                f"{self.url_name}: a list route must declare exactly one of page_size_param (with "
+                "max_page_size), so that the page-boundary leak check runs, or a written "
+                "unpaginated_reason"
+            )
 
     def own_body(self, own_obj: Any) -> dict[str, Any]:
         """The positive-control body: valid in the caller's own tenant."""

@@ -48,7 +48,7 @@ def client_for(name: str) -> APIClient:
     """Anonymous where the endpoint allows it; a real bearer client where it needs one."""
     if name not in AUTHENTICATED:
         return APIClient()
-    return bearer(login("admin-a@example.com").json()["access_token"])
+    return bearer(login("buyer-a@example.com").json()["access_token"])
 
 
 def _raw(client: APIClient) -> Any:
@@ -195,14 +195,14 @@ def test_declared_length_over_the_cap_is_refused_before_reading() -> None:
 
 
 def test_valid_json_still_works(world: World) -> None:
-    response = login("admin-a@example.com")
+    response = login("buyer-a@example.com")
     assert response.status_code == 200
     me = bearer(response.json()["access_token"]).get(reverse("accounts:me"))
     assert me.status_code == 200
 
 
 def test_get_with_a_hostile_body_is_not_a_500(world: World) -> None:
-    access = login("admin-a@example.com").json()["access_token"]
+    access = login("buyer-a@example.com").json()["access_token"]
     client = bearer(access)
     response = _raw(client).generic("GET", reverse("accounts:me"), b"[" * 100000, content_type=JSON)
     assert response.status_code < 500
@@ -476,7 +476,7 @@ CATALOG_LISTS = ["catalog:item-list", "catalog:supplier-list", "catalog:supplier
 def test_catalog_writes_refuse_hostile_bodies(
     world: World, route: str, label: str, body: bytes, status: int, code: str
 ) -> None:
-    client = bearer(login("admin-a@example.com").json()["access_token"])
+    client = bearer(login("buyer-a@example.com").json()["access_token"])
     url = reverse(route)
     started = time.monotonic()
     created = _raw(client).generic("POST", url, body, content_type=JSON)
@@ -494,7 +494,7 @@ def test_catalog_writes_refuse_hostile_bodies(
 
 
 def test_catalog_lists_with_hostile_queries_and_bodies_are_not_5xx(world: World) -> None:
-    client = bearer(login("admin-a@example.com").json()["access_token"])
+    client = bearer(login("buyer-a@example.com").json()["access_token"])
     for route in [*CATALOG_LISTS, "catalog:location-list"]:
         url = reverse(route)
         assert client.get(url).status_code == 200

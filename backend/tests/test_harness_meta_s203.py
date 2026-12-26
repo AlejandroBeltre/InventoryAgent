@@ -3,12 +3,15 @@
 F1  threshold leaks at a page boundary; F2  the seeded row must be visible in the victim's own
 list; F3/F4  nothing normalised, reason phrase compared (test_harness_meta.py); F5  meta-test gaps
 (a HEAD-only leak, a leak behind a query parameter). Plus the contract added for foreign keys,
-resources without delete, and the own-tenant positive-control body.
+resources without delete, and the own-tenant positive-control body. S2-24 adds the follow-ups of
+the S2-03 review: R-H1 (every list declares its pagination), H3 (a `>=` threshold, seen only at
+page size T+1) and H4 (the positive control compares `count` with the rows listed).
 """
 
 from __future__ import annotations
 
 from typing import Any
+from uuid import uuid4
 
 import pytest
 
@@ -18,6 +21,7 @@ from tests.harness.scenarios import run_all_scenarios, run_member_scenarios
 from tests.harness.world import World
 from tests.testapp import api as testapi
 from tests.testapp.harness_registry import (
+    UNPAGINATED,
     paged_widget_endpoint,
     part_endpoint,
 )
@@ -90,13 +94,31 @@ def test_f1_boundary_leak_is_flagged_by_the_full_member_scenario(paged: None, wo
         run_member_scenarios(endpoint, world, world.a, world.b)
 
 
+def test_h3_an_at_least_threshold_is_flagged_only_by_page_size_total_plus_one(
+    paged: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The mirror of the `>` leak above: this one protects page size T+1 by behaviour."""
+    endpoint = paged_widget_endpoint("boundary-at-least-widget", "list")
+    both_sizes = s.boundary_sizes
+    monkeypatch.setattr(s, "boundary_sizes", lambda endpoint: both_sizes(endpoint)[:1])
+    _differential(world, endpoint)  # page size T alone does not see it
+    monkeypatch.undo()
+    with pytest.raises(AssertionError, match=r"differential leak.*x-full"):
+        _differential(world, endpoint)
+
+
 def test_f1_the_boundary_sizes_are_the_total_and_one_more(paged: None, world: World) -> None:
     endpoint = paged_widget_endpoint("paged-widget", "list")
     s.seed(endpoint, world.a.tenant)
     total = s.all_tenant_rows(endpoint)
     assert s.boundary_sizes(endpoint) == [total, total + 1]
     unpaged = Endpoint(
-        url_name="x", kind="list", model=endpoint.model, seed=endpoint.seed, marker=endpoint.marker
+        url_name="x",
+        kind="list",
+        model=endpoint.model,
+        seed=endpoint.seed,
+        marker=endpoint.marker,
+        unpaginated_reason=UNPAGINATED,
     )
     assert s.boundary_sizes(unpaged) == []
 
@@ -146,6 +168,35 @@ def test_f2_a_seed_the_list_hides_cannot_make_the_check_vacuous(paged: None, wor
             victim_client=World.client_for(world.b.users["admin"]),
             expect_ok=True,
         )
+
+
+def test_h4_a_row_that_is_counted_but_not_listed_fails_the_positive_control(
+    paged: None, world: World
+) -> None:
+    """`count` rises by one as expected, so reading `count` alone would accept this view."""
+    hidden = paged_widget_endpoint(
+        "counted-not-listed-widget",
+        "list",
+        seed=lambda tenant: Widget.objects.create(name=f"hidden-{tenant.slug}-{uuid4().hex}"),
+    )
+    with pytest.raises(AssertionError, match="says count=1 but shows 0 rows"):
+        _differential(world, hidden)
+
+
+def test_h4_the_row_count_reader() -> None:
+    from django.http import JsonResponse
+
+    def read(data: Any) -> int:
+        return s.visible_in_list(JsonResponse(data, safe=False), "meta")
+
+    assert read([{"id": 1}]) == 1
+    assert read({"results": [{"id": 1}]}) == 1  # cursor pagination has no count
+    assert read({"count": 1, "results": [{"id": 1}]}) == 1
+    for count in (0, 2, None, "1"):
+        with pytest.raises(AssertionError, match="shows 1 rows"):
+            read({"count": count, "results": [{"id": 1}]})
+    with pytest.raises(AssertionError, match="cannot read a row count"):
+        read({"count": 1})  # a total with no rows proves nothing
 
 
 def test_f2_a_visible_count_that_disagrees_with_the_list_is_flagged(
@@ -278,6 +329,7 @@ def test_the_positive_control_uses_the_own_tenant_body(paged: None, world: World
         no_foreign_keys_reason="meta-test of the own body only",
         own_payload=good.own_payload,
         also_snapshot=good.also_snapshot,
+        unpaginated_reason=UNPAGINATED,
     )
     own = s.seed(endpoint, world.a.tenant)
     client = World.client_for(world.a.users["admin"])
@@ -290,6 +342,7 @@ def test_the_positive_control_uses_the_own_tenant_body(paged: None, world: World
         marker=good.marker,
         payload=lambda obj: {},
         no_foreign_keys_reason="meta-test of the own body only",
+        unpaginated_reason=UNPAGINATED,
     )
     with pytest.raises(AssertionError, match="own-tenant create expected 201, got 400"):
         s.assert_can_create_own(broken, client, own, world.a.tenant, s.url_for(broken, own), "meta")
@@ -313,7 +366,7 @@ def test_registry_contract_for_the_new_fields() -> None:
         Endpoint(**common, foreign_fk_payload=lambda o: {})
     with pytest.raises(ValueError, match="go together"):
         Endpoint(**common, page_size_param="page_size")
-    assert Endpoint(**common).own_body(None) == {}
+    assert Endpoint(**common, unpaginated_reason=UNPAGINATED).own_body(None) == {}
 
 
 def test_a_detail_route_that_can_be_deleted_cannot_claim_to_be_read_only_of_delete(
@@ -332,17 +385,47 @@ def test_a_detail_route_that_can_be_deleted_cannot_claim_to_be_read_only_of_dele
 # ---- S2-03 security review H1: pagination must be declared -------------------------------------
 
 
-def test_h1_a_paginated_list_registered_without_page_size_param_fails(
+def test_rh1_a_list_must_declare_page_size_param_or_a_written_reason() -> None:
+    base = paged_widget_endpoint("paged-widget", "list")
+    common: dict[str, Any] = {
+        "url_name": "x",
+        "model": base.model,
+        "seed": base.seed,
+        "marker": base.marker,
+    }
+    paged_options: dict[str, Any] = {"page_size_param": "page_size", "max_page_size": 100}
+    exactly_one = "exactly one of page_size_param"
+    with pytest.raises(ValueError, match=exactly_one):
+        Endpoint(**common, kind="list")
+    with pytest.raises(ValueError, match=exactly_one):
+        Endpoint(**common, kind="list", unpaginated_reason="   ")
+    with pytest.raises(ValueError, match=exactly_one):
+        Endpoint(**common, kind="list", unpaginated_reason=UNPAGINATED, **paged_options)
+    assert Endpoint(**common, kind="list", unpaginated_reason=UNPAGINATED)
+    assert Endpoint(**common, kind="list", **paged_options)
+    # A detail route has nothing to declare, and a stray declaration is refused.
+    assert Endpoint(**common, kind="detail")
+    with pytest.raises(ValueError, match="for list routes only"):
+        Endpoint(**common, kind="detail", unpaginated_reason=UNPAGINATED)
+    with pytest.raises(ValueError, match="for list routes only"):
+        Endpoint(**common, kind="detail", **paged_options)
+
+
+def test_h1_a_paginated_list_that_claims_to_be_unpaginated_fails(
     paged: None, world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     undeclared = paged_widget_endpoint(
-        "boundary-widget", "list", page_size_param=None, max_page_size=None
+        "boundary-widget",
+        "list",
+        page_size_param=None,
+        max_page_size=None,
+        unpaginated_reason="claimed, but the view paginates",
     )
-    # Before this fix the omission silently skipped the boundary check, and the leak passed:
+    # Without the shape check the wrong claim skips the boundary check, and the leak passes:
     monkeypatch.setattr(s, "assert_pagination_declared", lambda *a, **k: None)
     _differential(world, undeclared)
     monkeypatch.undo()
-    # Now the registration itself fails.
+    # With it the claim is refused.
     with pytest.raises(AssertionError, match="registered without page_size_param"):
         _differential(world, undeclared)
     # and a declared one still catches the boundary leak
@@ -351,7 +434,7 @@ def test_h1_a_paginated_list_registered_without_page_size_param_fails(
         _differential(world, declared)
 
 
-def test_h1_an_unpaginated_list_needs_no_declaration(plain: None, world: World) -> None:
+def test_h1_an_unpaginated_list_with_a_reason_passes(plain: None, world: World) -> None:
     from tests.test_harness_meta import _differential as plain_differential
 
     plain_differential(world)
@@ -384,6 +467,7 @@ def test_h2_a_model_with_a_foreign_key_cannot_be_registered_without_the_payloads
     }
     with pytest.raises(ValueError, match="foreign keys to tenant-owned models"):
         Endpoint(**common)
+    common["unpaginated_reason"] = UNPAGINATED
     assert Endpoint(**common, no_foreign_keys_reason="the foreign key is server-assigned")
     with pytest.raises(ValueError, match="go together"):
         Endpoint(**common, foreign_fk_payload=lambda o: {})
