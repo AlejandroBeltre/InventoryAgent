@@ -413,3 +413,327 @@ msgstr "Se hizo otro cambio al mismo tiempo. No se guardó nada; inténtalo de n
 
 msgid "You do not have permission to perform this action."
 msgstr "No tienes permiso para realizar esta acción."
+
+msgid "Invisible characters are not allowed."
+msgstr "No se permiten caracteres invisibles."
+
+msgid "The data changed: a referenced record is no longer active."
+msgstr "Los datos cambiaron: un registro al que se hace referencia ya no está activo."
+
+msgid "Digits and one decimal point, up to 3 decimals, for example 12.5."
+msgstr "Dígitos y un punto decimal, hasta 3 decimales, por ejemplo 12.5."
+
+msgid "Digits and one decimal point, up to 4 decimals, for example 3.25."
+msgstr "Dígitos y un punto decimal, hasta 4 decimales, por ejemplo 3.25."
+
+msgid "A date as YYYY-MM-DD."
+msgstr "Una fecha como AAAA-MM-DD."
+
+msgid "Yes or no."
+msgstr "Sí o no."
+
+msgid "Yes or no. Blank means yes."
+msgstr "Sí o no. Vacío significa sí."
+
+msgid "Instructions"
+msgstr "Instrucciones"
+
+msgid "SKU"
+msgstr "SKU"
+
+msgid "The item's SKU, exactly as it is stored."
+msgstr "El SKU del artículo, exactamente como está guardado."
+
+msgid "Supplier"
+msgstr "Proveedor"
+
+msgid "The supplier's name, exactly as it is stored."
+msgstr "El nombre del proveedor, exactamente como está guardado."
+
+msgid "The item's own code. It must not exist yet."
+msgstr "El código propio del artículo. No debe existir todavía."
+
+msgid "Name"
+msgstr "Nombre"
+
+msgid "The item's name."
+msgstr "El nombre del artículo."
+
+msgid "Stock unit"
+msgstr "Unidad de inventario"
+
+msgid "The code of the unit in which you count and order the item."
+msgstr "El código de la unidad en que cuenta y pide el artículo."
+
+msgid "Net content quantity"
+msgstr "Cantidad de contenido neto"
+
+msgid "What one stock unit holds, for example 5. Needs a net content unit too."
+msgstr "Lo que contiene una unidad de inventario, por ejemplo 5. Necesita también la unidad del contenido neto."
+
+msgid "Net content unit"
+msgstr "Unidad del contenido neto"
+
+msgid "The code of a weight or volume unit."
+msgstr "El código de una unidad de peso o volumen."
+
+msgid "Active"
+msgstr "Activo"
+
+msgid "The supplier's name. It must not exist yet."
+msgstr "El nombre del proveedor. No debe existir todavía."
+
+msgid "Minimum order"
+msgstr "Cantidad mínima de pedido"
+
+msgid "In stock units. Up to 3 decimals. Write 1 if there is no minimum."
+msgstr "En unidades de inventario. Hasta 3 decimales. Escriba 1 si no hay mínimo."
+
+msgid "Units per pack"
+msgstr "Unidades por empaque"
+
+msgid "How many stock units come in one pack. Up to 3 decimals."
+msgstr "Cuántas unidades de inventario trae un empaque. Hasta 3 decimales."
+
+msgid "Pack unit"
+msgstr "Unidad del empaque"
+
+msgid "The code of the packaging unit the supplier ships in."
+msgstr "El código del empaque en que envía el proveedor."
+
+msgid "Lead time (days)"
+msgstr "Plazo de entrega (días)"
+
+msgid "Whole days from order to delivery."
+msgstr "Días enteros desde el pedido hasta la entrega."
+
+msgid "Unit cost"
+msgstr "Costo unitario"
+
+msgid "Date"
+msgstr "Fecha"
+
+msgid "Quantity"
+msgstr "Cantidad"
+
+msgid "Unit price"
+msgstr "Precio unitario"
+
+msgid "Ordered date"
+msgstr "Fecha de pedido"
+
+msgid "Received date"
+msgstr "Fecha de recepción"
+
+msgid "A date as YYYY-MM-DD. Blank means not received yet."
+msgstr "Una fecha como AAAA-MM-DD. Vacía significa que aún no se ha recibido."
+
+msgid "Count date"
+msgstr "Fecha del conteo"
+
+msgid "Quantity on hand"
+msgstr "Cantidad en existencia"
+
+msgid "Source"
+msgstr "Origen"
+
+msgid "Where the number comes from. Blank means count."
+msgstr "De dónde viene el número. Vacío significa conteo (count)."
+
+msgid "Out of stock"
+msgstr "Sin existencias"
+
+msgid "A required value is missing."
+msgstr "Falta un valor obligatorio."
+
+msgid "Longer than %(max)s characters."
+msgstr "Más largo que %(max)s caracteres."
+
+msgid "Starts or ends with a space."
+msgstr "Empieza o termina con un espacio."
+
+msgid "Contains a line break or another control character."
+msgstr "Contiene un salto de línea u otro carácter de control."
+
+msgid "Contains an invisible character. Type the value again."
+msgstr "Contiene un carácter invisible. Escriba el valor de nuevo."
+
+msgid "Excel holds this as a number, a date or true/false. Format the cell as text and type the value again."
+msgstr "Excel guarda esto como un número, una fecha o verdadero/falso. Dé formato de texto a la celda y escriba el valor de nuevo."
+
+msgid "Not a valid number. Use digits and one decimal point, for example 12.5."
+msgstr "No es un número válido. Use dígitos y un punto decimal, por ejemplo 12.5."
+
+msgid "More than %(max)s decimals."
+msgstr "Más de %(max)s decimales."
+
+msgid "Above the maximum of %(max)s."
+msgstr "Mayor que el máximo de %(max)s."
+
+msgid "Must be greater than 0."
+msgstr "Debe ser mayor que 0."
+
+msgid "Negative values are not allowed."
+msgstr "No se permiten valores negativos."
+
+msgid "Not a whole number."
+msgstr "No es un número entero."
+
+msgid "Not a valid date. Use YYYY-MM-DD."
+msgstr "No es una fecha válida. Use AAAA-MM-DD."
+
+msgid "The date must be between %(min)s and %(max)s."
+msgstr "La fecha debe estar entre %(min)s y %(max)s."
+
+msgid "Write yes or no."
+msgstr "Escriba sí o no."
+
+msgid "Not an allowed unit. Allowed codes: %(allowed)s."
+msgstr "No es una unidad permitida. Códigos permitidos: %(allowed)s."
+
+msgid "Not an allowed value. Allowed values: %(allowed)s."
+msgstr "No es un valor permitido. Valores permitidos: %(allowed)s."
+
+msgid "The cell holds a formula. Paste its value instead."
+msgstr "La celda contiene una fórmula. Pegue su valor en lugar de la fórmula."
+
+msgid "The cell holds an Excel error."
+msgstr "La celda contiene un error de Excel."
+
+msgid "The row does not have the same number of values as the header. A comma inside a value may have split it."
+msgstr "La fila no tiene la misma cantidad de valores que el encabezado. Puede que una coma dentro de un valor la haya dividido."
+
+msgid "Net content needs both a quantity and a unit."
+msgstr "El contenido neto necesita cantidad y unidad."
+
+msgid "The received date is before the ordered date."
+msgstr "La fecha de recepción es anterior a la fecha de pedido."
+
+msgid "No item with this SKU exists."
+msgstr "No existe un artículo con este SKU."
+
+msgid "No supplier with this name exists."
+msgstr "No existe un proveedor con este nombre."
+
+msgid "This item is inactive."
+msgstr "Este artículo está inactivo."
+
+msgid "This supplier is inactive."
+msgstr "Este proveedor está inactivo."
+
+msgid "This supplier's part for this item is inactive."
+msgstr "La parte de este proveedor para este artículo está inactiva."
+
+msgid "Repeats the key of row %(other)s. Keep only one of them."
+msgstr "Repite la clave de la fila %(other)s. Deje solo una de ellas."
+
+msgid "A record with this key already exists."
+msgstr "Ya existe un registro con esta clave."
+
+msgid "The file could not be read. Check that it is a valid CSV or Excel file."
+msgstr "No se pudo leer el archivo. Verifique que sea un CSV o Excel válido."
+
+msgid "The file is not in UTF-8. In Excel, save it as CSV UTF-8 or as an .xlsx workbook."
+msgstr "El archivo no está en UTF-8. En Excel, guárdelo como CSV UTF-8 o como libro .xlsx."
+
+msgid "The workbook holds too much content to read safely. Copy the data into the template."
+msgstr "El libro tiene demasiado contenido para leerlo de forma segura. Copie los datos en la plantilla."
+
+msgid "More than one sheet holds data: %(sheets)s. Keep only the sheet to import."
+msgstr "Hay datos en más de una hoja: %(sheets)s. Deje solo la hoja que quiere importar."
+
+msgid "The file has no data rows."
+msgstr "El archivo no tiene filas de datos."
+
+msgid "The first row must hold the column names of the template."
+msgstr "La primera fila debe tener los nombres de las columnas de la plantilla."
+
+msgid "The file has more than %(max)s rows. Split it and upload the parts."
+msgstr "El archivo tiene más de %(max)s filas. Divídalo y suba las partes."
+
+msgid "Required columns are missing: %(columns)s."
+msgstr "Faltan columnas obligatorias: %(columns)s."
+
+msgid "These columns are not part of the template: %(columns)s."
+msgstr "Estas columnas no son parte de la plantilla: %(columns)s."
+
+msgid "These columns appear more than once: %(columns)s."
+msgstr "Estas columnas aparecen más de una vez: %(columns)s."
+
+msgid "This preview is out of date because the data changed. No rows were imported. Upload the file again."
+msgstr "Esta vista previa está desactualizada porque los datos cambiaron. No se importó ninguna fila. Suba el archivo de nuevo."
+
+msgid "The import stopped with an error. No rows were imported."
+msgstr "La importación se detuvo por un error. No se importó ninguna fila."
+
+msgid "The import stopped responding. No rows were imported."
+msgstr "La importación dejó de responder. No se importó ninguna fila."
+
+msgid "The import could not be started. No rows were imported."
+msgstr "No se pudo iniciar la importación. No se importó ninguna fila."
+
+msgid "This same file was already imported (import %(import_id)s)."
+msgstr "Este mismo archivo ya se importó (importación %(import_id)s)."
+
+msgid "%(count)s rows differ from another record only in upper and lower case. First rows: %(rows)s."
+msgstr "%(count)s filas se diferencian de otro registro solo en mayúsculas y minúsculas. Primeras filas: %(rows)s."
+
+msgid "The file is too large."
+msgstr "El archivo es demasiado grande."
+
+msgid "The upload was interrupted."
+msgstr "La subida se interrumpió."
+
+msgid "Row"
+msgstr "Fila"
+
+msgid "Column"
+msgstr "Columna"
+
+msgid "Value"
+msgstr "Valor"
+
+msgid "Reason"
+msgstr "Motivo"
+
+msgid "Data"
+msgstr "Datos"
+
+msgid "Required"
+msgstr "Obligatoria"
+
+msgid "How to fill it in"
+msgstr "Cómo llenarla"
+
+msgid "Allowed codes"
+msgstr "Códigos permitidos"
+
+msgid "Yes"
+msgstr "Sí"
+
+msgid "No"
+msgstr "No"
+
+msgid "Too many imports are open. Finish or cancel one before you upload another file."
+msgstr "Hay demasiadas importaciones abiertas. Termine o cancele una antes de subir otro archivo."
+
+msgid "This import cannot be started in its current state."
+msgstr "Esta importación no se puede iniciar en su estado actual."
+
+msgid "The file has no valid rows to import."
+msgstr "El archivo no tiene filas válidas para importar."
+
+msgid "This import can no longer be cancelled."
+msgstr "Esta importación ya no se puede cancelar."
+
+msgid "Only .csv and .xlsx files are accepted."
+msgstr "Solo se aceptan archivos .csv y .xlsx."
+
+msgid "The parameter %(param)s must be one of: %(allowed)s."
+msgstr "El parámetro %(param)s debe ser uno de: %(allowed)s."
+
+msgid "Send the file name in the %(header)s header."
+msgstr "Envíe el nombre del archivo en el encabezado %(header)s."
+
+msgid "The file is empty."
+msgstr "El archivo está vacío."

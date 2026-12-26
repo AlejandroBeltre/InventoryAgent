@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "audit",
     "catalog",
     "history",
+    "imports",
 ]
 
 MIDDLEWARE = [
@@ -105,7 +106,7 @@ SPECTACULAR_SETTINGS = {
         "drf_spectacular.hooks.postprocess_schema_enums",
         "core.openapi.postprocess_error_responses",
     ],
-    "ENUM_NAME_OVERRIDES": {},
+    "ENUM_NAME_OVERRIDES": {"ImportStatusEnum": "imports.models.Status"},
 }
 # Who may fetch GET /api/schema/ (see core/schema_view.py). Off unless DJANGO_DEBUG is on; even
 # when on, the caller must be an authenticated member of a tenant. Parsed strictly, like every
@@ -128,6 +129,16 @@ if not 1 <= JSON_MAX_DEPTH <= 100:
 # Django's own cap (applies to request.body and form parsing) follows the JSON cap, so the two
 # can never disagree.
 DATA_UPLOAD_MAX_MEMORY_SIZE = JSON_BODY_MAX_BYTES
+
+# ---- File import (S2-05). Every value is a proposed default, not a decision: see the PR. ---
+IMPORT_MAX_FILE_BYTES = 10 * 1024 * 1024
+IMPORT_MAX_ROWS = 50_000
+IMPORT_PREVIEW_ROWS = 20
+IMPORT_FILE_RETENTION_HOURS = 24  # how long an uploaded file waits for its commit
+IMPORT_MAX_OPEN_JOBS = 10  # uploaded files kept at once per tenant, which bounds the storage
+# A job without a sign of life for this long has lost its worker. It must be longer than the hard
+# time limit of the import tasks (imports/tasks.py).
+IMPORT_STALLED_MINUTES = 30
 
 # ---- JWT (S2-01). Every value is a proposed default, not a decision: see the PR. ----------
 JWT_ACCESS_SECONDS = 10 * 60
