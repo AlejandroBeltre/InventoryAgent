@@ -355,6 +355,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/members/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Members of the caller's organisation, for administrators. Read only. */
+        get: operations["members_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/members/{membership_id}/mfa/enrolment-link/": {
         parameters: {
             query?: never;
@@ -793,6 +810,31 @@ export interface components {
          * @enum {string}
          */
         LogoutResponseStatusEnum: "logged_out";
+        /** @description One member of the organisation. `id` is the membership id the member actions take. */
+        Member: {
+            readonly id: number;
+            /** Format: email */
+            readonly email: string;
+            readonly role: components["schemas"]["RoleEnum"];
+            /** @description False: this person cannot sign in here. */
+            readonly is_active: boolean;
+            /** @description True on the caller's own row. */
+            readonly is_self: boolean;
+            /**
+             * @description pending: setup was started and not confirmed.
+             *
+             *     * `on` - on
+             *     * `pending` - pending
+             *     * `off` - off
+             */
+            readonly two_step: components["schemas"]["TwoStepEnum"];
+            readonly two_step_required: boolean;
+            /**
+             * Format: date-time
+             * @description Set while a one-time setup link is unused.
+             */
+            readonly link_expires_at: string | null;
+        };
         MfaCodeRequest: {
             code: string;
         };
@@ -932,6 +974,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Location"][];
+        };
+        PaginatedMemberList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Member"][];
         };
         PaginatedPurchaseList: {
             /** @example 123 */
@@ -1448,6 +1505,13 @@ export interface components {
             expires_in: number;
             user: components["schemas"]["CurrentUser"];
         };
+        /**
+         * @description * `on` - on
+         *     * `pending` - pending
+         *     * `off` - off
+         * @enum {string}
+         */
+        TwoStepEnum: "on" | "pending" | "off";
         /** @description One unit of the controlled list, named in the request language. */
         Unit: {
             /** @description Stable lowercase code, as stored and accepted. */
@@ -2449,6 +2513,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PaginatedLocationList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    members_list: {
+        parameters: {
+            query?: {
+                is_active?: boolean;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: email. The id is always the last key. */
+                ordering?: ("email" | "id" | "role" | "two_step" | "-email" | "-id" | "-role" | "-two_step")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                role?: "admin" | "buyer" | "approver" | "viewer";
+                /** @description Search terms (at most 5) over: user__email */
+                search?: string;
+                two_step?: "on" | "pending" | "off";
+                two_step_missing?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedMemberList"];
                 };
             };
             400: components["responses"]["BadRequest"];
