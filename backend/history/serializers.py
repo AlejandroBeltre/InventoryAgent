@@ -4,7 +4,7 @@ FR-B5).
 The rules are the model rules (see history.models), checked here for a clean 400 and again by
 `history.services.create_record` / `validate_record` (model validators, `clean()`, CheckConstraints,
 uniqueness), which the import engine shares. Nothing is corrected silently: strict JSON types for
-every field (reusing the S2-03 strict fields), money as decimal strings, dates as ISO
+every field (reusing the S2-03 strict fields), money and quantities as decimal strings, dates as ISO
 `YYYY-MM-DD` only, related ids exact JSON integers, an id of another tenant indistinguishable from
 an id that does not exist.
 
@@ -21,12 +21,11 @@ from typing import Any, ClassVar
 
 from catalog.models import Item, Location, Supplier, SupplierPart
 from catalog.serializers import (
-    INT_MAX,
     StrictBooleanField,
     StrictCharField,
     StrictDecimalField,
     StrictFieldsSerializer,
-    StrictIntegerField,
+    StrictQuantityField,
     TenantRelatedField,
 )
 from django.core.exceptions import ValidationError as DjangoValidationError
@@ -208,8 +207,8 @@ class HistorySerializer(StrictFieldsSerializer):
         return saved
 
 
-def _quantity(**kwargs: Any) -> StrictIntegerField:
-    return StrictIntegerField(min_value=1, max_value=INT_MAX, **kwargs)
+def _quantity(**kwargs: Any) -> StrictQuantityField:
+    return StrictQuantityField(help_text="Above zero, in stock units.", **kwargs)
 
 
 def _money(**kwargs: Any) -> ExactDecimalField:
@@ -326,7 +325,7 @@ class PurchaseSerializer(HistorySerializer):
 
 class StockRecordSerializer(HistorySerializer):
     as_of_date = StrictDateField()
-    on_hand = StrictIntegerField(min_value=0, max_value=INT_MAX)
+    on_hand = StrictQuantityField(min_value=Decimal("0"), help_text="Zero or more, in stock units.")
     source = StrictChoiceField(choices=StockRecord.Source.choices, required=False)  # type: ignore[assignment]
     is_stockout = StrictBooleanField(required=False)
 
@@ -359,7 +358,7 @@ class StockRecordSerializer(HistorySerializer):
 
 class StockAdjustmentSerializer(HistorySerializer):
     date = StrictDateField()
-    delta = StrictIntegerField(min_value=-INT_MAX, max_value=INT_MAX)
+    delta = StrictQuantityField(min_value=None, help_text="Signed and never zero, in stock units.")
     reason = StrictChoiceField(choices=StockAdjustment.Reason.choices)
     note = StrictCharField(max_length=NOTE_MAX_LENGTH, allow_blank=True, required=False)
 
@@ -383,7 +382,7 @@ class StockAdjustmentSerializer(HistorySerializer):
         read_only_fields = ["id"]
         validators: ClassVar[list[Any]] = []
 
-    def validate_delta(self, value: int) -> int:
+    def validate_delta(self, value: Decimal) -> Decimal:
         if value == 0:
             raise serializers.ValidationError(_("The change must not be zero."), code="zero_delta")
         return value

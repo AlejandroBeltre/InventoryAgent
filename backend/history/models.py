@@ -1,8 +1,8 @@
 """History: sales, purchases, stock counts, stock adjustments, stockout periods.
 
 FR-B2, FR-B4, FR-B5. All models are tenant-owned and every record carries a Location.
-Quantities are whole units (PositiveIntegerField / IntegerField); see the PR for the
-integer-versus-decimal decision. Each rule is enforced twice: validators for
+Every quantity is an exact decimal with at most 3 decimal places, whatever the item's stock unit
+(owner decision 2026-12-23; see catalog/quantities.py). Each rule is enforced twice: validators for
 full_clean paths and DB CheckConstraints for every other write path.
 
 Stockout design (FR-B4): a StockRecord carries an `is_stockout` flag (a point-in-time
@@ -17,6 +17,12 @@ from __future__ import annotations
 from decimal import Decimal
 
 from catalog.models import Item, Location, Supplier, SupplierPart
+from catalog.quantities import (
+    QUANTITY_MAX,
+    QuantityField,
+    positive_quantity,
+    positive_quantity_check,
+)
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -29,7 +35,7 @@ class Sale(TenantOwnedModel):
     date = models.DateField()
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="sales")
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="sales")
-    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    quantity = positive_quantity()
     unit_price = models.DecimalField(
         null=True,
         blank=True,
@@ -40,7 +46,9 @@ class Sale(TenantOwnedModel):
 
     class Meta(TenantOwnedModel.Meta):
         constraints = [
-            models.CheckConstraint(condition=models.Q(quantity__gte=1), name="sale_quantity_gte_1"),
+            models.CheckConstraint(
+                condition=positive_quantity_check("quantity"), name="sale_quantity_positive"
+            ),
             models.CheckConstraint(
                 condition=models.Q(unit_price__isnull=True) | models.Q(unit_price__gte=0),
                 name="sale_unit_price_gte_0",
@@ -63,7 +71,7 @@ class Purchase(TenantOwnedModel):
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="purchases")
     ordered_date = models.DateField()
     received_date = models.DateField(null=True, blank=True)
-    quantity = models.PositiveIntegerField(validators=[MinValueValidator(1)])
+    quantity = positive_quantity()
     unit_cost = models.DecimalField(
         validators=[MinValueValidator(Decimal("0"))], max_digits=14, decimal_places=4
     )
@@ -71,7 +79,7 @@ class Purchase(TenantOwnedModel):
     class Meta(TenantOwnedModel.Meta):
         constraints = [
             models.CheckConstraint(
-                condition=models.Q(quantity__gte=1), name="purchase_quantity_gte_1"
+                condition=positive_quantity_check("quantity"), name="purchase_quantity_positive"
             ),
             models.CheckConstraint(
                 condition=models.Q(unit_cost__gte=0), name="purchase_unit_cost_gte_0"
@@ -110,7 +118,7 @@ class StockRecord(TenantOwnedModel):
     as_of_date = models.DateField()
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="stock_records")
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="stock_records")
-    on_hand = models.PositiveIntegerField()
+    on_hand = QuantityField(validators=[MinValueValidator(Decimal("0"))])
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.COUNT)
     is_stockout = models.BooleanField(default=False)
 
@@ -121,7 +129,8 @@ class StockRecord(TenantOwnedModel):
                 name="uniq_stockrecord_tenant_item_location_date",
             ),
             models.CheckConstraint(
-                condition=models.Q(on_hand__gte=0), name="stockrecord_on_hand_gte_0"
+                condition=models.Q(on_hand__gte=0, on_hand__lte=QUANTITY_MAX),
+                name="stockrecord_on_hand_range",
             ),
             models.CheckConstraint(
                 condition=models.Q(source__in=["count", "system"]), name="stockrecord_source_valid"
@@ -154,13 +163,17 @@ class StockAdjustment(TenantOwnedModel):
     location = models.ForeignKey(
         Location, on_delete=models.PROTECT, related_name="stock_adjustments"
     )
-    delta = models.IntegerField()
+    delta = QuantityField()
     reason = models.CharField(max_length=12, choices=Reason.choices)
     note = models.CharField(max_length=500, blank=True)
 
     class Meta(TenantOwnedModel.Meta):
         constraints = [
-            models.CheckConstraint(condition=~models.Q(delta=0), name="stockadjustment_delta_ne_0"),
+            models.CheckConstraint(
+                condition=~models.Q(delta=0)
+                & models.Q(delta__gte=-QUANTITY_MAX, delta__lte=QUANTITY_MAX),
+                name="stockadjustment_delta_nonzero",
+            ),
             models.CheckConstraint(
                 condition=models.Q(reason__in=["damage", "loss", "found", "correction", "other"]),
                 name="stockadjustment_reason_valid",

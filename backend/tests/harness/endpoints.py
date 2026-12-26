@@ -9,6 +9,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
 from accounts import mfa, mfa_views
@@ -166,8 +167,8 @@ def _part_body(supplier_id: int, item_id: int) -> dict[str, Any]:
     return {
         "supplier": supplier_id,
         "item": item_id,
-        "moq": 3,
-        "pack_size": 4,
+        "moq": "3.250",
+        "pack_size": "4.500",
         "pack_unit": "box",
         "lead_time_days": 5,
         "unit_cost": "2.5000",
@@ -385,7 +386,7 @@ def _history_body(kind: str, item_id: Any, location_id: Any, **ids: Any) -> dict
             "date": _day(),
             "item": item_id,
             "location": location_id,
-            "quantity": 5,
+            "quantity": "5.125",
             "unit_price": "3.2500",
         }
     if kind == "purchase":
@@ -396,7 +397,7 @@ def _history_body(kind: str, item_id: Any, location_id: Any, **ids: Any) -> dict
             "location": location_id,
             "ordered_date": _day(10),
             "received_date": _day(2),
-            "quantity": 7,
+            "quantity": "7.500",
             "unit_cost": "1.7500",
         }
     if kind == "stockrecord":
@@ -404,7 +405,7 @@ def _history_body(kind: str, item_id: Any, location_id: Any, **ids: Any) -> dict
             "as_of_date": _day(),
             "item": item_id,
             "location": location_id,
-            "on_hand": 11,
+            "on_hand": "11.250",
             "source": "count",
             "is_stockout": False,
         }
@@ -413,7 +414,7 @@ def _history_body(kind: str, item_id: Any, location_id: Any, **ids: Any) -> dict
             "date": _day(),
             "item": item_id,
             "location": location_id,
-            "delta": 3,
+            "delta": "3.001",
             "reason": "found",
             "note": "recount",
         }
@@ -474,7 +475,7 @@ def _history_own_update(kind: str) -> Callable[[Any], dict[str, Any]]:
         body = _history_body(kind, own.item_id, own.location_id, **_row_ids(own))
         for number in ("quantity", "on_hand", "delta"):
             if number in body:
-                body[number] = body[number] + 1
+                body[number] = str(Decimal(body[number]) + 1)
         return body
 
     return build
