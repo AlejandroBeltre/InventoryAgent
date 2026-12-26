@@ -7,10 +7,12 @@
 //   `credentials: "include"` and the required header `X-Auth-Refresh: 1` on refresh;
 // * refresh is single-flight: concurrent 401s in one tab share one promise, and tabs
 //   share a Web Lock, so the rotating cookie is never replayed (F3);
+// * a refresh that returns another user than the one on screen is discarded, so no request ever
+//   goes out under a different name than the page shows (F7);
 // * a request is retried once after a successful refresh, never more;
 // * nothing here logs. Tokens never reach console, storage or URLs.
 
-import { ApiError, NetworkError, SESSION_ENDING_CODES, isApiError, parseRetryAfter } from "./errors";
+import { ApiError, IDENTITY_CHANGED, NetworkError, SESSION_ENDING_CODES, isApiError, parseRetryAfter } from "./errors";
 import { announce, startCrossTab, type CrossTabSignal, type SessionEndReason } from "./crossTab";
 import {
   clearAccessSession,
@@ -35,8 +37,12 @@ export interface ClientHooks {
   onSessionLost: (code: string) => void;
   /** Another tab sent a signal (hint only: the tab must check for itself, never adopt anything). */
   onRemoteSignal: (signal: CrossTabSignal) => void;
-  /** This tab completed a refresh: verify that the identity behind the cookie is still ours. */
+  /** This tab completed a refresh: reload the user (role, tenant) the page shows. */
   onRefreshed: () => void;
+  /** Id of the user this tab shows, or null when it shows nobody. A refresh must return the same one. */
+  shownUserId: () => number | null;
+  /** The cookie now belongs to someone else (S2-07 review F7). No token was kept: reload the app. */
+  onIdentityChanged: () => void;
   /** A data call answered 403 no_active_tenant. */
   onNoActiveTenant: () => void;
   /** true after any answer, false after a network failure. */
@@ -48,6 +54,8 @@ const defaultHooks: ClientHooks = {
   onSessionLost: () => undefined,
   onRemoteSignal: () => undefined,
   onRefreshed: () => undefined,
+  shownUserId: () => null,
+  onIdentityChanged: () => undefined,
   onNoActiveTenant: () => undefined,
   onConnectivity: () => undefined,
 };
@@ -203,6 +211,21 @@ async function performRefresh(): Promise<void> {
   if (generation !== startedIn) {
     // The user logged out (or the session ended) while this refresh was on the wire: do not put a token back.
     throw new ApiError({ status: 401, code: "token_expired", detail: "", body });
+  }
+  // F7: check who the new token acts for BEFORE storing it and before any waiting request goes on.
+  // Another tab may have signed in as someone else, and a save must never run under that name.
+  const shown = hooks.shownUserId();
+  if (shown !== null) {
+    const owner = token.user?.id;
+    if (owner === undefined) {
+      throw new ApiError({ status: response.status, code: "unexpected_response", detail: "", body });
+    }
+    if (owner !== shown) {
+      generation += 1;
+      clearAccessSession();
+      hooks.onIdentityChanged();
+      throw new ApiError({ status: 401, code: IDENTITY_CHANGED, detail: "" });
+    }
   }
   setAccessToken(token.access_token, token.expires_in);
   announce({ kind: "refreshed" });

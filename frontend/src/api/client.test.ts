@@ -4,7 +4,7 @@ import { logoutRequest } from "./auth";
 import { apiRequest, configureClient, endSessionLocally, refreshAccessToken, REFRESH_PATH, withSessionLostSuppressed, type ClientHooks } from "./client";
 import { ApiError, NetworkError, parseRetryAfter } from "./errors";
 import { clearAccessSession, getAccessToken, setAccessToken } from "./tokenStore";
-import { apiError, installFetch, json, tokenBody } from "../test/fetchMock";
+import { apiError, installFetch, json, tokenBody, user } from "../test/fetchMock";
 
 const REFRESH = `POST ${REFRESH_PATH}`;
 
@@ -18,6 +18,8 @@ function hooks(overrides: Partial<ClientHooks> = {}): ClientHooks & { lost: stri
     onSessionLost: (code) => lost.push(code),
     onRemoteSignal: () => undefined,
     onRefreshed: () => undefined,
+    shownUserId: () => null,
+    onIdentityChanged: () => undefined,
     onNoActiveTenant: () => undefined,
     onConnectivity: (value) => online.push(value),
     ...overrides,
@@ -134,6 +136,43 @@ describe("single-flight refresh", () => {
     expect(lockNames).toEqual(["inventory-token-refresh"]);
     expect(count(REFRESH)).toBe(1);
     expect(getAccessToken()).toBe("mine-from-cookie");
+  });
+});
+
+describe("identity check inside the refresh (review F7)", () => {
+  const setup = (body: unknown): { onIdentityChanged: ReturnType<typeof vi.fn>; h: ReturnType<typeof hooks>; count: (key: string) => number } => {
+    const onIdentityChanged = vi.fn();
+    const h = wire({ shownUserId: () => 7, onIdentityChanged });
+    const { count } = installFetch({
+      [REFRESH]: () => json(200, body),
+      "POST /api/things/": (call) => (call.headers.get("Authorization") === "Bearer access-1" ? apiError(401, "token_expired") : json(201, {})),
+    });
+    return { onIdentityChanged, h, count };
+  };
+
+  test("the same user: the save is retried with the new token", async () => {
+    const { onIdentityChanged, count } = setup(tokenBody("t7", user({ id: 7 })));
+    await apiRequest("/api/things/", { method: "POST", body: {} });
+    expect(count("POST /api/things/")).toBe(2);
+    expect(onIdentityChanged).not.toHaveBeenCalled();
+  });
+
+  test("another user: the token is never stored, no waiting save goes out, the app is told to reload", async () => {
+    const { onIdentityChanged, h, count } = setup(tokenBody("t8", user({ id: 8 })));
+    const saves = [1, 2].map(() => apiRequest("/api/things/", { method: "POST", body: {} }).catch((e: unknown) => e));
+    const [first] = await Promise.all(saves);
+    expect(first).toMatchObject({ status: 401, code: "identity_changed" });
+    expect(getAccessToken()).toBeNull();
+    expect(onIdentityChanged).toHaveBeenCalled();
+    expect(h.lost).toEqual([]);
+    expect(count("POST /api/things/")).toBe(2); // the two first attempts, no retry
+  });
+
+  test("an answer that does not say whose token it is gets refused", async () => {
+    const { count } = setup(tokenBody("t?"));
+    await expect(apiRequest("/api/things/", { method: "POST", body: {} })).rejects.toMatchObject({ code: "unexpected_response" });
+    expect(getAccessToken()).toBe("access-1");
+    expect(count("POST /api/things/")).toBe(1);
   });
 });
 
