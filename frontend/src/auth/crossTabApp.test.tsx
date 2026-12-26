@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { getAccessToken } from "../api/tokenStore";
 import { apiError, installFetch, json, tokenBody, user } from "../test/fetchMock";
 import { copy, renderApp } from "../test/render";
-import { anonymousRoutes } from "../test/setupApi";
+import { anonymousRoutes, signedInRoutes } from "../test/setupApi";
 import { appReload } from "./appReload";
 
 const available = typeof BroadcastChannel !== "undefined";
@@ -84,6 +84,20 @@ describe.skipIf(!available)("tabs of one browser (S2-07 review F1)", () => {
     const dialog = await screen.findByRole("alertdialog", {}, { timeout: 3000 });
     expect(within(dialog).getByText("Error code: token_reuse_detected")).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Items" })).toBeInTheDocument();
+  });
+
+  test("a quiet check that finds the session dead says so instead of showing the old user (review F7)", async () => {
+    const me = user();
+    installFetch({
+      ...signedInRoutes(me),
+      [REFRESH]: [() => json(200, tokenBody("t1", me)), () => apiError(401, "token_revoked", "ended")],
+      "GET /api/auth/me/": [() => json(200, me), () => apiError(401, "token_revoked", "ended")],
+    });
+    await renderApp({ route: "/items" });
+    await screen.findByRole("heading", { level: 1, name: "Items" });
+    other.postMessage({ kind: "refreshed" });
+    const dialog = await screen.findByRole("alertdialog", {}, { timeout: 3000 });
+    expect(within(dialog).getByText("Error code: token_revoked")).toBeInTheDocument();
   });
 
   test("a signal storm causes at most one check, not a refresh storm", async () => {

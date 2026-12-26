@@ -13,8 +13,9 @@ export interface FieldProps {
   hint?: string | null;
   required?: boolean;
   autoComplete?: string;
-  inputMode?: "text" | "numeric" | "email";
+  inputMode?: "text" | "numeric" | "decimal" | "email";
   readOnly?: boolean;
+  disabled?: boolean;
   maxLength?: number;
   autoFocus?: boolean;
 }
@@ -69,7 +70,7 @@ function Messages({ id, hint, error }: { id: string; hint?: string | null; error
 
 /** Text input with its label, hint and error wired together (components.md: text input). */
 export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextField(props, ref) {
-  const { id, label, value, onChange, error, hint, required, autoComplete, inputMode, readOnly, maxLength, autoFocus } = props;
+  const { id, label, value, onChange, error, hint, required, autoComplete, inputMode, readOnly, disabled, maxLength, autoFocus } = props;
   return (
     <div className="field">
       <Label id={id} label={label} required={required} />
@@ -88,6 +89,7 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
         autoComplete={autoComplete}
         inputMode={inputMode}
         readOnly={readOnly}
+        disabled={disabled}
         maxLength={maxLength}
         autoFocus={autoFocus}
         autoCapitalize="none"
@@ -141,6 +143,97 @@ export const PasswordField = forwardRef<HTMLInputElement, FieldProps>(function P
     </div>
   );
 });
+
+export interface SelectOption {
+  value: string;
+  label: string;
+}
+
+export interface SelectGroup {
+  label: string;
+  options: SelectOption[];
+}
+
+interface SelectFieldProps extends Pick<FieldProps, "id" | "label" | "value" | "onChange" | "error" | "hint" | "required" | "disabled"> {
+  /** Text of the empty option: an em dash in forms, "All" in filters. */
+  emptyLabel?: string;
+  options?: SelectOption[];
+  groups?: SelectGroup[];
+}
+
+function Options({ options }: { options: SelectOption[] }): React.JSX.Element {
+  return (
+    <>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </>
+  );
+}
+
+/** Native select, optionally grouped (components.md: select, unit select). */
+export function SelectField(props: SelectFieldProps): React.JSX.Element {
+  const { id, label, value, onChange, error, hint, required, disabled, emptyLabel, options, groups } = props;
+  return (
+    <div className="field">
+      <Label id={id} label={label} required={required} />
+      <select
+        id={id}
+        className="input"
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+        disabled={disabled}
+        aria-invalid={hasError(error) ? true : undefined}
+        aria-required={required === true ? true : undefined}
+        aria-describedby={describedBy(id, hint, error)}
+      >
+        <option value="">{emptyLabel ?? "\u2014"}</option>
+        <Options options={options ?? []} />
+        {(groups ?? []).map((group) => (
+          <optgroup key={group.label} label={group.label}>
+            <Options options={group.options} />
+          </optgroup>
+        ))}
+      </select>
+      <Messages id={id} hint={hint} error={error} />
+    </div>
+  );
+}
+
+interface CheckboxFieldProps {
+  id: string;
+  label: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  error?: string | string[] | null;
+  disabled?: boolean;
+}
+
+export function CheckboxField({ id, label, checked, onChange, error, disabled }: CheckboxFieldProps): React.JSX.Element {
+  return (
+    <div className="field">
+      <div className="check">
+        <input
+          id={id}
+          type="checkbox"
+          checked={checked}
+          onChange={(event) => {
+            onChange(event.target.checked);
+          }}
+          disabled={disabled}
+          aria-invalid={hasError(error) ? true : undefined}
+          aria-describedby={describedBy(id, null, error)}
+        />
+        <Label id={id} label={label} />
+      </div>
+      <Messages id={id} error={error} />
+    </div>
+  );
+}
 
 export interface SummaryItem {
   fieldId: string;

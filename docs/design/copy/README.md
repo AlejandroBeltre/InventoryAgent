@@ -22,6 +22,10 @@ Removed (no deletes in the UI, Q14): `common.delete`, `history.delete_title`, `h
 
 Units: removed `field.uom`, `field.pack_size`, `hint.pack_size`; added `field.stock_unit`, `field.net_content*`, `field.units_per_pack`, `field.pack_unit`, `field.pack`, the hints, `val.net_content_both`, `val.positive_number`, `val.invalid_unit`, `val.net_content_unit_kind`, `unit.kind.*`, one plural-aware `unit.<code>` per unit (18) plus `unit.<code>.abbr` for weight and volume, `pack.label` ("{qty} {stockUnit} per {packUnit}" / "por"), `net.label`, `nav.supplier_parts`, `parts.*` list strings, `import.row.invalid_unit`, `import.row.net_content_both`. The UI composes pack labels from these keys by unit code; the API's `pack_label` is the fallback. MFA: `mfa.*` (verify, enrolment, recovery codes), `stepup.*`, `security.*`, `user.security`, and error codes `err.invalid_mfa_code` (renamed from `err.mfa_code_invalid` to match the backend code), `err.mfa_challenge_expired`, `err.mfa_challenge_invalid`, `err.mfa_required_relogin`, `err.token_revoked`, `err.mfa_already_enabled`, `err.mfa_not_enabled`, `err.mfa_no_pending_enrolment`, `err.mfa_required_by_policy`, `err.step_up_required`. Spanish keeps usted.
 
+## Revision 4 changes (unit codes, 2026-12-26)
+
+The `unit.<code>` keys now use the API's codes (`backend/catalog/units.py`): `unit`, `dozen`, `bag`, `sack`, `box`, `bottle`, `can`, `pack`, `bar`, `jar`, `ml`, `l` instead of the design's own (`unidad`, `docena`, `bolsa`, ...). The approved words did not change. Added `unit.fl_oz` and `unit.fl_oz.abbr`, a unit the API has and the design missed; the words are the ones the API already uses.
+
 ## What is not here
 
 - Import template column headers (CSV/Excel). The backend (S2-05) owns them in Spanish and English; see api-needs.md N5.

@@ -44,6 +44,9 @@ export function isNetworkError(value: unknown): value is NetworkError {
   return value instanceof NetworkError;
 }
 
+/** Client-side code: the refresh cookie belongs to another user now, the app is reloading (S2-07 review F7). */
+export const IDENTITY_CHANGED = "identity_changed";
+
 /** Codes of a 401 on an authenticated call or on refresh that mean the session cannot continue. */
 export const SESSION_ENDING_CODES: ReadonlySet<string> = new Set([
   "token_expired",
@@ -53,6 +56,7 @@ export const SESSION_ENDING_CODES: ReadonlySet<string> = new Set([
   "refresh_token_missing",
   "mfa_required_relogin",
   "not_authenticated",
+  IDENTITY_CHANGED,
 ]);
 
 /** The longest wait the UI will show or honour for Retry-After (S2-07 review F6). */
