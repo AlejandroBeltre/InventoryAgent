@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import type { Language } from "../i18n/language";
-import { json } from "../test/fetchMock";
+import { apiError, json } from "../test/fetchMock";
 import { copy } from "../test/render";
 import { ADJUSTMENT, api, button, control, COUNT, FLOUR, invalid, open, page, PART, PURCHASE, queryOf, SALE, STOCKOUT } from "./dataTestKit";
 
@@ -55,6 +55,26 @@ describe("sales", () => {
     await u.click(button("common.save"));
     await screen.findByText(copy("en", "common.saved"));
     expect(calls.find((c) => c.method === "POST" && c.path === "/api/sales/")?.body).toEqual({ date: "2026-12-03", item: 2, quantity: "1.500", unit_price: null, use_default_location: true });
+  });
+
+  test.each<[string, () => Response, "toast.save_failed" | "err.network_error"]>([
+    ["a refusal", () => apiError(500, "server_error"), "toast.save_failed"],
+    ["a lost connection", () => { throw new TypeError("Failed to fetch"); }, "err.network_error"],
+  ])("%s after the user left the form is still said (S2-08 review G2)", async (_name, outcome, message) => {
+    let answer: () => void = () => undefined;
+    api({
+      "PATCH /api/sales/21/": async () => {
+        await new Promise<void>((resolve) => { answer = resolve; });
+        return outcome();
+      },
+    });
+    const u = await open("/sales/21");
+    await u.type(await screen.findByLabelText(/^Quantity/), "5");
+    await u.click(button("common.save"));
+    await u.click(screen.getByRole("link", { name: "Suppliers" }));
+    await screen.findByText("Molinos del Cibao");
+    answer();
+    expect(await screen.findByText(copy("en", message))).toBeInTheDocument();
   });
 
   test.each<[Language, string]>([

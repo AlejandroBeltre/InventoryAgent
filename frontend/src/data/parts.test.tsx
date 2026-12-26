@@ -58,6 +58,13 @@ describe("supplier parts list", () => {
   });
 });
 
+test("a supplier in the URL is sent as it is, not read as another number (S2-08 review G4)", async () => {
+  const { calls } = api();
+  await open("/supplier-parts?supplier=1e1");
+  await screen.findByText("ARR-001");
+  expect(queryOf(calls.find((c) => c.path.startsWith("/api/supplier-parts/"))?.path ?? "")["supplier"]).toBe("1e1");
+});
+
 describe("supplier part form", () => {
   test("offers only active items and suppliers, reads the pack back, and sends decimals as typed", async () => {
     const { calls } = api({ "POST /api/supplier-parts/": () => json(201, PART) });
@@ -156,6 +163,27 @@ describe("parts of an item", () => {
     await u.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: copy("en", "dialog.discard") }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: copy("en", "items.edit_title") })).toBeInTheDocument();
+  });
+
+  test("a save that answers after its dialog was closed leaves the next dialog alone (S2-08 review G1)", async () => {
+    let answer: (response: Response) => void = () => undefined;
+    api({
+      "GET /api/supplier-parts/": [() => page([PART]), () => apiError(500, "server_error")],
+      "PATCH /api/supplier-parts/9/": () => new Promise<Response>((resolve) => { answer = resolve; }),
+    });
+    const u = await open("/items/1");
+    await u.click(await screen.findByRole("button", { name: /^Edit: / }));
+    await u.type(screen.getByRole("dialog").querySelector("#part-unit_cost") as HTMLElement, "1");
+    await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Save" }));
+    await u.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await u.click(button("dialog.discard"));
+    await u.click(button("parts.add"));
+    await u.type(within(screen.getByRole("dialog")).getByLabelText(/^Unit cost/), "77");
+    answer(json(200, PART));
+    // The table then fails to reload, which must not take the form away either.
+    expect(await screen.findByText(copy("en", "state.load_failed_title"))).toBeInTheDocument();
+    expect(screen.getByText(copy("en", "common.saved"))).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByLabelText(/^Unit cost/)).toHaveValue("77");
   });
 
   test("deactivate asks first", async () => {

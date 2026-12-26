@@ -3,12 +3,14 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { endsSession } from "../api/client";
-import { IDENTITY_CHANGED, isApiError } from "../api/errors";
+import { IDENTITY_CHANGED, isApiError, NetworkError } from "../api/errors";
 import type { SummaryItem } from "../components/Field";
 import { formatDecimal } from "../i18n/decimals";
 import type { Language } from "../i18n/language";
 import { useLanguage } from "../i18n/useLanguage";
+import { useToast } from "../components/toastContext";
 import { useFailure, type FailureState } from "../components/useFailure";
+import { useOnScreen } from "./useOnScreen";
 
 /** A problem found in the browser (a copy key, so it follows a language change) or the server's own words. */
 export type FieldMessage = { key: ParseKeys; values?: Record<string, number | { decimal: string }> } | { text: string };
@@ -117,6 +119,8 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState(0);
   const failure = useFailure();
+  const toast = useToast();
+  const onScreen = useOnScreen();
   const names = Object.keys(labels) as Name[];
 
   const fieldId = (name: Name): string => `${idPrefix}-${name}`;
@@ -148,6 +152,12 @@ export function useRecordForm<Values extends object>(options: RecordFormOptions<
     try {
       await save(values, initial);
     } catch (problem) {
+      if (!onScreen.current) {
+        // The form that would say it is gone (S2-08 review G2). Without an answer nobody knows
+        // whether it was saved, so only a refusal claims that nothing changed.
+        toast(problem instanceof NetworkError ? "err.network_error" : "toast.save_failed");
+        return;
+      }
       const server = serverProblems(problem, names, uniqueField);
       if (server !== null && Object.keys(server.fields).length > 0) {
         refuse(server.fields);

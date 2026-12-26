@@ -39,16 +39,35 @@ export function resource<Row, Query extends object, Create, Patch>(path: string)
   };
 }
 
-/** Every row of a list, for a select. A failed page fails the whole: a select never silently lacks rows. */
+const ATTEMPTS = 3;
+
+/**
+ * Every row of a list, for a select. A failed page fails the whole. A row that enters or leaves the
+ * list between two pages moves the others, so one could be missed: then everything is read again,
+ * and after a few tries it fails. A select never silently lacks rows.
+ */
 export async function allPages<Row extends { id: number }>(fetchPage: (page: number) => Promise<Page<Row>>): Promise<Row[]> {
+  for (let attempt = 1; attempt <= ATTEMPTS; attempt += 1) {
+    const rows = await readPages(fetchPage);
+    if (rows !== null) {
+      return rows;
+    }
+  }
+  throw new Error(`The list kept changing while it was read (${String(ATTEMPTS)} attempts)`);
+}
+
+/** All pages once, or null when they do not add up to the count every page gave. */
+async function readPages<Row extends { id: number }>(fetchPage: (page: number) => Promise<Page<Row>>): Promise<Row[] | null> {
   const first = await fetchPage(1);
   const pages = Math.ceil(first.count / MAX_PAGE_SIZE);
   const rows = new Map(first.results.map((row) => [row.id, row]));
+  let steady = true;
   for (let start = 2; start <= pages; start += PARALLEL_PAGES) {
     const batch = Array.from({ length: Math.min(PARALLEL_PAGES, pages - start + 1) }, (_, index) => fetchPage(start + index));
-    for (const { results } of await Promise.all(batch)) {
-      results.forEach((row) => rows.set(row.id, row)); // by id: a row that moved between pages appears once
+    for (const { count, results } of await Promise.all(batch)) {
+      steady &&= count === first.count;
+      results.forEach((row) => rows.set(row.id, row));
     }
   }
-  return [...rows.values()];
+  return steady && rows.size === first.count ? [...rows.values()] : null;
 }
