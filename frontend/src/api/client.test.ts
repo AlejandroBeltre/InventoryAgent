@@ -228,6 +228,36 @@ describe("work left over from an earlier session (S2-08 review)", () => {
     expect(getAccessToken()).toBe(expected);
   });
 
+  test("the next user's request does not wait for, or fail with, the previous user's refresh (F6)", async () => {
+    const s = later(REFRESH, { "GET /api/things/": () => json(200, { ok: true }) });
+    setAccessToken("token-7-old", 0);
+    const old = failure(refreshAccessToken("token-7-old"));
+    await vi.waitFor(() => { expect(s.count(REFRESH)).toBe(1); });
+    const releaseOld = s.release;
+    s.next(true);
+    setAccessToken("token-8-old", 0);
+    const things = failure(apiRequest("/api/things/"));
+    await vi.waitFor(() => { expect(s.count(REFRESH)).toBe(2); });
+    releaseOld(json(200, tokenBody("token-8-new", user({ id: 8 }))));
+    expect(await things).toBe("resolved");
+    expect(getAccessToken()).toBe("token-8-new");
+    void old;
+  });
+
+  test("a refresh that waited for the lock while the session changed is never sent (F6)", async () => {
+    let grant: () => void = () => undefined;
+    vi.stubGlobal("navigator", {
+      locks: { request: (_name: string, fn: () => Promise<unknown>) => new Promise<void>((resolve) => { grant = resolve; }).then(fn) },
+    });
+    const s = later(REFRESH);
+    setAccessToken("token-7-old", 0);
+    const old = failure(refreshAccessToken("token-7-old"));
+    s.next(false);
+    grant();
+    expect(await old).toMatchObject({ code: "identity_changed" });
+    expect(s.count(REFRESH)).toBe(0);
+  });
+
   test("a late /me answer about the previous user is refused (F2)", async () => {
     const s = later("GET /api/auth/me/");
     const me = failure(fetchMe());

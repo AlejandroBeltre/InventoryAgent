@@ -1,4 +1,5 @@
 import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import { getAccessToken } from "../api/tokenStore";
@@ -73,6 +74,24 @@ describe.skipIf(!available)("tabs of one browser (S2-07 review F1)", () => {
     expect(getAccessToken()).toBeNull();
   });
 
+  test("after a logout in another tab, the next user's sign-in there is picked up without a reload (S2-08 review F6)", async () => {
+    const reload = vi.spyOn(appReload, "run").mockImplementation(() => undefined);
+    const next = user({ id: 8, email: "other@example.com" });
+    installFetch({
+      ...signedInRoutes(),
+      [REFRESH]: [() => json(200, tokenBody("t7", user())), () => apiError(401, "refresh_token_missing", "none"), () => json(200, tokenBody("t8", next))],
+      "GET /api/auth/me/": [() => json(200, user()), () => json(200, next)],
+    });
+    await renderApp({ route: "/items" });
+    await screen.findByRole("heading", { level: 1, name: "Items" });
+    other.postMessage({ kind: "session_ended", reason: "logout" });
+    await screen.findByText(copy("en", "auth.logged_out_notice"), {}, { timeout: 3000 });
+    other.postMessage({ kind: "signed_in" });
+    expect(await screen.findByRole("heading", { level: 1, name: "Items" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(getAccessToken()).toBe("t8");
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   test("session lost in another tab: this tab shows the session-expired dialog and keeps its page", async () => {
     const me = user();
     installFetch({
@@ -142,6 +161,62 @@ describe.skipIf(!available)("tabs of one browser (S2-07 review F1)", () => {
     await screen.findByRole("heading", { level: 1, name: copy("en", "auth.login_title") });
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(heard).toEqual([]);
+  });
+});
+
+describe.skipIf(!available)("a login that answers late, while another tab signed in (S2-08 review F5, F6)", () => {
+  const a = user({ id: 7 });
+  const b = user({ id: 8, email: "other@example.com", tenant: { id: 2, name: "Otra", slug: "otra" } });
+  const deferred = (): { promise: Promise<Response>; release: (response: Response) => void } => {
+    let release: (response: Response) => void = () => undefined;
+    const promise = new Promise<Response>((resolve) => { release = resolve; });
+    return { promise, release: (response) => { release(response); } };
+  };
+  const list = (sku: string): Response =>
+    json(200, { count: 1, next: null, previous: null, results: [{ id: 1, sku, name: sku, stock_unit: "bag", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: true }] });
+
+  const startLogin = async (): Promise<void> => {
+    await renderApp({ route: "/items" }); // the login returns here, to the page the other user has open
+    const u = userEvent.setup();
+    await u.type(await screen.findByLabelText(new RegExp(`^${copy("en", "auth.email")}`)), "maria.perez@costanorte.example");
+    await u.type(screen.getByLabelText(new RegExp(`^${copy("en", "auth.password")}`)), "long enough password{Enter}");
+  };
+
+  test("the page of the user it replaces is dropped and loaded again", async () => {
+    const login = deferred();
+    installFetch({
+      ...signedInRoutes(b),
+      [REFRESH]: [() => apiError(401, "refresh_token_missing", "none"), () => json(200, tokenBody("token-b", b))],
+      "POST /api/auth/login/": () => login.promise,
+      "GET /api/items/": (call) => list(call.headers.get("Authorization") === "Bearer token-a" ? "ITEM-OF-A" : "ITEM-OF-B"),
+    });
+    await startLogin();
+    other.postMessage({ kind: "signed_in" });
+    await screen.findAllByText("ITEM-OF-B", {}, { timeout: 3000 });
+    login.release(json(200, tokenBody("token-a", a)));
+    await screen.findAllByText("ITEM-OF-A", {}, { timeout: 3000 });
+    expect(screen.queryByText("ITEM-OF-B")).toBeNull();
+  });
+
+  test("it wins over a session check that then fails: no way back to the login page", async () => {
+    const login = deferred();
+    const check = deferred();
+    const { count } = installFetch({
+      ...signedInRoutes(a),
+      [REFRESH]: [() => apiError(401, "refresh_token_missing", "none"), () => check.promise],
+      "POST /api/auth/login/": () => login.promise,
+    });
+    await startLogin();
+    other.postMessage({ kind: "signed_in" });
+    await waitFor(() => {
+      expect(count(REFRESH)).toBe(2);
+    }, { timeout: 3000 });
+    login.release(json(200, tokenBody("token-a", a)));
+    await screen.findByRole("heading", { level: 1, name: "Items" });
+    check.release(apiError(401, "refresh_token_missing", "none"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole("heading", { level: 1, name: "Items" })).toBeInTheDocument();
+    expect(getAccessToken()).toBe("token-a");
   });
 });
 
