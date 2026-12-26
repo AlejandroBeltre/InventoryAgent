@@ -6,12 +6,12 @@ export const SIGNAL_DEBOUNCE_MS = 300;
 import { useTranslation } from "react-i18next";
 
 import * as authApi from "../api/auth";
-import { configureClient, refreshAccessToken, withSessionLostSuppressed } from "../api/client";
+import { configureClient, endsSession, forgetSession, refreshAccessToken, signInCount } from "../api/client";
 import type { CrossTabSignal } from "../api/crossTab";
 import { clearAccessSession, getAccessToken } from "../api/tokenStore";
 import { appReload } from "./appReload";
 import { setOnline } from "../api/connectivity";
-import { isApiError } from "../api/errors";
+import { IDENTITY_CHANGED, isApiError } from "../api/errors";
 import type { CurrentUser, PasswordChangeRequest } from "../api/types";
 
 // The auth store: who is signed in (from GET /api/auth/me/, never from a token), whether the
@@ -62,7 +62,8 @@ export function authReducer(state: AuthState, action: Action): AuthState {
     case "signed_in":
       return { status: statusFor(action.user), user: action.user, sessionExpired: false, notice: null, bootError: null, sessionCode: null };
     case "user_reloaded":
-      return { ...state, status: statusFor(action.user), user: action.user };
+      // Only news about the user on screen. Anyone else's answer came too late (S2-08 review F2).
+      return state.user?.id === action.user.id ? { ...state, status: statusFor(action.user), user: action.user } : state;
     case "anonymous":
       return { status: "anonymous", user: null, sessionExpired: false, notice: action.notice, bootError: null, sessionCode: null };
     case "session_lost":
@@ -119,12 +120,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
 
   const boot = useCallback(async (): Promise<void> => {
     dispatch({ type: "booting" });
+    const signIns = signInCount();
     try {
       // Quiet: a visitor with no session is not "session lost" and must not tell other tabs so (F4).
-      await withSessionLostSuppressed(() => refreshAccessToken(null));
+      await refreshAccessToken(null, { quiet: true });
       const user = await authApi.fetchMe();
       dispatch({ type: "signed_in", user });
     } catch (error) {
+      if (signInCount() !== signIns) {
+        return; // the user signed in here while this ran: that sign-in decides what is shown
+      }
       if (isApiError(error) && error.status === 401) {
         dispatch({ type: "anonymous", notice: null }); // no session to restore: sign in
       } else {
@@ -150,15 +155,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
     }
     verifying.current = true;
     try {
-      const me = await (quiet ? withSessionLostSuppressed(() => authApi.fetchMe()) : authApi.fetchMe());
-      if (String(me.id) !== String(shown.id)) {
+      const me = await authApi.fetchMe({ quiet });
+      if (me.id !== shown.id) {
         clearAccessSession();
         appReload.run();
         return;
       }
       dispatch({ type: "user_reloaded", user: me });
-    } catch {
-      /* a dead session was reported by the client; a network failure keeps what the tab shows */
+    } catch (error) {
+      // Loud checks: the client already reported a dead session. Quiet checks: say it here, so the
+      // tab does not keep showing a user whose session is over (F7). A network failure keeps the page.
+      if (quiet && isApiError(error) && error.code !== IDENTITY_CHANGED && endsSession(error)) {
+        dispatch({ type: "session_lost", code: error.code });
+      }
     } finally {
       verifying.current = false;
     }
@@ -178,10 +187,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       if (ended || signals.has("signed_in")) {
         try {
           // Hint only: check through the cookie, quietly, under the Web Lock.
-          await withSessionLostSuppressed(() => refreshAccessToken(getAccessToken()));
+          await refreshAccessToken(getAccessToken(), { quiet: true });
         } catch (error) {
-          if (isApiError(error) && error.status === 401) {
-            clearAccessSession();
+          if (isApiError(error) && error.status === 401 && error.code !== IDENTITY_CHANGED) {
+            if (reason === "logout") {
+              forgetSession();
+            }
             dispatch(
               reason === "logout"
                 ? { type: "anonymous", notice: { kind: "logged_out" } }
@@ -221,6 +232,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       },
       onRefreshed: () => {
         void verifyIdentity(false);
+      },
+      onIdentityChanged: () => {
+        appReload.run();
       },
       onNoActiveTenant: () => {
         void reloadUser().catch(() => undefined);

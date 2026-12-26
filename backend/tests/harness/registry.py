@@ -83,7 +83,8 @@ class Endpoint:
     page_size_param  query parameter that sets the page size, for paginated list routes (None
                for an unpaginated list). With `max_page_size` (the largest size the route
                accepts) it lets the differential check put the victim's extra row exactly across
-               a page boundary (S2-13 review F1).
+               a page boundary (S2-13 review F1). The harness proves that the view really reads
+               this parameter (S2-32), so a wrong name fails instead of skipping the check.
     unpaginated_reason  a written reason why a list route returns every row in one response.
                A list route MUST give either page_size_param or this (never both): registration
                fails otherwise, so the choice is explicit and reviewed (S2-03 review R-H1). The
@@ -142,6 +143,8 @@ class Endpoint:
             )
         if (self.page_size_param is None) != (self.max_page_size is None):
             raise ValueError(f"{self.url_name}: page_size_param and max_page_size go together")
+        if self.page_size_param is not None and not self.page_size_param.strip():
+            raise ValueError(f"{self.url_name}: page_size_param must not be blank")
         paginated = self.page_size_param is not None
         unpaginated = bool(self.unpaginated_reason.strip())
         if self.kind == "detail" and (paginated or unpaginated):

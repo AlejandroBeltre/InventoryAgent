@@ -21,7 +21,18 @@ export type IconName =
   | "check_circle"
   | "info"
   | "arrow_back"
-  | "construction";
+  | "construction"
+  | "add"
+  | "edit"
+  | "block"
+  | "circle"
+  | "search"
+  | "filter_alt_off"
+  | "swap_vert"
+  | "arrow_upward"
+  | "arrow_downward"
+  | "chevron_left"
+  | "chevron_right";
 
 /** Decorative glyph. The accessible name always comes from visible text or an aria-label. */
 export function Icon({ name, className }: { name: IconName; className?: string }): React.JSX.Element {

@@ -5,7 +5,8 @@ list; F3/F4  nothing normalised, reason phrase compared (test_harness_meta.py); 
 (a HEAD-only leak, a leak behind a query parameter). Plus the contract added for foreign keys,
 resources without delete, and the own-tenant positive-control body. S2-24 adds the follow-ups of
 the S2-03 review: R-H1 (every list declares its pagination), H3 (a `>=` threshold, seen only at
-page size T+1) and H4 (the positive control compares `count` with the rows listed).
+page size T+1) and H4 (the positive control compares `count` with the rows listed). S2-32 adds the
+follow-up of the S2-24 review: the declared `page_size_param` must be the one the view reads.
 """
 
 from __future__ import annotations
@@ -105,6 +106,46 @@ def test_h3_an_at_least_threshold_is_flagged_only_by_page_size_total_plus_one(
     monkeypatch.undo()
     with pytest.raises(AssertionError, match=r"differential leak.*x-full"):
         _differential(world, endpoint)
+
+
+def test_s2_32_a_page_size_param_the_view_does_not_read_is_flagged(
+    paged: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wrong = paged_widget_endpoint("boundary-widget", "list", page_size_param="per_page")
+    # Without the proof the boundary requests all get the default page, and the leak passes:
+    monkeypatch.setattr(s, "assert_page_size_param_is_read", lambda *a, **k: None)
+    _differential(world, wrong)
+    monkeypatch.undo()
+    # With it the wrong name is refused, by the helper and by the full member scenario.
+    message = r"per_page=\d+ and listed \d+ rows.*does not read the declared page_size_param"
+    with pytest.raises(AssertionError, match=message):
+        _differential(world, wrong)
+    with pytest.raises(AssertionError, match=message):
+        run_member_scenarios(wrong, world, world.a, world.b)
+
+
+def test_s2_32_a_page_size_ignored_when_a_page_is_named_is_flagged(
+    paged: None, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The boundary requests name a page, so the proof must too (S2-32 review finding 1)."""
+    original = testapi.WidgetPagination.get_page_size
+
+    def only_without_page(self: Any, request: Any) -> Any:
+        return self.page_size if "page" in request.query_params else original(self, request)
+
+    monkeypatch.setattr(testapi.WidgetPagination, "get_page_size", only_without_page)
+    endpoint = paged_widget_endpoint("boundary-widget", "list")
+    with pytest.raises(AssertionError, match="does not read the declared page_size_param"):
+        _differential(world, endpoint)
+
+
+def test_s2_32_one_row_cannot_prove_the_page_size_param(paged: None, world: World) -> None:
+    endpoint = paged_widget_endpoint("paged-widget", "list")
+    victim_obj = s.seed(endpoint, world.b.tenant)
+    client = World.client_for(world.b.users["admin"])
+    url = s.url_for(endpoint, victim_obj)
+    with pytest.raises(AssertionError, match="Seed at least two rows"):
+        s.assert_page_size_param_is_read(endpoint, client, url, 1, "meta")
 
 
 def test_f1_the_boundary_sizes_are_the_total_and_one_more(paged: None, world: World) -> None:
@@ -401,6 +442,9 @@ def test_rh1_a_list_must_declare_page_size_param_or_a_written_reason() -> None:
         Endpoint(**common, kind="list", unpaginated_reason="   ")
     with pytest.raises(ValueError, match=exactly_one):
         Endpoint(**common, kind="list", unpaginated_reason=UNPAGINATED, **paged_options)
+    for blank in ("", "   "):
+        with pytest.raises(ValueError, match="page_size_param must not be blank"):
+            Endpoint(**common, kind="list", page_size_param=blank, max_page_size=100)
     assert Endpoint(**common, kind="list", unpaginated_reason=UNPAGINATED)
     assert Endpoint(**common, kind="list", **paged_options)
     # A detail route has nothing to declare, and a stray declaration is refused.
