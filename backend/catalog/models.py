@@ -15,6 +15,7 @@ from django.db import models
 from django.utils.translation import gettext_lazy as _
 from tenants.models import TenantOwnedModel
 
+from .quantities import positive_quantity, positive_quantity_check
 from .units import ALL_CODES, NET_CONTENT_CODES, PACKAGING_CODES, choices_of
 
 NET_CONTENT_MAX_DIGITS = 12
@@ -122,13 +123,14 @@ class SupplierPart(TenantOwnedModel):
     """What a supplier sells for an item: MOQ, pack, lead time and unit cost.
 
     `moq` and `pack_size` count STOCK UNITS of the item; `pack_unit` says what the supplier packs
-    them in: pack_size 10 with pack_unit box means "10 stock units per box".
+    them in: pack_size 10 with pack_unit box means "10 stock units per box". Both are decimal
+    quantities above zero (catalog/quantities.py).
     """
 
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="parts")
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="supplier_parts")
-    moq = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
-    pack_size = models.PositiveIntegerField(default=1, validators=[MinValueValidator(1)])
+    moq = positive_quantity(default=Decimal("1.000"))
+    pack_size = positive_quantity(default=Decimal("1.000"))
     pack_unit = models.CharField(max_length=20, choices=choices_of(PACKAGING_CODES))
     lead_time_days = models.PositiveIntegerField(validators=[MinValueValidator(0)])
     unit_cost = models.DecimalField(
@@ -141,9 +143,12 @@ class SupplierPart(TenantOwnedModel):
             models.UniqueConstraint(
                 fields=["tenant", "supplier", "item"], name="uniq_supplierpart_tenant_supplier_item"
             ),
-            models.CheckConstraint(condition=models.Q(moq__gte=1), name="supplierpart_moq_gte_1"),
             models.CheckConstraint(
-                condition=models.Q(pack_size__gte=1), name="supplierpart_pack_size_gte_1"
+                condition=positive_quantity_check("moq"), name="supplierpart_moq_positive"
+            ),
+            models.CheckConstraint(
+                condition=positive_quantity_check("pack_size"),
+                name="supplierpart_pack_size_positive",
             ),
             models.CheckConstraint(
                 condition=models.Q(pack_unit__in=PACKAGING_CODES),

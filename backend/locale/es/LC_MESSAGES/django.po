@@ -238,8 +238,8 @@ msgstr "El contenido neto necesita cantidad y unidad a la vez, o ninguna de las 
 msgid "The filter %(param)s must be one of the allowed unit codes."
 msgstr "El filtro %(param)s debe ser uno de los códigos de unidad permitidos."
 
-msgid "%(quantity)d %(stock_unit)s per %(pack_unit)s"
-msgstr "%(quantity)d %(stock_unit)s por %(pack_unit)s"
+msgid "%(quantity)s %(stock_unit)s per %(pack_unit)s"
+msgstr "%(quantity)s %(stock_unit)s por %(pack_unit)s"
 
 msgid "%(quantity)s %(unit)s"
 msgstr "%(quantity)s %(unit)s"

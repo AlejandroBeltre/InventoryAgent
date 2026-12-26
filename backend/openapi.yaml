@@ -3423,9 +3423,10 @@ components:
           format: date
           nullable: true
         quantity:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         unit_cost:
           type: string
           format: decimal
@@ -3446,9 +3447,10 @@ components:
           type: boolean
           writeOnly: true
         quantity:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         unit_price:
           type: string
           format: decimal
@@ -3470,9 +3472,10 @@ components:
           type: boolean
           writeOnly: true
         delta:
-          type: integer
-          maximum: 2147483647
-          minimum: -2147483647
+          type: string
+          format: decimal
+          pattern: ^-?\d{1,11}(?:\.\d{1,3})?$
+          description: Signed and never zero, in stock units.
         reason:
           $ref: '#/components/schemas/ReasonEnum'
         note:
@@ -3494,9 +3497,10 @@ components:
           type: boolean
           writeOnly: true
         on_hand:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Zero or more, in stock units.
         source:
           $ref: '#/components/schemas/SourceEnum'
         is_stockout:
@@ -3530,13 +3534,15 @@ components:
           type: integer
           minimum: 1
         moq:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         pack_size:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         pack_unit:
           $ref: '#/components/schemas/PackUnitEnum'
         lead_time_days:
@@ -3597,9 +3603,10 @@ components:
           format: date
           nullable: true
         quantity:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         unit_cost:
           type: string
           format: decimal
@@ -3642,9 +3649,10 @@ components:
           format: date
           nullable: true
         quantity:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         unit_cost:
           type: string
           format: decimal
@@ -3718,9 +3726,10 @@ components:
           type: string
           readOnly: true
         quantity:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         unit_price:
           type: string
           format: decimal
@@ -3750,9 +3759,10 @@ components:
           type: boolean
           writeOnly: true
         quantity:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         unit_price:
           type: string
           format: decimal
@@ -3803,9 +3813,10 @@ components:
           type: string
           readOnly: true
         delta:
-          type: integer
-          maximum: 2147483647
-          minimum: -2147483647
+          type: string
+          format: decimal
+          pattern: ^-?\d{1,11}(?:\.\d{1,3})?$
+          description: Signed and never zero, in stock units.
         reason:
           $ref: '#/components/schemas/ReasonEnum'
         note:
@@ -3836,9 +3847,10 @@ components:
           type: boolean
           writeOnly: true
         delta:
-          type: integer
-          maximum: 2147483647
-          minimum: -2147483647
+          type: string
+          format: decimal
+          pattern: ^-?\d{1,11}(?:\.\d{1,3})?$
+          description: Signed and never zero, in stock units.
         reason:
           $ref: '#/components/schemas/ReasonEnum'
         note:
@@ -3874,9 +3886,10 @@ components:
           type: string
           readOnly: true
         on_hand:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Zero or more, in stock units.
         source:
           $ref: '#/components/schemas/SourceEnum'
         is_stockout:
@@ -3905,9 +3918,10 @@ components:
           type: boolean
           writeOnly: true
         on_hand:
-          type: integer
-          maximum: 2147483647
-          minimum: 0
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Zero or more, in stock units.
         source:
           $ref: '#/components/schemas/SourceEnum'
         is_stockout:
@@ -4034,13 +4048,15 @@ components:
           type: string
           readOnly: true
         moq:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         pack_size:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         pack_unit:
           $ref: '#/components/schemas/PackUnitEnum'
         pack_label:
@@ -4078,13 +4094,15 @@ components:
           type: integer
           minimum: 1
         moq:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         pack_size:
-          type: integer
-          maximum: 2147483647
-          minimum: 1
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          description: Above zero, in stock units.
         pack_unit:
           $ref: '#/components/schemas/PackUnitEnum'
         lead_time_days:
