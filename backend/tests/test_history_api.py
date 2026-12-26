@@ -542,17 +542,9 @@ def test_unit_cost_of_a_purchase_is_required_and_strict(world: World) -> None:
     [
         ("sale", "quantity", 0, "min_value"),
         ("sale", "quantity", -1, "min_value"),
-        ("sale", "quantity", 2_147_483_648, "max_value"),
-        ("sale", "quantity", "3", "invalid"),
-        ("sale", "quantity", 3.0, "invalid"),
-        ("sale", "quantity", True, "invalid"),
         ("sale", "quantity", None, "null"),
         ("purchase", "quantity", 0, "min_value"),
-        ("purchase", "quantity", "1", "invalid"),
         ("stockrecord", "on_hand", -1, "min_value"),
-        ("stockrecord", "on_hand", "1", "invalid"),
-        ("stockrecord", "on_hand", 1.0, "invalid"),
-        ("stockrecord", "on_hand", False, "invalid"),
         ("stockrecord", "source", "other", "invalid_choice"),
         ("stockrecord", "source", 1, "invalid_choice"),
         ("stockrecord", "source", "COUNT", "invalid_choice"),
@@ -560,11 +552,6 @@ def test_unit_cost_of_a_purchase_is_required_and_strict(world: World) -> None:
         ("stockrecord", "is_stockout", "yes", "invalid"),
         ("stockrecord", "is_stockout", 1, "invalid"),
         ("stockadjustment", "delta", 0, "zero_delta"),
-        ("stockadjustment", "delta", "5", "invalid"),
-        ("stockadjustment", "delta", 5.0, "invalid"),
-        ("stockadjustment", "delta", True, "invalid"),
-        ("stockadjustment", "delta", 2_147_483_648, "max_value"),
-        ("stockadjustment", "delta", -2_147_483_648, "min_value"),
         ("stockadjustment", "reason", "theft", "invalid_choice"),
         ("stockadjustment", "reason", "Damage", "invalid_choice"),
         ("stockadjustment", "reason", ["damage"], "invalid_choice"),
@@ -794,13 +781,13 @@ def test_editing_a_purchase_that_keeps_its_now_inactive_references_is_allowed(
     patched = c.patch(
         url("purchase", row["id"]), {"received_date": day(1), "quantity": 9}, format="json"
     )
-    assert patched.status_code == 200 and body(patched)["quantity"] == 9
+    assert patched.status_code == 200 and body(patched)["quantity"] == "9.000"
     put = c.put(
         url("purchase", row["id"]),
         good("purchase", world.a, supplier_part=part.pk, quantity=4),
         format="json",
     )
-    assert put.status_code == 200 and body(put)["quantity"] == 4
+    assert put.status_code == 200 and body(put)["quantity"] == "4.000"
 
 
 def test_changing_a_purchase_to_an_inactive_item_or_part_is_refused(world: World) -> None:
@@ -1097,10 +1084,10 @@ def test_patch_and_put_update_and_record_one_event_each(world: World, kind: str)
     row = create(kind, world.a)
     c = client(world.a)
     changes: dict[str, dict[str, Any]] = {
-        "sale": {"quantity": 9},
-        "purchase": {"quantity": 9},
-        "stockrecord": {"on_hand": 9},
-        "stockadjustment": {"delta": 9},
+        "sale": {"quantity": "9.125"},
+        "purchase": {"quantity": "9.125"},
+        "stockrecord": {"on_hand": "0.001"},
+        "stockadjustment": {"delta": "-9.125"},
         "stockoutperiod": {"end_date": None},
     }
     change = changes[kind]

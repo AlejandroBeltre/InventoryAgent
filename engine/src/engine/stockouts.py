@@ -40,8 +40,12 @@ Every SKU result carries one explicit status:
   on one date with different on-hand values). Nothing is derived and nothing is
   corrected; ``errors`` lists the reasons. Recorded periods are still returned.
 
-Rejected at construction (ValueError, never silently fixed): negative ``on_hand``, a
-recorded period whose end is before its start, a zero adjustment delta.
+Quantities are exact: ``Decimal`` or ``int``. A float is refused, because binary rounding
+would leave a level such as 0.3 - 0.1 - 0.2 just off zero and hide a stockout.
+
+Rejected at construction (ValueError, never silently fixed): a quantity that is a float, a
+boolean, NaN or infinite, negative ``on_hand``, a recorded period whose end is before its
+start, a zero adjustment delta.
 
 Other rules
 -----------
@@ -66,10 +70,20 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from decimal import Decimal
 from enum import StrEnum
 
 _ONE_DAY = timedelta(days=1)
 DEFAULT_MAX_GAP_DAYS = 35
+
+Quantity = Decimal | int
+
+
+def _require_exact(name: str, value: object) -> None:
+    if isinstance(value, bool) or not isinstance(value, Decimal | int):
+        raise ValueError(f"{name} must be a Decimal or an int (got {type(value).__name__})")
+    if isinstance(value, Decimal) and not value.is_finite():
+        raise ValueError(f"{name} must be a finite number (got {value})")
 
 
 class Granularity(StrEnum):
@@ -107,10 +121,11 @@ class SeriesKey:
 @dataclass(frozen=True)
 class StockCount:
     as_of_date: date
-    on_hand: int
+    on_hand: Quantity
     is_stockout: bool = False
 
     def __post_init__(self) -> None:
+        _require_exact("on_hand", self.on_hand)
         if self.on_hand < 0:
             raise ValueError(f"on_hand must not be negative (got {self.on_hand})")
 
@@ -118,9 +133,10 @@ class StockCount:
 @dataclass(frozen=True)
 class StockAdjustmentEntry:
     date: date
-    delta: int
+    delta: Quantity
 
     def __post_init__(self) -> None:
+        _require_exact("delta", self.delta)
         if self.delta == 0:
             raise ValueError("adjustment delta must not be zero")
 
@@ -291,7 +307,7 @@ def derive_sku_stockouts(
         recorded.append(_Comp(rp.start, as_of if open_end else rp.end or as_of, open_end, True))
 
     # Merge counts per date; conflicting duplicates are inconsistent.
-    by_date: dict[date, int] = {}
+    by_date: dict[date, Quantity] = {}
     for c in sorted(counts, key=lambda x: (x.as_of_date, x.on_hand)):
         prev = by_date.get(c.as_of_date)
         if prev is not None and prev != c.on_hand:
@@ -347,7 +363,7 @@ def derive_sku_stockouts(
                 first,
             )
         )
-    adj_by_date: dict[date, int] = {}
+    adj_by_date: dict[date, Quantity] = {}
     for a in adjustments:
         adj_by_date[a.date] = adj_by_date.get(a.date, 0) + a.delta
     adj_dates = sorted(adj_by_date)
