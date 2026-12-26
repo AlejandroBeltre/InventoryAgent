@@ -1,6 +1,6 @@
 // Endpoint functions for /api/auth/ (S2-01, S2-02). Thin and typed; no state.
 
-import { apiRequest, endSessionLocally, withSessionLostSuppressed } from "./client";
+import { apiRequest, endSessionLocally, sessionChanged, sessionEpoch, startSession } from "./client";
 import { ApiError, isApiError } from "./errors";
 import { setAccessToken } from "./tokenStore";
 import { announce } from "./crossTab";
@@ -18,11 +18,6 @@ export type LoginOutcome =
   | { kind: "mfa_required"; challenge: string; expiresIn: number }
   | { kind: "mfa_enrollment_required"; challenge: string; expiresIn: number; detail: string };
 
-function storeToken(response: TokenResponse, signal: "signed_in" | "refreshed"): void {
-  setAccessToken(response.access_token, response.expires_in);
-  announce({ kind: signal }); // a signal only: other tabs check for themselves, no token is shared
-}
-
 function challengeOf(error: ApiError): MfaChallengeBody | null {
   const challenge = error.body["challenge"];
   const expires = error.body["expires_in"];
@@ -32,8 +27,14 @@ function challengeOf(error: ApiError): MfaChallengeBody | null {
   return null;
 }
 
-export async function fetchMe(): Promise<CurrentUser> {
-  return apiRequest<CurrentUser>("/api/auth/me/");
+/** Rejects when the session changed while it was asked: the answer may describe the previous user. */
+export async function fetchMe({ quiet = false }: { quiet?: boolean } = {}): Promise<CurrentUser> {
+  const startedIn = sessionEpoch();
+  const user = await apiRequest<CurrentUser>("/api/auth/me/", { quiet });
+  if (sessionEpoch() !== startedIn) {
+    throw sessionChanged();
+  }
+  return user;
 }
 
 export async function login(email: string, password: string): Promise<LoginOutcome> {
@@ -76,19 +77,19 @@ export async function verifyMfa(challenge: string, rawCode: string): Promise<Log
 }
 
 function finishSignIn(response: TokenResponse): LoginOutcome {
-  if (response.user === undefined) {
+  const { user } = response;
+  if (user === undefined) {
     throw new ApiError({ status: 200, code: "unexpected_response", detail: "" });
   }
-  storeToken(response, "signed_in");
-  return { kind: "signed_in", user: response.user };
+  startSession({ ...response, user });
+  announce({ kind: "signed_in" }); // a signal only: other tabs check for themselves, no token is shared
+  return { kind: "signed_in", user };
 }
 
 /** Revoke this login. Refreshes first when the access token expired (S2-01 F9, done by apiRequest). */
 export async function logoutRequest(): Promise<"revoked" | "already_ended"> {
   try {
-    await withSessionLostSuppressed(() =>
-      apiRequest<{ status: string }>("/api/auth/token/logout/", { method: "POST", body: {} }),
-    );
+    await apiRequest<{ status: string }>("/api/auth/token/logout/", { method: "POST", body: {}, quiet: true });
     return "revoked";
   } catch (error) {
     if (isApiError(error) && error.status === 401) {
@@ -101,11 +102,16 @@ export async function logoutRequest(): Promise<"revoked" | "already_ended"> {
 }
 
 export async function changePassword(request: PasswordChangeRequest): Promise<void> {
+  const startedIn = sessionEpoch();
   const response = await apiRequest<TokenResponse>("/api/auth/password/change/", {
     method: "POST",
     body: request,
   });
-  storeToken(response, "refreshed"); // the server ended every other session and issued this one
+  if (sessionEpoch() !== startedIn) {
+    throw sessionChanged(); // logged out or signed in again meanwhile: this token is not for this session
+  }
+  setAccessToken(response.access_token, response.expires_in);
+  announce({ kind: "refreshed" }); // the server ended every other session and issued this one
 }
 
 export async function requestPasswordReset(email: string): Promise<void> {

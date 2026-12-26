@@ -1,72 +1,46 @@
-// Hand-written request and response types that mirror backend/accounts (S2-01, S2-02).
-// A later task may generate these from the OpenAPI schema; until then they are the contract
-// this client codes against. Do not change a shape here without a matching backend change.
+// Names for the shapes the app uses. Every one comes from schema.d.ts, which is generated from
+// backend/openapi.yaml (`npm run generate:api`; src/api/schema.test.ts fails when it is stale).
+// Never write a request or response shape by hand here: change the backend and regenerate.
 
-export type Role = "admin" | "buyer" | "approver" | "viewer";
+import type { components } from "./schema";
 
-export type DenialReason =
-  | "no_membership"
-  | "membership_inactive"
-  | "tenant_inactive"
-  | "user_inactive";
+type Schemas = components["schemas"];
 
-export type Locale = "en" | "es";
+export type Role = Schemas["RoleEnum"];
+export type DenialReason = Schemas["DenialReasonEnum"];
+export type Locale = Schemas["LocaleEnum"];
+export type TenantSummary = Schemas["TenantSummary"];
 
-export interface TenantSummary {
-  id: string | number;
-  name: string;
-  slug: string;
-}
+/** GET /api/auth/me/ and the `user` member of a login or refresh response. */
+export type CurrentUser = Schemas["CurrentUser"];
 
-/** GET /api/auth/me/ and the `user` member of a login response (accounts.views.describe_user). */
-export interface CurrentUser {
-  id: string | number;
-  email: string;
-  locale: Locale;
-  state: "active" | "no_active_tenant";
-  denial_reason: DenialReason | null;
-  tenant: TenantSummary | null;
-  role: Role | null;
-  can_approve_risky: boolean;
-}
-
-/** Login, refresh, MFA verify and password change (accounts.views.token_response). */
-export interface TokenResponse {
-  token_type: "Bearer";
-  access_token: string;
-  expires_in: number;
-  user?: CurrentUser;
-}
+/** Login, refresh and MFA verify carry `user`; password change does not. */
+export type TokenResponse = Schemas["Token"] & Partial<Pick<Schemas["TokenWithUser"], "user">>;
 
 /** Extra members of the 401 body for `mfa_required` and `mfa_enrollment_required`. */
-export interface MfaChallengeBody {
-  challenge: string;
-  expires_in: number;
-}
+export type MfaChallengeBody = Required<Pick<Schemas["Error"], "challenge" | "expires_in">>;
 
 /** One entry of `errors` in a `password_invalid` response. */
-export interface PasswordProblem {
-  code: string;
-  message: string;
-}
+export type PasswordProblem = Schemas["ErrorItem"];
 
-export interface LoginRequest {
-  email: string;
-  password: string;
-}
+export type LoginRequest = Schemas["LoginRequest"];
+export type PasswordChangeRequest = Schemas["PasswordChangeRequest"];
+export type PasswordResetConfirmRequest = Schemas["PasswordResetConfirmRequest"];
+export type MfaVerifyRequest = Schemas["MfaVerifyRequest"];
 
-export interface PasswordChangeRequest {
-  current_password: string;
-  new_password: string;
-}
+// The schema marks response fields with a model default as optional because the request may leave
+// them out. The serializers always send every field, so a row read from the API has all of them.
+export type Item = Required<Schemas["Item"]>;
+export type Supplier = Required<Schemas["Supplier"]>;
+export type ItemPatch = Schemas["PatchedItemRequest"];
+export type ItemCreate = Schemas["ItemRequest"];
+export type SupplierPatch = Schemas["PatchedSupplierRequest"];
+export type SupplierCreate = Schemas["SupplierRequest"];
+export type StockUnitCode = Schemas["StockUnitEnum"];
+export type NetContentUnitCode = Schemas["NetContentUnitEnum"];
+export type Unit = Schemas["Unit"];
 
-export interface PasswordResetConfirmRequest {
-  uid: string;
-  token: string;
-  new_password: string;
-}
-
-export interface MfaVerifyRequest {
-  challenge: string;
-  code: string;
+export interface Page<T> {
+  count: number;
+  results: T[];
 }
