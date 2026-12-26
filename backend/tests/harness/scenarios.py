@@ -311,6 +311,9 @@ def assert_list_excludes_other_tenant(
 # victim's own view, so a leak computed over the same filtered set would not change between the
 # rounds and the check would pass vacuously. The victim's own admin therefore lists the endpoint
 # before and after the extra row: the count must equal `visible_count` and rise by exactly one.
+# These requests use page sizes T and T+1, so every row the victim owns fits on one page: a
+# `count` that differs from the rows really listed fails too (S2-03 review H4). Otherwise a view
+# that counts the seeded row but does not list it would satisfy the control.
 #
 # Nondeterminism is not masked. A control pair of identical requests, made BEFORE the victim
 # row exists, must already be identical; otherwise the check fails with "nondeterministic". A
@@ -395,16 +398,23 @@ def differential_requests(
 
 
 def visible_in_list(response: HttpResponse, who: str) -> int:
-    """How many rows the caller's list shows: `count` if paginated with a total, else the rows."""
+    """How many rows the caller's list really shows, for a response that holds all of them.
+
+    A `count` in the body must agree with the rows listed (S2-03 review H4). The caller must ask
+    for a page that fits every row, or a correct second page would look like a hidden row.
+    """
     assert response.status_code == 200, f"{who}: own list gave {response.status_code}"
     data = json.loads(bytes(response.content))
     if isinstance(data, list):
         return len(data)
-    if isinstance(data, dict):
-        if isinstance(data.get("count"), int):
-            return int(data["count"])
-        if isinstance(data.get("results"), list):
-            return len(data["results"])
+    if isinstance(data, dict) and isinstance(data.get("results"), list):
+        rows = len(data["results"])
+        assert data.get("count", rows) == rows, (
+            f"{who}: the caller's own list says count={data['count']} but shows {rows} rows on a "
+            "page that fits them all; a row that is counted but not listed would make the "
+            "positive control vacuous"
+        )
+        return rows
     raise AssertionError(f"{who}: cannot read a row count from the list body")
 
 
@@ -433,16 +443,18 @@ def looks_paginated(response: HttpResponse) -> bool:
 def assert_pagination_declared(
     endpoint: Endpoint, client: APIClient, list_url: str, who: str
 ) -> None:
-    """A paginated list MUST declare page_size_param and max_page_size.
+    """A list registered with an unpaginated_reason must not look paginated.
 
-    Otherwise the page-boundary check (S2-13 F1) would silently not run.
+    Otherwise the page-boundary check (S2-13 F1) would silently not run. Registration already
+    forces the choice (S2-03 review R-H1); this catches a declaration that is wrong or stale.
     """
     if endpoint.page_size_param is not None:
         return
     response = send(client, "GET", list_url)
     assert not looks_paginated(response), (
-        f"{who}: {endpoint.url_name} is a paginated list registered without page_size_param and "
-        "max_page_size, so the page-boundary leak check would be skipped. Declare them"
+        f"{who}: {endpoint.url_name} is a paginated list registered without page_size_param "
+        f"(unpaginated_reason: {endpoint.unpaginated_reason!r}), so the page-boundary leak check "
+        "would be skipped. Declare page_size_param and max_page_size instead"
     )
 
 

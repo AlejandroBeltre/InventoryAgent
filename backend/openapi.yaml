@@ -476,7 +476,12 @@ paths:
           description: invalid_request, current_password_incorrect, password_unchanged
             or password_invalid (with `errors`).
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: mfa_required_relogin (MFA became required since this sign-in),
+            token_invalid or token_expired.
         '403':
           content:
             application/json:
