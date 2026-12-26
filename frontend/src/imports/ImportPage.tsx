@@ -1,5 +1,5 @@
 import type React from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
@@ -114,9 +114,10 @@ function Wizard({ jobId }: { jobId: number | null }): React.JSX.Element {
   const working = jobId === null ? draft.sending !== null : job !== null && isWorking(job);
 
   // The focus follows the step, also when the control that had it is gone (upload started or refused).
+  // Before the paint, so nobody sees or uses the new step while the focus is nowhere.
   const place = step === null ? null : step === 2 && working ? "2-busy" : String(step);
   const lastPlace = useRef<string | null>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (place === null) {
       return;
     }
