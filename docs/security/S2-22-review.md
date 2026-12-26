@@ -147,3 +147,40 @@ If run 1 fails, or run 3 leaves a live record with a deleted parent, this approv
 | 7 | Info | infra, owner | Separate task |
 
 The PR is **not blocked**. As a Security-critical task it still needs the human's line-by-line review.
+
+## Re-review (commit 72140e3)
+
+Scope: `git show 72140e3`, plus the merge of `main` before it (d064d94, which brings S2-23 and S2-30). The sections above describe 013d166. Line numbers have moved, and the history migration is now `0004_soft_delete.py`.
+
+**Final verdict: APPROVED (not blocked). Merge only with green CI on this commit.** Findings 1 to 5 are closed. The code part of finding 6 is closed, and its display part belongs to S6-03. I found no new problem that needs work in this PR; two Info notes are below.
+
+I read the change and ran nothing. When I checked GitHub, the CI jobs for 72140e3 were still in progress.
+
+| Finding | Status | Why |
+|---|---|---|
+| 1. 500 on a race | Closed | `CatalogViewSet._save` also catches `TenantMismatch`, after its savepoint has rolled back. It validates the input again and re-raises if that passes, so a real tenant error still surfaces as a 500. It covers every catalog and history write |
+| 2. Upsert | Closed | `_NoUpsert` refuses `bulk_create` with `update_conflicts`, `update_fields` or `unique_fields` in both `TenantQuerySet` and `UnscopedTenantQuerySet`. The live, with-deleted, audit and membership querysets inherit from these or refuse earlier. The older cross-tenant gap is closed too, so it needs no separate task. No production code used upserts |
+| 3. Reverse joins | Closed | The scan takes the relation names from the models, so a new relation is covered, and seven sample forms prove that it detects them. The `deleted_at` and `with_deleted` scan now reads string constants and longer lookups |
+| 4. Rollback | Closed | The runbook forbids redeploying an image older than S2-22 while deleted records exist, and explains how to recover from a half-finished migration rollback |
+| 5. Test gaps | Closed | The race test covers a new sale, a new purchase and a restored part, in both orders, and checks the refusal codes. The failed-audit test now relies on the service's own transaction. The account-model ban runs on `support/services.py`, and only four introspection uses are allowed |
+| 6. Statements | Code part closed | `accounts/locking.py` now names both users of plain `FOR UPDATE`. Showing `declared_operator` as unverified stays open for S6-03 |
+| 7. DELETE in the database | Open (Info) | Separate task for `infra` and the owner |
+
+**Merge with S2-23 and S2-30.** `history 0004` depends on `0003_date_list_indexes` and `catalog 0006`, so each app has one latest migration. The new indexes do not affect uniqueness, the triggers or the reverse check. The member list reads no soft-deletable model.
+
+### Results reported by the coordinator, not by me
+
+| Run asked for | Reported result on PostgreSQL 16 |
+|---|---|
+| 1. Suite and checks | `test_soft_delete.py` and `test_lock_order.py`: 68 passed. ruff, mypy and `makemigrations --check` clean. The full suite is left to CI |
+| 2. API race | A supplier part let `TenantMismatch` out of the view before the fix; 400 now |
+| 3. Restored child, both orders | `conflict` and `in_use`, as expected |
+| 4. Upsert | Refused |
+| 5. Mutations | All four fail at least one test, and so does removing `TenantMismatch` from `_save`. The `OLD.deleted_at` mutation is caught by the new restore race, as intended |
+
+### Notes (Info, no change needed to merge)
+
+- The join scan is a tripwire, not a barrier. It misses a bare relation name in calls it does not list, such as `Q(sales=1)` or `get(sales=1)`. Reviews of queries that aggregate history should still check for this.
+- `docs/runbooks/audit-database-roles.md:86-87` still says "Redeploy the previous image" without the new warning. `infra` should add a link to `support-deletion.md` the next time that file changes, and before the first deletion in production.
+
+The PR still needs the human's line-by-line review, as a Security-critical task.
