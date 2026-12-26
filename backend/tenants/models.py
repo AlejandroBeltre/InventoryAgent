@@ -116,7 +116,28 @@ def _update_fk_values(field: Any, value: Any) -> set[Any]:
     return {value}
 
 
-class TenantQuerySet(models.QuerySet[_M]):
+class _NoUpsert(models.QuerySet[_M]):
+    """Refuses bulk_create(update_conflicts=True): the database picks the row to overwrite by the
+    conflicting key, so it can be another tenant's row or a deleted one, and nothing is audited."""
+
+    def bulk_create(
+        self,
+        objs: Iterable[Any],
+        batch_size: int | None = None,
+        ignore_conflicts: bool = False,
+        update_conflicts: bool = False,
+        update_fields: Any = None,
+        unique_fields: Any = None,
+    ) -> list[Any]:
+        if update_conflicts or update_fields or unique_fields:
+            raise TenantScopingError(
+                "bulk_create(update_conflicts=True) can overwrite a row outside this queryset; "
+                "read the existing rows and update them."
+            )
+        return super().bulk_create(objs, batch_size, ignore_conflicts)
+
+
+class TenantQuerySet(_NoUpsert[_M]):
     """Queryset returned by the tenant-scoped manager."""
 
     def bulk_create(self, objs: Iterable[Any], *args: Any, **kwargs: Any) -> list[Any]:
@@ -147,7 +168,7 @@ class TenantQuerySet(models.QuerySet[_M]):
         return super().update(**kwargs)
 
 
-class UnscopedTenantQuerySet(models.QuerySet[_M]):
+class UnscopedTenantQuerySet(_NoUpsert[_M]):
     """Queryset from all_tenants(). Deliberately not scoped; see all_tenants().
 
     It still refuses to re-assign rows between tenants.

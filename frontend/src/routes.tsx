@@ -161,9 +161,6 @@ export function AppRoutes(): React.JSX.Element {
           <Route path="/stock/adjustments/:id" element={<AdjustmentPage />} />
           <Route path="/stock/stockouts/new" element={<NewStockoutPage />} />
           <Route path="/stock/stockouts/:id" element={<StockoutPage />} />
-          <Route path="/sales" element={<Placeholder id="sales" />} />
-          <Route path="/purchases" element={<Placeholder id="purchases" />} />
-          <Route path="/stock" element={<Placeholder id="stock" />} />
           <Route path={SECURITY_PATH} element={<AccountSecurityPage />} />
           <Route path="/import" element={<ImportRoute />} />
           <Route path="*" element={<NotFoundState />} />
