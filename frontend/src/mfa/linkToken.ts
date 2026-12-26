@@ -53,4 +53,6 @@ export function subscribeToEnrolmentLink(listener: () => void): () => void {
 
 captureLinkToken();
 // A link pasted into a tab that already shows the page changes only the fragment: no reload.
+// `popstate` comes first, and this listener is registered before the router's (S2-33 review F3).
+window.addEventListener("popstate", captureLinkToken);
 window.addEventListener("hashchange", captureLinkToken);

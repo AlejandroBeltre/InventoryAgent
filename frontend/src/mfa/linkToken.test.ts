@@ -13,7 +13,7 @@ beforeEach(() => {
 afterEach(() => {
   // Every test imports a new copy of the module: drop the listener of the previous copy.
   listen.mock.calls.forEach(([type, listener]) => {
-    if (type === "hashchange") {
+    if (type === "hashchange" || type === "popstate") {
       window.removeEventListener(type, listener);
     }
   });
@@ -40,6 +40,20 @@ test("a link pasted into the open page is taken the same way", async () => {
   expect(window.location.hash).toBe("");
   link.clearEnrolmentLink();
   expect(link.getEnrolmentLink()).toBeNull();
+});
+
+test("a router listening for popstate never sees the token of a pasted link", async () => {
+  window.history.replaceState(null, "", "/mfa-setup");
+  await import("./linkToken");
+  let seen = "nothing";
+  const router = (): void => {
+    seen = window.location.href;
+  };
+  window.addEventListener("popstate", router);
+  window.history.pushState(null, "", `/mfa-setup#token=${TOKEN}`);
+  window.dispatchEvent(new PopStateEvent("popstate"));
+  window.removeEventListener("popstate", router);
+  expect(seen).toBe(`${window.location.origin}/mfa-setup`);
 });
 
 test("other pages and other fragments are left alone", async () => {

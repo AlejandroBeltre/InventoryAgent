@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router";
 
+import { isApiError } from "../api/errors";
 import { beginEnrolment, beginReplacement, confirmReplacement, disableMfa, fetchMfaStatus, regenerateRecoveryCodes } from "../api/mfa";
 import type { MfaStatus } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
@@ -31,13 +32,13 @@ export function AccountSecurityPage(): React.JSX.Element {
   return (
     <>
       <h1>{t("security.title")}</h1>
-      {status.error !== null ? (
-        <LoadFailedBanner error={status.error} onRetry={status.reload} />
-      ) : status.data === null ? (
-        <LoadingState />
-      ) : (
+      {/* A failed reload never takes the card away: it may be showing new recovery codes (S2-33 review F2). */}
+      {status.error === null ? null : <LoadFailedBanner error={status.error} onRetry={status.reload} />}
+      {status.data !== null ? (
         <SecurityCard status={status.data} reload={status.reload} />
-      )}
+      ) : status.error === null ? (
+        <LoadingState />
+      ) : null}
     </>
   );
 }
@@ -54,13 +55,18 @@ function SecurityCard({ status, reload }: { status: MfaStatus; reload: () => voi
   const failure = useFailure();
   const { enabled, enrolment_pending: started, recovery_codes_remaining: left, required, required_reason: reason } = status;
 
-  const run = async (work: () => Promise<void>): Promise<void> => {
+  const run = async (action: Action, work: () => Promise<void>): Promise<void> => {
     failure.clear();
     setBusy(true);
     try {
       await work();
       reload();
     } catch (problem) {
+      if (isApiError(problem) && problem.code === "step_up_required") {
+        setConfirmOff(false);
+        setAsking(action); // the proof went stale meanwhile
+        return;
+      }
       failure.set(problem);
     } finally {
       setBusy(false);
@@ -73,7 +79,8 @@ function SecurityCard({ status, reload }: { status: MfaStatus; reload: () => voi
     } else if (action === "disable") {
       setConfirmOff(true);
     } else {
-      void run(async () => {
+      setCodes(null); // never leave the old set on screen: it stops working now
+      void run("regenerate", async () => {
         setCodes(await regenerateRecoveryCodes());
       });
     }
@@ -181,7 +188,7 @@ function SecurityCard({ status, reload }: { status: MfaStatus; reload: () => voi
             setConfirmOff(false);
           }}
           onConfirm={() => {
-            void run(async () => {
+            void run("disable", async () => {
               await disableMfa();
               setCodes(null);
               setConfirmOff(false);

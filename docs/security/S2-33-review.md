@@ -1,0 +1,92 @@
+# Security review: S2-33 member two-step screens (one-time link, replace authenticator, account security)
+
+- Task: S2-33 (Security-critical, frontend), FR-A4.
+- Branch: `claude/project-thread-e4xnvv`, head `8d3aeaa`, built on PR 44 (reviewed in `S2-08-review.md`). Reviewed 2026-12-26.
+- Scope: `git diff origin/pr44 HEAD -- frontend`, without the generated `src/api/schema.d.ts`. I also read the code it relies on (`client.ts`, `AuthContext.tsx`, `useLoad.ts`, `SessionExpiredDialog.tsx`) and the backend's enrolment authentication.
+- Checked against `docs/design/flows.md` and section D4 of `S2-26-design-review.md`. Both designs are Approved in `APPROVALS.md`.
+- Checks I ran, in a copy outside the repository: 427 frontend tests pass and the type check passes. I also wrote three throwaway probe tests; they confirm F1, F2 and F3. I did not run ESLint, a new build or the browser flows, and rely on the coordinator's report for those.
+
+## Verdict: APPROVED for security (no finding blocks the merge)
+
+I found no way for the token, setup key, recovery codes or a password to reach storage, a log, a request URL or another account.
+
+Two findings are defects in behaviour rather than openings for an attacker, but the task is not Done with them: **F1** (an expired sign-in step has no way forward against the real API) and **F2** (new recovery codes can disappear before the member saves them). I recommend fixing F1, F2 and F3 in this PR; each is small.
+
+## Section D4 and the flows
+
+| Condition | Result |
+|---|---|
+| Token removed before any other script or request | **Yes when the link is opened normally.** `linkToken.ts` has no imports and is the first import of `main.tsx`. In the existing `dist` bundle it runs before React and the router. `replaceState` leaves no session history entry with the token. **Not when a link is pasted into a tab that already shows the page:** F3. |
+| Never in storage, logs or request URLs | Yes. Only the theme and the language are stored. There is no `console` call. The token travels only in the body of `enroll/begin`. |
+| Secrets, codes and passwords in component state only | Yes. The password is cleared once accepted, on errors and on cancel. The setup key is cleared after confirmation. All of it goes when the page unmounts. See N1 for the change-password form. |
+| Cleared on logout and navigation | Yes. The signed-in pages redirect to login and unmount. They are keyed by user and organisation, so a change of user drops them. |
+| Fresh sign-in when another account is signed in | Yes. The page never shows or uses the existing session. A stopped login uses its own challenge as the credential, so the other account's token is never sent with it. See N2. |
+| Server text rendered as text | Yes. No HTML sink. The `otpauth://` address is shown as text, not as a link. |
+| One message for every link that does not work | Yes. |
+| No third-party request | Yes. The QR code is drawn as SVG in the browser. |
+
+**The `bearer` option** (`client.ts:347`) sends only the given credential and never refreshes or retries, so a refused challenge cannot fall back to another account's session.
+
+## The known choices
+
+- **Token kept in memory until the member leaves the page: accepted.** It is useless without the member's password, works once and expires within 24 hours. The purpose, starting again with the same link, does not work yet: F1.
+- **Sign-in button waits for the boot refresh: accepted.** It avoids the old account's refresh answer replacing the new cookie. Anything left of that race is caught by the owner check, which reloads the page.
+- **Another tab's logout closes the page only after this page signed the member in: accepted.** Before that, the logout belongs to a different session. The challenge is not affected by it.
+- **Creating codes and turning MFA off are included: accepted.** They are on the approved screen, and the server requires a fresh proof for both and refuses to turn MFA off where policy requires it.
+- **Change password reopens the form after a step-up: accepted.** The request is sent again only after a successful step-up, and the client refuses to send it if the session changed.
+
+**Dependency.** `qrcode.react` 4.2.0 is ISC and bundles an MIT generator. It has no runtime dependencies, and I found no network call, storage access or `eval` in it. Both licences are permissive. List it in the PR.
+
+## Findings
+
+### F1 (Medium, functional; fails closed). An expired sign-in step is not recognised, so the member is stuck. Fix before the task is Done.
+
+Files: `frontend/src/mfa/SetupFlow.tsx:28-39` and `:240-272`; the answer comes from `backend/accounts/authentication.py:66-71`.
+
+The flow stops and offers "Sign in again" for `mfa_challenge_expired` and `mfa_challenge_invalid`. The enrolment endpoints do not answer that way. Their authenticator first tries the credential as an access token, fails on its type, and reports `token_invalid` for an expired challenge. The screen then shows "Your session has expired. Sign in again." with no button to do so. On the code step there is only Back. Leaving the page forgets the token, so the member must open the link again.
+
+The challenge lives 5 minutes, and installing an authenticator app can easily take longer. The existing test passes because its mock returns `mfa_challenge_expired`. My probe with `token_invalid` found no way to sign in again.
+
+Required fix (frontend-dev): when the flow runs on a challenge, treat every 401 from begin and confirm as an expired sign-in step. Do it where the challenge is known (for example in `MfaSetupPage`), because in the signed-in flow the same codes mean that the session ended. Change the test to use `token_invalid`, for begin and for confirm. Changing the backend code instead would also work, but that is an API contract change for `backend-dev`.
+
+### F2 (Medium, availability). New recovery codes disappear when the status cannot be reloaded. Fix before the task is Done.
+
+File: `frontend/src/pages/AccountSecurityPage.tsx:34-40` and `:57-69`.
+
+After creating codes, the page stores them in `SecurityCard` and reloads the status. If that reload fails (network, 429, 500), the page replaces the card with the error banner and the codes are gone. By then the server has already ended the old set. The member has no valid recovery code and, after Retry, sees "10 codes left". A member who got in with a recovery code because the phone is lost would need an administrator's reset. My probe with a 500 on the reload confirms the loss.
+
+Also, if a second attempt to create codes fails after the server processed it, the previous codes stay on screen although they no longer work.
+
+Required fix (frontend-dev): keep the card, with its codes, mounted when a reload fails, and show the error next to it. Clear the shown codes before asking for new ones. Add a test for each.
+
+### F3 (Low). A link pasted into the open page is visible to other scripts before it is removed.
+
+File: `frontend/src/mfa/linkToken.ts:54-56`.
+
+When only the fragment changes, the browser fires `popstate` before `hashchange`. The module listens only to `hashchange`, so the router reads and keeps the full location first, and so would any script listening to `popstate`. My probe saw the token there. Nothing leaks today: the router does not write it anywhere, and no error tracker exists. Error trackers commonly record navigation addresses, so this would become a leak when one is added (NFR-9).
+
+Required fix (frontend-dev, before any error tracker or analytics is added): register the same function for `popstate` as well. The module runs first, so its listener runs first. I tried this in my copy and the probe passed. Add the test.
+
+### Notes (Info)
+
+- **N1.** In `ChangePasswordPage`, cancelling the step-up dialog keeps the three passwords in the form. The form is still open in front of the member, so I accept it. They are gone when the page is left.
+- **N2.** If another account is signed in on this browser and its session ends while the member is on the link page, the session-expired dialog for that account opens on top. It shows that account's email and cannot be dismissed. Do not show it on `/mfa-setup` until this page has signed the member in.
+- **N3.** A sign-in as someone else in another tab reloads the page. During the last step this loses the codes on screen. The member can create new ones from Account security.
+- **N4.** If the proof goes stale between the step-up and the action, creating codes or turning MFA off shows an error instead of opening the step-up again, as `flows.md` asks. It is safe.
+- **N5.** The browser's own history, or its sync, may still record the address as first opened. A page cannot prevent that, and the password and single use limit the harm.
+
+## For other owners
+
+- **infra:** the web image still runs the Vite dev server, whose own scripts load before the application. The "first script" guarantee holds only for a production build, so the static image with a CSP (S2-07 F5) is needed before real links are issued. Any error tracker must be imported after `linkToken`, and must strip fragments and not record request bodies.
+
+## Required before merge
+
+Nothing for security.
+
+- **Before S2-33 is Done:** F1 and F2, recommended in this PR.
+- **Before an error tracker or analytics:** F3, recommended in this PR.
+- **Follow-up:** N2 and N4.
+
+## Status
+
+APPROVED at `8d3aeaa`. If F1 to F3 are fixed in this PR, I need to re-review only that change. PR 44 must be merged first or together with this one. The human line-by-line review for Security-critical PRs still applies.
