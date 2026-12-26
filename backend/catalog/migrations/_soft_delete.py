@@ -5,7 +5,8 @@ the reference, or restore of the row). Support locks a record FOR UPDATE, checks
 record uses it and marks it. A child insert that validated the parent just before would still
 satisfy the plain foreign key, because the row exists. The trigger reads the parent with FOR KEY
 SHARE, which waits for that lock and then sees the marker. It fails as a foreign key violation, so
-Django raises IntegrityError and the API answers with its normal "does not exist" 400.
+Django raises IntegrityError and `CatalogViewSet._save` turns it into the normal "does not exist"
+400.
 
 SQLite (local tests only) has no row locks; its triggers check the same rule. A later migration
 that makes Django rebuild a table on SQLite drops them and must create them again.

@@ -16,7 +16,7 @@ hard to misuse:
 LIMIT: a join does not go through a manager. `Item.objects.filter(sales__date=...)`,
 `Count("sales")` or `Max("stock_records__as_of_date")` DO see deleted sales and counts. Start
 from the child instead (`Sale.objects...`, or a Subquery of it). Raw SQL must add
-`deleted_at IS NULL` itself.
+`deleted_at IS NULL` itself. tests/test_soft_delete.py scans the source for such joins.
 
 Uniqueness counts live rows only, so every UniqueConstraint of a soft-deletable model needs
 `condition=LIVE` (system check tenants.E005).
@@ -66,27 +66,11 @@ class _MarkerReadOnly(_NoHardDelete):
         result: int = super().bulk_update(objs, names, *a, **k)  # type: ignore[misc]
         return result
 
-    def bulk_create(
-        self,
-        objs: Iterable[Any],
-        batch_size: int | None = None,
-        ignore_conflicts: bool = False,
-        update_conflicts: bool = False,
-        update_fields: Any = None,
-        unique_fields: Any = None,
-    ) -> list[Any]:
+    def bulk_create(self, objs: Iterable[Any], *args: Any, **kwargs: Any) -> list[Any]:
         rows = list(objs)
-        self._refuse_marker(update_fields or ())
         if any(row.deleted_at is not None for row in rows):
             self._refuse_marker(("deleted_at",))
-        created: list[Any] = super().bulk_create(  # type: ignore[misc]
-            rows,
-            batch_size=batch_size,
-            ignore_conflicts=ignore_conflicts,
-            update_conflicts=update_conflicts,
-            update_fields=update_fields,
-            unique_fields=unique_fields,
-        )
+        created: list[Any] = super().bulk_create(rows, *args, **kwargs)  # type: ignore[misc]
         return created
 
     def _refuse_marker(self, names: Iterable[str]) -> None:

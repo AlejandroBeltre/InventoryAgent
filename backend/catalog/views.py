@@ -37,6 +37,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from tenants.api import TenantContextMixin
+from tenants.exceptions import TenantMismatch
 
 from .api_errors import api_error
 from .filters import (
@@ -122,16 +123,18 @@ class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
         return obj
 
     def _save(self, serializer: Any) -> Any:
-        """serializer.save() in a savepoint. A unique-constraint race becomes a 400.
+        """serializer.save() in a savepoint. A race lost after validation becomes a 400.
 
-        Two requests can both pass validation and one then hits the database constraint. The
-        input is validated again on a fresh serializer: if that now reports the duplicate it is
-        raised as a normal validation error; any other IntegrityError is re-raised unchanged.
+        Two requests can both pass validation and one then hits the unique constraint, or support
+        can delete a referenced record in between (TenantMismatch from the tenant check of the
+        reference, IntegrityError from the live-parent trigger). The input is validated again on a
+        fresh serializer: if that now reports the problem it is raised as a normal validation
+        error; anything else is re-raised unchanged.
         """
         try:
             with transaction.atomic():
                 return serializer.save()
-        except IntegrityError:
+        except (IntegrityError, TenantMismatch):
             fresh = self.get_serializer(
                 serializer.instance, data=serializer.initial_data, partial=serializer.partial
             )

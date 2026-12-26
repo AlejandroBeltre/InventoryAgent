@@ -62,5 +62,10 @@ A database deadlock error also means nothing was written: run the command again.
 ## Limits to know
 
 - A deleted SKU, supplier name or count date is free again: the client can create a new record with it.
-- Rolling back the database migrations refuses while deleted records exist, because they would become
-  visible again.
+- **Do not redeploy an image older than S2-22 while deleted records exist.** The old code does not know
+  the marker, so every deleted record becomes visible and editable again. Fix forward instead. If an old
+  image must run, tell the owner first, and run `list-deleted` for each tenant and kind to know what will
+  reappear.
+- Rolling back the database migrations refuses while deleted records exist, for the same reason. Later
+  migrations may already be reversed when it refuses. Run `python manage.py migrate` to return to the
+  latest state before anything else.

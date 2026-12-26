@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from audit.models import AuditEvent
 from catalog.models import Item, Location, Supplier, SupplierPart
+from catalog.views import CatalogViewSet
 from django.apps import apps
 from django.core.exceptions import ValidationError
 from django.core.management import CommandError, call_command
@@ -36,6 +37,7 @@ from tenants.models import Tenant, TenantOwnedModel
 from tenants.soft_delete import SoftDeletableModel
 
 from tests.harness.world import World
+from tests.test_membership_ban import account_ban_offenders
 
 BACKEND = Path(__file__).resolve().parents[1]
 POSTGRES = pytest.mark.skipif(connection.vendor != "postgresql", reason="PostgreSQL only")
@@ -231,9 +233,6 @@ def test_nothing_outside_support_can_erase_or_mark_a_record(world: World) -> Non
                     )
                 ]
             ),
-            lambda: Sale.objects.bulk_create(
-                [], update_conflicts=True, update_fields=["deleted_at"], unique_fields=["id"]
-            ),
         ]
         for attempt in attempts:
             with pytest.raises(SoftDeleteViolation):
@@ -242,6 +241,51 @@ def test_nothing_outside_support_can_erase_or_mark_a_record(world: World) -> Non
         with pytest.raises(SoftDeleteViolation):
             sale.save()
         assert Sale.objects.count() == Sale.objects.with_deleted().count() == total
+
+
+@pytest.mark.parametrize("manager", ["objects", "with_deleted", "all_tenants"])
+def test_an_upsert_cannot_rewrite_a_deleted_or_foreign_row(world: World, manager: str) -> None:
+    sale = make_rows(world.a.tenant)["sale"]
+    remove(world.a.tenant, "sale", sale)
+    with tenant_context(world.a.tenant):
+        rows = Sale.objects.all() if manager == "objects" else getattr(Sale.objects, manager)()
+        sale.quantity = 99
+        with pytest.raises(TenantScopingError):
+            rows.bulk_create(
+                [sale], update_conflicts=True, update_fields=["quantity"], unique_fields=["id"]
+            )
+        assert Sale.objects.with_deleted().get(pk=sale.pk).quantity == 2
+
+
+@pytest.mark.parametrize("kind", ["sale", "purchase", "supplierpart"])
+def test_a_parent_deleted_between_validation_and_save_is_a_400(
+    world: World, kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = world.a.tenant
+    with tenant_context(tenant):
+        item = Item.objects.create(sku="RACED", name="x", stock_unit="unit")
+        supplier = Supplier.objects.create(name="Raced")
+    bodies: dict[str, dict[str, Any]] = {
+        "sale": {"date": "2026-01-05", "quantity": "1", "use_default_location": True},
+        "purchase": {
+            "supplier": supplier.pk, "ordered_date": "2026-01-05", "quantity": "1",
+            "unit_cost": "1", "use_default_location": True,
+        },
+        "supplierpart": {
+            "supplier": supplier.pk, "pack_unit": "box", "lead_time_days": 1, "unit_cost": "1",
+        },
+    }  # fmt: skip
+    save = CatalogViewSet._save
+
+    def delete_then_save(self: Any, serializer: Any) -> Any:
+        remove(tenant, "item", item)  # the serializer has already accepted the item
+        return save(self, serializer)
+
+    monkeypatch.setattr(CatalogViewSet, "_save", delete_then_save)
+    client = World.client_for(world.a.users["admin"])
+    response = client.post(PATHS[kind], {**bodies[kind], "item": item.pk}, format="json")
+    assert response.status_code == 400
+    assert response.json()["errors"]["item"][0]["code"] in {"does_not_exist", "invalid"}
 
 
 def test_a_stale_instance_cannot_write_to_or_revive_a_deleted_row(world: World) -> None:
@@ -277,25 +321,105 @@ def test_only_support_services_reaches_deleted_rows() -> None:
     """`with_deleted` and the marker are named nowhere else, and no view, serializer, url or task
     imports the support app."""
     skip = {"tests", "migrations", ".venv", "venv", "__pycache__"}
-    marker_ok = {"support/services.py", "tenants/soft_delete.py"}
+    marker_ok = {
+        "support/services.py",
+        "support/management/commands/support_record.py",  # prints it
+        "tenants/soft_delete.py",
+        "catalog/views.py",  # AUDIT_EXCLUDE
+    }
     offenders = []
     for path in BACKEND.rglob("*.py"):
         rel = path.relative_to(BACKEND)
         if skip & set(rel.parts):
             continue
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            named = getattr(node, "attr", None) or getattr(node, "arg", None)
+            text = node.value if isinstance(node, ast.Constant) else None
+            named = getattr(node, "attr", None) or getattr(node, "arg", None) or text
+            if not isinstance(named, str) or " " in named:
+                named = ""  # prose
             if named == "with_deleted" and rel.as_posix() != "support/services.py":
                 offenders.append(f"{rel}: with_deleted")
-            if named == "deleted_at" and rel.as_posix() not in marker_ok:
-                if rel.as_posix() != "support/management/commands/support_record.py":
-                    offenders.append(f"{rel}: deleted_at")
+            if named.startswith("deleted_at") and rel.as_posix() not in marker_ok:
+                offenders.append(f"{rel}: {named}")
             if isinstance(node, ast.ImportFrom | ast.Import) and rel.parts[0] != "support":
                 module = getattr(node, "module", None) or ""
                 names = [module, *(alias.name for alias in node.names)]
                 if any(n == "support" or n.startswith("support.") for n in names):
                     offenders.append(f"{rel}: imports support")
     assert offenders == []
+
+
+REVERSE_NAMES = {
+    relation.get_accessor_name() or ""
+    for model in RECORD_MODELS.values()
+    for relation in model._meta.related_objects
+}
+_JOINING_CALLS = {"Count", "Sum", "Avg", "Max", "Min", "F", "FilteredRelation"}
+_JOINING_CALLS |= {"values", "values_list", "order_by", "exclude", "filter", "annotate"}
+
+
+def reverse_joins(source: str) -> list[str]:
+    """Lookups that cross from a parent to its history without a manager, so they would see
+    deleted rows: `sales__date`, `item__sales`, `Count("sales")`."""
+
+    def crosses(lookup: str) -> bool:
+        return "__" in lookup and bool(REVERSE_NAMES & set(lookup.lstrip("-").split("__")))
+
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.keyword) and node.arg and crosses(node.arg):
+            found.append(node.arg)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if " " not in node.value and crosses(node.value):
+                found.append(node.value)
+        elif isinstance(node, ast.Call):
+            name = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if name in _JOINING_CALLS:
+                bare = [getattr(a, "value", None) for a in node.args]
+                bare += [k.arg for k in node.keywords]
+                found += [b for b in bare if isinstance(b, str) and b.lstrip("-") in REVERSE_NAMES]
+    return found
+
+
+def test_no_query_joins_from_a_parent_to_its_deletable_children() -> None:
+    assert {"sales", "purchases", "stock_records", "parts", "supplier_parts"} <= REVERSE_NAMES
+    skip = {"tests", "migrations", ".venv", "venv", "__pycache__"}
+    offenders = {
+        str(path.relative_to(BACKEND)): joins
+        for path in BACKEND.rglob("*.py")
+        if not skip & set(path.relative_to(BACKEND).parts)
+        and (joins := reverse_joins(path.read_text(encoding="utf-8")))
+    }
+    assert offenders == {}
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "Item.objects.filter(sales__date=1)",
+        "Item.objects.filter(**{'sales__date': 1})",
+        "Item.objects.annotate(n=Count('sales'))",
+        "Item.objects.annotate(n=models.Max('stock_records__as_of_date'))",
+        "Supplier.objects.order_by('-parts__item__sales__date')",
+        "Item.objects.filter(sales=None)",
+        "Item.objects.values('purchases')",
+    ],
+)
+def test_the_join_scan_sees_the_usual_forms(source: str) -> None:
+    assert reverse_joins(source)
+
+
+def test_support_services_uses_its_ban_exemption_for_introspection_only() -> None:
+    """The file is exempt from the account-model ban; this pins what it uses of that."""
+    source = (BACKEND / "support/services.py").read_text(encoding="utf-8")
+    allowed = (
+        "attribute ._meta",
+        "attribute .model on a non-self object",
+        "attribute ._default_manager",
+        "getattr() with a non-literal attribute name",
+    )
+    hits = account_ban_offenders(source, "support/services.py")
+    assert [h for h in hits if not h.endswith(allowed)] == []
 
 
 @isolate_apps("tests.testapp")
@@ -412,7 +536,7 @@ def test_a_failed_audit_write_undoes_the_deletion(
         raise RuntimeError("audit down")
 
     monkeypatch.setattr(services, "record_event", fail)
-    with pytest.raises(RuntimeError, match="audit down"), transaction.atomic():
+    with pytest.raises(RuntimeError, match="audit down"):  # the service's own transaction
         remove(world.a.tenant, "sale", sale)
     with tenant_context(world.a.tenant):
         assert Sale.objects.filter(pk=sale.pk).exists()
@@ -494,16 +618,25 @@ def test_the_trigger_refuses_a_live_row_with_a_deleted_parent(world: World) -> N
 
 
 @POSTGRES
-def test_a_sale_racing_the_deletion_of_its_item_never_ends_up_orphaned(
-    transactional_audit_db: None,
+@pytest.mark.parametrize("child", ["new sale", "new purchase", "restored part"])
+def test_a_child_racing_the_deletion_of_its_parent_never_ends_up_orphaned(
+    transactional_audit_db: None, child: str
 ) -> None:
-    """Both orders. Deletion first: the insert waits, then is refused. Insert first: the deletion
-    waits, then sees the sale and is refused."""
+    """Both orders. Deletion first: the child waits, then is refused. Child first: the deletion
+    waits, then sees the child and is refused."""
     tenant = Tenant.objects.create(name="Race", slug="race")
     with tenant_context(tenant):
         location = get_default_location()
         first = Item.objects.create(sku="R1", name="r", stock_unit="unit")
         second = Item.objects.create(sku="R2", name="r", stock_unit="unit")
+        supplier = Supplier.objects.create(name="S")
+        parts = {
+            item.pk: SupplierPart.objects.create(
+                supplier=supplier, item=item, pack_unit="box", lead_time_days=1, unit_cost="1"
+            )
+            for item in (first, second)
+        }
+    remove(tenant, "supplierpart", *parts.values())
     results: list[str] = []
 
     def waiting() -> bool:
@@ -525,7 +658,8 @@ def test_a_sale_racing_the_deletion_of_its_item_never_ends_up_orphaned(
                 work()
                 results.append("done")
             except Exception as exc:
-                results.append(type(exc).__name__)
+                code = f":{exc.code}" if isinstance(exc, SupportRefused) else ""
+                results.append(type(exc).__name__ + code)
             finally:
                 connection.close()
 
@@ -533,24 +667,35 @@ def test_a_sale_racing_the_deletion_of_its_item_never_ends_up_orphaned(
         thread.start()
         return thread
 
-    def sell(item: Item) -> None:
+    def add_child(item: Item) -> None:
         with tenant_context(tenant):
-            Sale.objects.create(date=TODAY, item=item, location=location, quantity=1)
+            if child == "new sale":
+                Sale.objects.create(date=TODAY, item=item, location=location, quantity=1)
+            elif child == "new purchase":
+                Purchase.objects.create(
+                    supplier=supplier, item=item, location=location, ordered_date=TODAY,
+                    quantity=1, unit_cost="1",
+                )  # fmt: skip
+            else:
+                restore(tenant, "supplierpart", parts[item.pk])
 
     with transaction.atomic():
         remove(tenant, "item", first)
-        thread = in_thread(lambda: sell(first))  # its Python check still sees a live item
+        thread = in_thread(lambda: add_child(first))  # its Python check still sees a live item
         until_waiting(thread)
     thread.join(20)
     with transaction.atomic():
-        sell(second)
+        add_child(second)
         thread = in_thread(lambda: remove(tenant, "item", second))
         until_waiting(thread)
     thread.join(20)
-    assert results == ["IntegrityError", "SupportRefused"]
+    lost = "SupportRefused:conflict" if child == "restored part" else "IntegrityError"
+    assert results == [lost, "SupportRefused:in_use"]
     with tenant_context(tenant):
         assert Item.objects.filter(pk=second.pk).exists()
         assert not Sale.objects.filter(item_id=first.pk).exists()
+        assert not Purchase.objects.filter(item_id=first.pk).exists()
+        assert not SupplierPart.objects.filter(item_id=first.pk).exists()
 
 
 @POSTGRES
@@ -562,7 +707,7 @@ def test_reversing_the_migrations_refuses_while_deleted_rows_exist(
     tenant = Tenant.objects.create(name="Rev", slug="rev")
     sale = make_rows(tenant)["sale"]
     remove(tenant, "sale", sale)
-    old = [("history", "0002_decimal_quantities"), ("catalog", "0005_decimal_quantities")]
+    old = [("history", "0003_date_list_indexes"), ("catalog", "0005_decimal_quantities")]
     graph = MigrationExecutor(connection).loader.graph
     latest = [*graph.leaf_nodes("catalog"), *graph.leaf_nodes("history")]
     with pytest.raises(RuntimeError, match="Sale"):
