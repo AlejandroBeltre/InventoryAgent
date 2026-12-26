@@ -59,6 +59,7 @@ describe("sales", () => {
 
   test.each<[string, () => Response, "toast.save_failed" | "err.network_error"]>([
     ["a refusal", () => apiError(500, "server_error"), "toast.save_failed"],
+    ["a gateway that gave up", () => apiError(504, "gateway_timeout"), "err.network_error"],
     ["a lost connection", () => { throw new TypeError("Failed to fetch"); }, "err.network_error"],
   ])("%s after the user left the form is still said (S2-08 review G2)", async (_name, outcome, message) => {
     let answer: () => void = () => undefined;
