@@ -5,7 +5,10 @@ export type ShowToast = (key: ParseKeys) => void;
 
 export const ToastContext = createContext<ShowToast | null>(null);
 
-/** Short confirmation at the bottom of the screen. Never for failures: those are banners. */
+/**
+ * Short message at the bottom of the screen: a confirmation, or a save that failed after the user
+ * left its form. Any other failure is a banner.
+ */
 export function useToast(): ShowToast {
   const show = useContext(ToastContext);
   if (show === null) {

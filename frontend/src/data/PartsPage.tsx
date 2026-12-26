@@ -2,7 +2,7 @@ import type React from "react";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 
-import { allSuppliers, supplierParts, type PartOrdering } from "../api/catalog";
+import { allSuppliers, supplierParts, type PartOrdering, type PartQuery } from "../api/catalog";
 import type { SupplierPart } from "../api/types";
 import { useLanguage } from "../i18n/useLanguage";
 import { namedOptions } from "./choices";
@@ -24,9 +24,9 @@ const LIST: ListDefinition<SupplierPart, PartOrdering> = {
     status: { asc: "-is_active", desc: "is_active" }, // ascending shows the active ones first
   },
   filters: [{ name: "supplier" }, STATUS_FILTER],
-  // A supplier typed into the URL is the server's to refuse (400), not ours to drop.
+  // The text of the URL goes as it is: the server refuses what is not an id (400); nothing is read as another number.
   load: ({ filters, ...query }, signal) =>
-    supplierParts.list({ ...query, is_active: isActiveOf(filters), supplier: filters["supplier"] === undefined ? undefined : Number(filters["supplier"]) }, signal),
+    supplierParts.list({ ...query, is_active: isActiveOf(filters), supplier: filters["supplier"] as unknown as PartQuery["supplier"] }, signal),
 };
 
 export function PartsPage(): React.JSX.Element {

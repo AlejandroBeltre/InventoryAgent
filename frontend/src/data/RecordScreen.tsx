@@ -18,6 +18,7 @@ import { ErrorState, ForbiddenState, LoadFailedBanner, LoadingState, NotFoundSta
 import { ReadOnlyNotice } from "./ListScreen";
 import type { RecordForm } from "./recordForm";
 import { useLoad, type Loaded } from "./useLoad";
+import { useOnScreen } from "./useOnScreen";
 
 /** "12" gives 12; anything the API would not accept as an id gives null. */
 export function parseRecordId(raw: string | undefined): number | null {
@@ -196,13 +197,7 @@ export function RecordScreen<Values extends object>({ titleKey, form, onLeave, n
 export function useSaved(path: string, search?: string): { onSaved: () => void; onLeave: () => void } {
   const toast = useToast();
   const back = useBackToList(path, search);
-  const onScreen = useRef(false);
-  useEffect(() => {
-    onScreen.current = true;
-    return () => {
-      onScreen.current = false;
-    };
-  }, []);
+  const onScreen = useOnScreen();
   return {
     onSaved: () => {
       toast("common.saved");

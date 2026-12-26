@@ -186,3 +186,83 @@ No new findings. `/change-password` is outside the keyed area. It shows no tenan
 Still open, not blocking: the owner's approval of the new `fl_oz` copy (first review, F4), and browser coverage of the races, which remain tested with a mocked API only.
 
 ## Final verdict for `5c1d031`: APPROVED
+
+---
+
+# Part 2, 2026-12-26: supplier parts, sales, purchases and stock
+
+- Reviewed: commit `9aedee5` on `claude/project-thread-28sej1` against `origin/main` (`9b75539`).
+- Checks run by the reviewer, in a copy outside the repository: the full backend suite on a throwaway PostgreSQL 16 (2544 passed, 4 skipped), 468 frontend tests, type check and lint. Throwaway tests were added for the points below; those of the frontend use a mocked API, not a browser.
+
+## Verdict: APPROVED
+
+No Critical, High or Medium findings. Nothing found lets data cross a tenant, be written under another user, or be saved with a value the user did not enter. Four Low findings are open and do not block. G1 and G2 concern lost input and a save failure that is not shown, and are best fixed in this PR.
+
+## Findings
+
+### G1 (Low, open). A late answer in the supplier part dialog closes the next dialog
+
+`frontend/src/data/ItemParts.tsx:109-113` (`onSaved` always calls `setEditing(null)`).
+
+Reproduced: save part A with a slow answer, cancel and discard, open part B and type. When A's save succeeds, B's dialog closes and its text is lost without a question. This is the first review's F7 again: `useSaved` has the "still on screen" check, but the dialog does not use it.
+
+Related, `ItemParts.tsx:52-57`: the dialog is drawn inside the table. If the reload after one save fails while another dialog is open, that dialog and its text disappear (reproduced). An error banner is shown, but nothing says the text is gone.
+
+Fix: close only the dialog that made the save, and draw the dialog outside `table()` so a failed reload cannot remove it. Add a test for each.
+
+### G2 (Low, open). A failed save is not shown when the user has left the form
+
+`frontend/src/data/recordForm.ts:150-164`, used by every form of the data screens and by the part dialog.
+
+Reproduced: press Save on an item, open another page from the menu, and the save then fails with a 500. No banner and no message appear. A successful late save does show "saved", so only the failure is silent. This goes against rule 3 (loud failure). The code was already there in part 1 and the earlier passes missed it; this PR extends it to six more forms.
+
+Fix: when the form is no longer mounted, report the failure where the user is now, for example in the same area as the toasts, naming the record. New words need design copy in both languages. Add a test.
+
+### G3 (Low, open). A choice list can miss a row without saying so
+
+`frontend/src/api/query.ts:42-54` (`allPages`).
+
+The comment says a select never silently lacks rows. Reproduced on the function: with 201 rows, if one row leaves the filter between page 1 and page 2 (a colleague deactivates an item), the next row shifts to a page already read and is missing from the result. No wrong data is saved; the user cannot find an item that exists until the form is opened again.
+
+Fix: compare the number of rows collected with the latest `count`, and read again or fail when they differ.
+
+### G4 (Low, open). A supplier id in the URL is converted before the server sees it
+
+`frontend/src/data/PartsPage.tsx:27-29`.
+
+`Number(...)` turns `?supplier=1e1` into `supplier=10`. The list is filtered by supplier 10 while the filter box shows no choice. The comment above it says the server refuses such a value. The server only ever returns the caller's own tenant, so this is a misleading display, not an exposure.
+
+Fix: send the text as it is, as the item unit filter does.
+
+### G5 (Info). Test coverage and load
+
+- `test_overview_never_shows_another_tenants_count` stays green when the tenant filter is removed from the subquery, because the item id already separates the tenants. The change is caught by `test_no_unscoped_call_sites_outside_allowlist`. A test that forces a foreign item id in SQL, like the reviewer's below, would prove the filter directly.
+- Opening a form reads every item and supplier, 100 per request. For large catalogs this is many requests per form. A server-side search field would remove both this and G3.
+
+## Answers to the review questions
+
+**Tenant isolation of `stock-overview`: holds.** The generated SQL filters by tenant three times: on the items and in each of the two subqueries on stock counts. The reviewer forced a count of tenant B onto an item of tenant A by raw SQL; the overview of A still showed no count. The endpoint requires a role with view permission, refuses unknown parameters, and has no write method (405).
+
+**Harness: complete for this PR.** `history:stockoverview-list` is the only new route. It is registered as read-only with a reason and with stock counts included in the snapshot. The `received` filter only narrows an already scoped list, and `item_stock_unit` comes from the row's own item and is read-only.
+
+| Question | Result |
+|---|---|
+| Approve or delete | None. The screens only list, read, create and patch catalog and history records. No delete or approval call exists |
+| Decimal text | Holds. Quantities, costs and prices are checked as text, sent as typed, and never become a float in a request. Only ids and whole lead-time days become numbers. Totals use integer arithmetic and are display only |
+| Silent correction | None in saved data. Extra decimals are refused, a half-typed date is refused, and a supplier part that no longer matches the item is reported, not cleared. The URL case is G4 |
+| Loud failures | Failed loads show an error, never an empty list, and a missing count is shown as "no count", not zero. Exceptions: G2 and G3 |
+| Server text | Rendered as text only. No raw HTML, and record names are not interpreted as message patterns |
+| Roles | Hiding is cosmetic. Reads require the view permission and writes require `EDIT_DATA` on the server; the backend tests check every history route |
+| URL parameters | Tab, sort, status and page size are matched against fixed lists, ids must be plain positive integers, and other values are encoded and judged by the server. Tried with `constructor`, `toString`, `__proto__` and markup: no effect |
+
+**Session guards (F5 to F7).** `client.ts`, `auth.ts` and `AuthContext.tsx` are unchanged.
+- F5 holds: all new pages and the part dialog are inside the area keyed by user and tenant, so a user change drops them.
+- F6 holds: the message for a changed session is unchanged in the shared form code, which the dialog also uses.
+- F7 holds for every page form. The part dialog has the related gap described in G1, for the same user only.
+- When the session expires during a dialog save, the sign-in dialog opens on top and the typed text is kept (tested).
+
+**Dependencies:** none added.
+
+## Still open from part 1
+
+The owner's confirmation of the `fl_oz` words, now recorded as awaiting confirmation in `APPROVALS.md`.

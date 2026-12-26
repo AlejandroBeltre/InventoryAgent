@@ -18,6 +18,7 @@ import { partColumns, partName } from "./partColumns";
 import { PartFields, usePartForm } from "./PartForm";
 import { RecordFormBody, useLeave } from "./RecordScreen";
 import { useLoad } from "./useLoad";
+import { useOnScreen } from "./useOnScreen";
 import { usePartButtons } from "./usePartButtons";
 
 interface ItemPartsProps {
@@ -55,7 +56,7 @@ export function ItemParts({ item, units }: ItemPartsProps): React.JSX.Element {
     if (data === null) {
       return <LoadingState />;
     }
-    const [parts, suppliers] = data;
+    const [parts] = data;
     const edit = t("common.edit");
     return (
       <>
@@ -99,20 +100,6 @@ export function ItemParts({ item, units }: ItemPartsProps): React.JSX.Element {
             </button>
           </div>
         ) : null}
-        {editing === null ? null : (
-          <PartDialog
-            part={editing === "new" ? null : editing}
-            item={item}
-            suppliers={suppliers}
-            units={units}
-            onClose={() => { setEditing(null); }}
-            onSaved={() => {
-              setEditing(null);
-              toast("common.saved");
-              reload();
-            }}
-          />
-        )}
       </>
     );
   };
@@ -122,6 +109,20 @@ export function ItemParts({ item, units }: ItemPartsProps): React.JSX.Element {
       <h2 id="parts-title">{t("items.parts_title")}</h2>
       {feedback}
       {table()}
+      {/* Not part of the table: a table that fails to reload must not take the open form away. */}
+      {editing === null || data === null ? null : (
+        <PartDialog
+          part={editing === "new" ? null : editing}
+          item={item}
+          suppliers={data[1]}
+          units={units}
+          onClose={() => { setEditing(null); }}
+          onSaved={() => {
+            toast("common.saved");
+            reload();
+          }}
+        />
+      )}
     </section>
   );
 }
@@ -132,12 +133,24 @@ interface PartDialogProps {
   suppliers: NamedChoice[];
   units: Unit[];
   onClose: () => void;
+  /** Also when the dialog is gone by then. */
   onSaved: () => void;
 }
 
 function PartDialog({ part, item, suppliers, units, onClose, onSaved }: PartDialogProps): React.JSX.Element {
   const { t } = useTranslation();
-  const form = usePartForm({ part, item, idPrefix: "part", onSaved });
+  const onScreen = useOnScreen();
+  const form = usePartForm({
+    part,
+    item,
+    idPrefix: "part",
+    onSaved: () => {
+      onSaved();
+      if (onScreen.current) {
+        onClose(); // a late answer must not close the dialog opened after this one (S2-08 review G1)
+      }
+    },
+  });
   const { leave, question } = useLeave(form, onClose);
   const options = withCurrent(suppliers, part === null ? null : { id: part.supplier, name: part.supplier_name });
   return (
