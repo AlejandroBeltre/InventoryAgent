@@ -44,7 +44,7 @@ export function apiError(status: number, code: string, detail = "server text", e
 
 /**
  * Replace global fetch with a router. Keys are "METHOD /path". A handler may be an array: calls
- * are answered in order and the last one repeats. An unrouted call fails the test loudly.
+ * are answered in order and the last one repeats. A key without a query also answers calls that have one. An unrouted call fails the test loudly.
  */
 export function installFetch(routes: Record<string, Handler | Handler[]>): { calls: RecordedCall[]; count: (key: string) => number } {
   const calls: RecordedCall[] = [];
@@ -62,12 +62,13 @@ export function installFetch(routes: Record<string, Handler | Handler[]>): { cal
       credentials: init?.credentials,
     };
     calls.push(call);
-    const route = routes[key];
+    const routeKey = key in routes ? key : key.replace(/\?.*$/, "");
+    const route = routes[routeKey];
     if (route === undefined) {
       throw new Error(`Unrouted fetch in test: ${key}`);
     }
-    const index = used.get(key) ?? 0;
-    used.set(key, index + 1);
+    const index = used.get(routeKey) ?? 0;
+    used.set(routeKey, index + 1);
     const handler = Array.isArray(route) ? (route[Math.min(index, route.length - 1)] as Handler) : route;
     return handler(call);
   });

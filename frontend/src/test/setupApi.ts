@@ -6,6 +6,9 @@ export function signedInRoutes(me: CurrentUser = user()): Record<string, Handler
   return {
     "POST /api/auth/token/refresh/": () => json(200, tokenBody("boot-access", me)),
     "GET /api/auth/me/": () => json(200, me),
+    // The landing page is Items: an empty catalog unless the test says otherwise.
+    "GET /api/items/": () => json(200, { count: 0, next: null, previous: null, results: [] }),
+    "GET /api/units/": () => json(200, { results: [] }),
   };
 }
 

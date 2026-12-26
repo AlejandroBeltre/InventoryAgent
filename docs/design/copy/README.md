@@ -26,6 +26,10 @@ Units: removed `field.uom`, `field.pack_size`, `hint.pack_size`; added `field.st
 
 Decimals: the quantity hints take `{decimals}`; `field.on_hand` and `field.delta` now say quantity, not units; added `hint.quantity_reads_as`, `val.decimal_format`, `val.max_decimals`, `val.max_quantity`, `import.decimal_note`, `import.row.decimal_format`, `import.row.max_decimals`, `import.row.positive_number`, `import.row.max_quantity`. `val.integer`, `val.min_integer` and `import.row.not_integer` remain for lead time. S2-26: new area `team.*`; `mfa.link_*`, `mfa.replace_*`, `mfa.back_to_signin`, `security.replace_lost`, `security.required_reason.admin_reset`, `security.required_reason.role_admin`, `nav.group_admin`, `nav.team`, and `err.*` for the new codes; `security.replace_body` rewritten. "One-time link" ("enlace de un solo uso") is always the administrator's link; "setup link" stays the otpauth link. In Spanish the reset effects say "esta persona", because "su" could mean the administrator.
 
+## Revision 5 changes (unit codes, 2026-12-26)
+
+The `unit.<code>` keys now use the API's codes (`backend/catalog/units.py`): `unit`, `dozen`, `bag`, `sack`, `box`, `bottle`, `can`, `pack`, `bar`, `jar`, `ml`, `l` instead of the design's own (`unidad`, `docena`, `bolsa`, ...). The approved words did not change. Added `unit.fl_oz` and `unit.fl_oz.abbr`, a unit the API has and the design missed; the words are the ones the API already uses.
+
 ## What is not here
 
 - Import template column headers (CSV/Excel). The backend (S2-05) owns them in Spanish and English; see api-needs.md N5.
