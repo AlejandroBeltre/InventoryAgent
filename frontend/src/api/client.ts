@@ -7,10 +7,12 @@
 //   `credentials: "include"` and the required header `X-Auth-Refresh: 1` on refresh;
 // * refresh is single-flight: concurrent 401s in one tab share one promise, and tabs
 //   share a Web Lock, so the rotating cookie is never replayed (F3);
+// * a refresh that returns another user than the one on screen is discarded, so no request ever
+//   goes out under a different name than the page shows (F7);
 // * a request is retried once after a successful refresh, never more;
 // * nothing here logs. Tokens never reach console, storage or URLs.
 
-import { ApiError, NetworkError, SESSION_ENDING_CODES, isApiError, parseRetryAfter } from "./errors";
+import { ApiError, IDENTITY_CHANGED, NetworkError, SESSION_ENDING_CODES, isApiError, parseRetryAfter } from "./errors";
 import { announce, startCrossTab, type CrossTabSignal, type SessionEndReason } from "./crossTab";
 import {
   clearAccessSession,
@@ -19,7 +21,7 @@ import {
   isAccessExpired,
   setAccessToken,
 } from "./tokenStore";
-import type { TokenResponse } from "./types";
+import type { CurrentUser, TokenResponse } from "./types";
 
 const env = import.meta.env as Record<string, string | undefined>;
 export const API_BASE_URL: string = (env["VITE_API_BASE_URL"] ?? "").replace(/\/+$/, "");
@@ -35,8 +37,10 @@ export interface ClientHooks {
   onSessionLost: (code: string) => void;
   /** Another tab sent a signal (hint only: the tab must check for itself, never adopt anything). */
   onRemoteSignal: (signal: CrossTabSignal) => void;
-  /** This tab completed a refresh: verify that the identity behind the cookie is still ours. */
+  /** This tab completed a refresh: reload the user (role, tenant) the page shows. */
   onRefreshed: () => void;
+  /** The cookie now belongs to someone else (S2-07 review F7). No token was kept: reload the app. */
+  onIdentityChanged: () => void;
   /** A data call answered 403 no_active_tenant. */
   onNoActiveTenant: () => void;
   /** true after any answer, false after a network failure. */
@@ -48,14 +52,22 @@ const defaultHooks: ClientHooks = {
   onSessionLost: () => undefined,
   onRemoteSignal: () => undefined,
   onRefreshed: () => undefined,
+  onIdentityChanged: () => undefined,
   onNoActiveTenant: () => undefined,
   onConnectivity: () => undefined,
 };
 
 let hooks: ClientHooks = defaultHooks;
-let quietDepth = 0;
-/** Bumped whenever this tab ends its session, so a refresh that was already in flight cannot put a token back (F4). */
-let generation = 0;
+/**
+ * Counts the sessions of this tab: raised by every sign-in, logout and loss, never by a refresh.
+ * Work that started in one session must not send, store or show anything in the next (S2-08 review).
+ */
+let epoch = 0;
+let signIns = 0;
+/** The user this session acts for. Kept while the session-expired dialog waits for the same user. */
+let owner: number | null = null;
+/** A dead session found by a quiet call. The first ordinary call that meets it reports it. */
+let unreportedLoss: string | null = null;
 /** A refresh that does not answer in this time is abandoned so it cannot hold the cross-tab lock (F3). */
 export const REFRESH_TIMEOUT_MS = 15_000;
 let inflight: Promise<void> | null = null;
@@ -74,26 +86,52 @@ export function configureClient(next: ClientHooks): () => void {
   };
 }
 
-function reportSessionLost(code: string): void {
-  generation += 1;
+function nextEpoch(): void {
+  epoch += 1;
+  inflight = null; // a refresh of the previous session must not answer for the next one
+  unreportedLoss = null;
+}
+
+export function sessionEpoch(): number {
+  return epoch;
+}
+
+/** How many times this tab signed someone in: tells a slow boot that it came too late. */
+export function signInCount(): number {
+  return signIns;
+}
+
+/** The error for work left over from an earlier session. */
+export function sessionChanged(): ApiError {
+  return new ApiError({ status: 401, code: IDENTITY_CHANGED, detail: "" });
+}
+
+/** A completed sign-in: from here on every request acts for `response.user`. */
+export function startSession(response: TokenResponse & { user: CurrentUser }): void {
+  nextEpoch();
+  signIns += 1;
+  owner = response.user.id;
+  setAccessToken(response.access_token, response.expires_in);
+}
+
+function sessionDied(code: string): void {
+  nextEpoch();
   clearAccessSession();
-  if (quietDepth === 0) {
-    announce({ kind: "session_ended", reason: "lost" });
-    hooks.onSessionLost(code);
-  }
+  unreportedLoss = code;
 }
 
 /**
- * Run `fn` quietly: a dead session found inside it neither opens the session-expired dialog nor
- * is announced to other tabs. Used for logout (a dead session is fine), the boot refresh of a tab
- * that never held a session (F4), and checks triggered by another tab's signal (no ping-pong).
+ * Open the session-expired dialog and tell the other tabs, once per loss. Quiet calls leave that
+ * to their caller: logout (a dead session is fine), the boot refresh of a tab that never held a
+ * session (F4), and checks triggered by another tab's signal (no ping-pong). Quiet belongs to the
+ * call, so a save that runs at the same time is still loud.
  */
-export async function withSessionLostSuppressed<T>(fn: () => Promise<T>): Promise<T> {
-  quietDepth += 1;
-  try {
-    return await fn();
-  } finally {
-    quietDepth -= 1;
+function reportLoss(quiet: boolean): void {
+  if (!quiet && unreportedLoss !== null) {
+    const code = unreportedLoss;
+    unreportedLoss = null;
+    announce({ kind: "session_ended", reason: "lost" });
+    hooks.onSessionLost(code);
   }
 }
 
@@ -173,8 +211,7 @@ async function withRefreshLock<T>(fn: () => Promise<T>): Promise<T> {
   return locks.request(LOCK_NAME, fn);
 }
 
-async function performRefresh(): Promise<void> {
-  const startedIn = generation;
+async function performRefresh(startedIn: number, quiet: boolean): Promise<void> {
   const response = await fetchNetwork(
     url(REFRESH_PATH),
     {
@@ -189,10 +226,14 @@ async function performRefresh(): Promise<void> {
     REFRESH_TIMEOUT_MS,
   );
   const body = await readBody(response);
+  if (epoch !== startedIn) {
+    // Logged out, or someone signed in, while this refresh was on the wire: its answer is void.
+    throw sessionChanged();
+  }
   if (!response.ok) {
     const error = toApiError(response, body);
     if (response.status === 401) {
-      reportSessionLost(error.code);
+      sessionDied(error.code);
     }
     throw error;
   }
@@ -200,13 +241,22 @@ async function performRefresh(): Promise<void> {
   if (typeof token.access_token !== "string" || typeof token.expires_in !== "number") {
     throw new ApiError({ status: response.status, code: "unexpected_response", detail: "", body });
   }
-  if (generation !== startedIn) {
-    // The user logged out (or the session ended) while this refresh was on the wire: do not put a token back.
-    throw new ApiError({ status: 401, code: "token_expired", detail: "", body });
+  // F7: check who the new token acts for BEFORE storing it and before any waiting request goes on.
+  // Another tab may have signed in as someone else, and a save must never run under that name.
+  const user = token.user?.id;
+  if (owner !== null && user === undefined) {
+    throw new ApiError({ status: response.status, code: "unexpected_response", detail: "", body });
   }
+  if (owner !== null && user !== owner) {
+    nextEpoch();
+    clearAccessSession();
+    hooks.onIdentityChanged();
+    throw sessionChanged();
+  }
+  owner = user ?? null;
   setAccessToken(token.access_token, token.expires_in);
   announce({ kind: "refreshed" });
-  if (quietDepth === 0) {
+  if (!quiet) {
     hooks.onRefreshed();
   }
 }
@@ -216,16 +266,26 @@ async function performRefresh(): Promise<void> {
  * Concurrent callers in this tab share one promise; other tabs are held back by the Web Lock
  * and, once they get it, reuse the token that the first tab already stored and broadcast.
  */
-export function refreshAccessToken(staleToken: string | null): Promise<void> {
-  if (inflight !== null) {
-    return inflight;
+export async function refreshAccessToken(staleToken: string | null, { quiet = false }: { quiet?: boolean } = {}): Promise<void> {
+  try {
+    await (inflight ?? startRefresh(staleToken, quiet));
+  } catch (error) {
+    reportLoss(quiet);
+    throw error;
   }
+}
+
+function startRefresh(staleToken: string | null, quiet: boolean): Promise<void> {
+  const startedIn = epoch;
   const run = withRefreshLock(async () => {
+    if (epoch !== startedIn) {
+      throw sessionChanged(); // the session changed while this tab waited for the lock
+    }
     const current = getAccessSession();
     if (current !== null && current.token !== staleToken && !isAccessExpired()) {
-      return; // someone (this tab earlier, or another tab) already refreshed
+      return; // this tab already refreshed
     }
-    await performRefresh();
+    await performRefresh(startedIn, quiet);
   }).finally(() => {
     if (inflight === run) {
       inflight = null;
@@ -242,6 +302,8 @@ export interface RequestOptions {
   body?: unknown;
   /** Send the access token and refresh once on 401. Default true. Login and reset set false. */
   auth?: boolean;
+  /** Do not open the session-expired dialog or tell other tabs when the session is dead. */
+  quiet?: boolean;
   signal?: AbortSignal;
 }
 
@@ -283,9 +345,19 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (!auth) {
     return finish<T>(await fetchNetwork(url(path), buildInit(options, null)));
   }
+  const quiet = options.quiet ?? false;
+  const startedIn = epoch;
+  // Before every send: the token in the store must still belong to the session this call began in.
+  const sameSession = (): void => {
+    if (epoch !== startedIn) {
+      reportLoss(quiet);
+      throw sessionChanged();
+    }
+  };
   // F9: an expired (or missing) access token is refreshed BEFORE the call, logout included.
   if (isAccessExpired()) {
-    await refreshAccessToken(getAccessToken());
+    await refreshAccessToken(getAccessToken(), { quiet });
+    sameSession();
   }
   const usedToken = getAccessToken();
   const first = await fetchNetwork(url(path), buildInit(options, usedToken));
@@ -294,11 +366,15 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   }
   // The server refused the token (revoked, rotated by another tab, clock skew): refresh and
   // retry exactly once.
-  await refreshAccessToken(usedToken);
+  sameSession();
+  await refreshAccessToken(usedToken, { quiet });
+  sameSession();
   const second = await fetchNetwork(url(path), buildInit(options, getAccessToken()));
   if (second.status === 401) {
     const error = toApiError(second, await readBody(second));
-    reportSessionLost(SESSION_ENDING_CODES.has(error.code) ? error.code : "token_expired");
+    sameSession();
+    sessionDied(SESSION_ENDING_CODES.has(error.code) ? error.code : "token_expired");
+    reportLoss(quiet);
     throw error;
   }
   return finish<T>(second);
@@ -309,18 +385,26 @@ export function endsSession(error: unknown): boolean {
   return isApiError(error) && error.status === 401 && SESSION_ENDING_CODES.has(error.code);
 }
 
-/** Forget the access token and tell the other tabs (logout path). */
-export function endSessionLocally(reason: SessionEndReason): void {
-  generation += 1;
+/** Another tab logged out: forget the token and whose it was. */
+export function forgetSession(): void {
+  nextEpoch();
+  owner = null;
   clearAccessSession();
+}
+
+/** Forget the session and tell the other tabs (logout path). */
+export function endSessionLocally(reason: SessionEndReason): void {
+  forgetSession();
   announce({ kind: "session_ended", reason });
 }
 
 /** Test seam: forget module state between tests. */
 export function resetClientForTests(): void {
   inflight = null;
-  quietDepth = 0;
-  generation = 0;
+  epoch = 0;
+  signIns = 0;
+  owner = null;
+  unreportedLoss = null;
   hooks = defaultHooks;
   clearAccessSession();
 }

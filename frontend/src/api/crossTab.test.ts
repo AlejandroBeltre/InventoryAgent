@@ -19,6 +19,7 @@ describe.skipIf(!available)("cross-tab channel carries signals only (review F1)"
       onSessionLost: () => undefined,
       onRemoteSignal: (signal) => signals.push(signal),
       onRefreshed: () => undefined,
+        onIdentityChanged: () => undefined,
       onNoActiveTenant: () => undefined,
       onConnectivity: () => undefined,
     };

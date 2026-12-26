@@ -38,6 +38,7 @@ export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
   refresh_token_missing: "err.token_expired",
   mfa_required_relogin: "err.token_expired",
   not_authenticated: "err.token_expired",
+  identity_changed: "err.token_expired",
   no_active_tenant: "err.no_active_tenant",
   forbidden: "err.forbidden",
   permission_denied: "err.forbidden",
