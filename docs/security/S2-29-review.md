@@ -61,3 +61,33 @@ Fix: normalise to 3 decimals when the instance is prepared, or refresh before th
 - Dependencies and secrets: none added.
 
 Out of scope, handled by other threads: `docs/design`, frontend copy, `docs/backlog.csv`, the workbook. The 3-decimal limit is the coordinator's default and the owner can still change it.
+
+---
+
+# Re-review at head 9fc754d (fixes in 57b4453, then a merge of origin/main), 2026-12-26
+
+## Verdict: APPROVED, on condition that the full CI run on this head is green. F1 and F2 are closed. No blocking finding remains.
+
+Checked by reading only, like the first review: I ran no test, migration or linter. The coordinator reports, and I did not verify: a full PostgreSQL 16 run on an intermediate version with 2,453 passed and 2 failed, both then fixed; 322 passed in the affected files; 205 passed in `test_decimal_quantities.py` on the final code; green CI on 19ff935; CI on 9fc754d still running. No complete green run exists yet for the final code, hence the condition. The merge after 57b4453 changed only files under `docs/`.
+
+## First-review findings
+- **F1, closed.** `F()` arithmetic, a bare `F()` and a bare `Value` are refused with TypeError on update, save and bulk_update, and `Value` on insert. In Django 5.2.20 the UPDATE and INSERT compilers both pass the resolved expression to `get_db_prep_save`, so both are covered. The `Value`s in the shape allowed for `bulk_update` carry the QuantityField and are resolved for saving, so each is still checked. Tests cover these paths, and plain-value `bulk_update` with good and bad values. The docstring states the raw SQL limit. R1 is a narrow leftover.
+- **F2, closed.** The guard locks all listed tables in ACCESS EXCLUSIVE mode before the first count, and the atomic migration holds the locks until the ALTER commits. Table names are quoted. The test proves the locks are taken; that they come before the count is confirmed by reading, not by the test.
+- **F3, closed.** "This migration was not reversed" is accurate. It does not tell the operator that history 0002 may already be reversed; put that in the rollback runbook.
+- **F4, closed for this task; the rest may wait for S2-05.** The defaults now have the stored scale, with a test. Leaving other non-DRF writes is acceptable: the values are exact, only the text form differs, and the only production caller of `create_record` today is the API serializer. I agree with not using `pre_save` or widening the account gate's allowlist. Condition for S2-05: bring each quantity to 3 decimals before `create_record` (after refusing over-scale values, never by rounding), or refresh the row before the snapshot, and test that "2.5" in a file is audited as "2.500".
+- **F5, carried to S2-05.** The import must apply the plain-decimal grammar itself.
+- The missing API case for a delta below the range was added.
+
+## New findings, neither blocking
+### R1, Low: a hand-written Cast can still round
+`backend/catalog/quantities.py:53-54`
+The allowed shape does not check what a `Cast` casts to. `Cast(Value(Decimal("2.5"), output_field=QuantityField()), output_field=IntegerField())` is accepted and PostgreSQL rounds it. It has to be written on purpose; `bulk_update` never builds it and no code does.
+Fix: accept a `Cast` only when its own output field is a QuantityField, and add this case to the refusal test.
+
+### R2, Low: `get_placeholder` is redundant and slows bulk inserts
+`backend/catalog/quantities.py:92` and `99-103`
+The two comments say an UPDATE expression reaches the field only through `get_placeholder`. In the installed Django 5.2.20, `SQLUpdateCompiler.as_sql` calls `get_db_prep_save` first, for expressions too, so that check already refuses them. Defining `get_placeholder` also makes Django's PostgreSQL insert compiler skip its UNNEST form for multi-row inserts, which `bulk_create` in S2-05 would use. This is performance, not safety.
+Fix: remove `get_placeholder`, correct the comment and keep the tests, which must still pass. Do it here or in S2-05.
+
+## Owner decisions
+The coordinator reports that the owner approved the designs in PR 40, shown with 3 decimals and with fractions for every unit. I did not verify that: PR 40 is not in this branch, and `docs/design/open-questions.md` Q19 here still says precision and fractions are undecided. This does not affect the verdict. The owner's own approval should be the record, and Q19 should be updated by its owning thread.
