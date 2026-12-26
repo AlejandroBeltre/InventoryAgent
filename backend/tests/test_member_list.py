@@ -167,7 +167,9 @@ def test_a_live_link_shows_its_expiry_and_never_the_link(world: World) -> None:
     with tenant_context(world.a.tenant):
         link = MfaEnrolmentLink.objects.get(user=approver)
     response = client.get(URL)
-    assert _expiry(_by_email(client)[approver.email]) == link.expires_at
+    rows = _by_email(client)
+    assert _expiry(rows.pop(approver.email)) == link.expires_at
+    assert [r["link_expires_at"] for r in rows.values()] == [None] * len(rows)
     assert token not in response.content.decode()
     assert link.token_hash not in response.content.decode()
 
@@ -200,6 +202,16 @@ def test_an_old_link_beside_a_live_one_gives_one_row_with_the_live_expiry(world:
     with tenant_context(world.a.tenant):
         live = MfaEnrolmentLink.objects.live(timezone.now()).get(user=approver)
     assert [_expiry(r) for r in rows] == [live.expires_at]
+
+
+def test_a_link_issued_by_a_previous_tenant_is_not_shown(world: World) -> None:
+    user = world.a.users["approver"]
+    link_token(user)
+    with service_writes(), tenant_context(world.a.tenant):
+        Membership.objects.filter(user=user).delete()
+    member(user, world.b.tenant, "approver")
+    rows = _by_email(World.client_for(world.b.users["admin"]))
+    assert rows[user.email]["link_expires_at"] is None
 
 
 # ---- search, filters, order, pages ---------------------------------------------------------------
