@@ -43,7 +43,10 @@ MFA_CHALLENGE = (
 REVOKED_BY_ENROLMENT = "mfa_enrolled"  # revoked_reason written when enrolment ends other logins
 REVOKED_BY_REPLACEMENT = "mfa_replaced"  # S2-26: a new authenticator ended the other logins
 REVOKED_BY_RESET = "mfa_reset"  # S2-26: an administrator reset the user's MFA
-_ENDED_BY_MFA = frozenset({REVOKED_BY_ENROLMENT, REVOKED_BY_REPLACEMENT, REVOKED_BY_RESET})
+REVOKED_BY_ROLE = "mfa_role_granted"  # S2-26: the new role needs MFA and the user has none
+_ENDED_BY_MFA = frozenset(
+    {REVOKED_BY_ENROLMENT, REVOKED_BY_REPLACEMENT, REVOKED_BY_RESET, REVOKED_BY_ROLE}
+)
 _PURGE_BATCH = 100
 _PURGE_AFTER = timedelta(days=1)
 
