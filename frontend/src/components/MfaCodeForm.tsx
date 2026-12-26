@@ -96,7 +96,14 @@ export function MfaCodeForm({
           <button type="submit" className="btn btn-primary" aria-disabled={busy || blocked ? true : undefined}>
             {t("mfa.verify")}
           </button>
-          <button type="button" className="link-btn" onClick={onBack}>
+          <button type="button" className="link-btn"
+            aria-disabled={busy ? true : undefined}
+            onClick={() => {
+              if (!busy) {
+                onBack(); // a correct code being checked signs the member in: going back cannot stop it
+              }
+            }}
+          >
             {t("auth.back_to_login")}
           </button>
         </div>

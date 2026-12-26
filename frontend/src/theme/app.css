@@ -217,3 +217,19 @@ form > .hint { margin-bottom: var(--sp-4); }
 .notes { margin-bottom: var(--sp-4); }
 .below { margin-top: var(--sp-6); }
 .sku { white-space: nowrap; }
+
+/* two-step verification (login-mfa.html, security.html) */
+.digits { display: flex; gap: var(--sp-2); justify-content: center; margin: var(--sp-4) 0; }
+.digit { flex: 0 1 44px; width: 44px; min-width: 0; padding: 0; text-align: center; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }
+.codes { list-style: none; padding: 0; margin: var(--sp-3) 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-2); }
+.codes li { font-family: var(--font-mono); font-size: var(--fs-md); padding: var(--sp-2) var(--sp-3); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: var(--radius-md); text-align: center; letter-spacing: 0.04em; }
+.qr { display: block; margin: var(--sp-3) auto; background: #FFFFFF; padding: 8px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); }
+.secret { font-family: var(--font-mono); font-size: var(--fs-lg); letter-spacing: 0.08em; overflow-wrap: anywhere; }
+.otpauth { word-break: break-all; }
+details summary { cursor: pointer; padding: var(--sp-2) 0; font-weight: 600; }
+.authcard.wide { max-width: 560px; }
+.center { text-align: center; }
+@media print { .topbar, .sidebar, .actions, .skip { display: none !important; } }
+.codesform { margin-top: var(--sp-4); }
+.centerpage { grid-template-columns: minmax(0, 1fr); } /* a long error code or six boxes never widen a phone screen */
+.centerpage .code { overflow-wrap: anywhere; }
