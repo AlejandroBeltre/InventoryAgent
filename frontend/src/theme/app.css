@@ -214,3 +214,6 @@ h1:focus { outline: none; }
 .empty .actions { justify-content: center; }
 form > .hint { margin-bottom: var(--sp-4); }
 .tablewrap { position: relative; } /* keeps visually hidden text inside the scroll area, so a narrow page does not scroll sideways */
+.notes { margin-bottom: var(--sp-4); }
+.below { margin-top: var(--sp-6); }
+.sku { white-space: nowrap; }

@@ -18,7 +18,7 @@ export function SupplierItems({ supplier }: { supplier: number }): React.JSX.Ele
   );
   const columns = useMemo(() => partColumns(t, language, ["item_link", "moq", "pack", "lead_time", "unit_cost", "status"]), [t, language]);
   return (
-    <section aria-labelledby="supplier-items-title">
+    <section className="below" aria-labelledby="supplier-items-title">
       <h2 id="supplier-items-title">{t("suppliers.parts_title")}</h2>
       {error !== null ? (
         <LoadFailedBanner error={error} onRetry={reload} />
