@@ -1,6 +1,6 @@
 # Frontend
 
-React, TypeScript and Vite. Spanish and English through react-i18next. The app shell, i18n and authentication screens are S2-07; items and suppliers are the first part of S2-08. Supplier parts, sales, purchases and stock (S2-08) and the import wizard (S2-09) are not here yet; their routes show a placeholder.
+React, TypeScript and Vite. Spanish and English through react-i18next. The app shell, i18n and authentication screens are S2-07; items and suppliers are the first part of S2-08; signing in from a one-time link, Account security and replacing the authenticator are S2-33. Supplier parts, sales, purchases and stock (S2-08) and the import wizard (S2-09) are not here yet; their routes show a placeholder.
 
 ## Run it
 
@@ -21,6 +21,8 @@ Commands: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 - **Tokens.** The access token lives in memory (`src/api/tokenStore.ts`). It is never in localStorage, sessionStorage, a cookie, the URL or the console. The refresh token is an HttpOnly cookie the code cannot read; it is sent only to `POST /api/auth/token/refresh/` (with `credentials: "include"` and `X-Auth-Refresh: 1`) and, by its cookie path, to logout.
 - **Refresh.** Single-flight in a tab (one shared promise) and across tabs (Web Locks, `navigator.locks`; a `BroadcastChannel` carries signals only, never a token). Where Web Locks is missing the fallback is single-flight inside one tab only; two tabs could then refresh at the same moment and the server would end the session as a reuse. Every supported current browser has both APIs. A request is retried once after a successful refresh. Logout refreshes first when the access token has expired.
 - **Identity.** A refresh answers with the user the new token acts for. If that is not the user on screen (another tab signed in as someone else), the token is dropped, no waiting request is retried and the app reloads (S2-07 review F7).
+- **One-time links (S2-33).** `src/mfa/linkToken.ts` must stay the first import of `main.tsx`: it takes the token of `/mfa-setup#token=...` into memory and removes it from the address bar before any other script runs. The token, setup key, recovery codes and passwords are never stored, logged or put in a URL.
+- **Step-up.** `src/components/StepUpDialog.tsx` asks for a fresh code: open it before a sensitive action, or when the API answers `step_up_required`, and repeat the action in `onVerified`.
 - **API types.** `src/api/schema.d.ts` is generated from `backend/openapi.yaml`: run `npm run generate:api` after a backend change and commit the result. `src/api/schema.test.ts` fails when it is stale. `src/api/types.ts` only names those types; never write a shape by hand.
 - **Data screens.** `src/data/ListScreen.tsx` (search, filters, order and page in the URL) and `src/data/RecordScreen.tsx` with `recordForm.ts` (validation, server messages word for word, unsaved changes) are shared; a new entity adds its columns, fields and rules. An edit sends only the changed fields.
 - **No hardcoded strings.** The local ESLint rule `local/no-literal-jsx` (`eslint-rules/`) fails on JSX text and on `aria-label`, `title`, `placeholder`, `alt` literals. `src/lint.test.ts` proves it fails.

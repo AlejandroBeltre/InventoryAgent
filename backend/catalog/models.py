@@ -3,6 +3,9 @@
 All models are tenant-owned. Money is single-currency in the MVP (multi-currency is
 phase 2), so there is deliberately no currency field. Every rule is enforced twice:
 validators (full_clean paths) and DB CheckConstraints (every other write path).
+
+Items, suppliers and supplier parts are soft-deletable by support only (tenants/soft_delete.py);
+locations are not, because every tenant needs its default one.
 """
 
 from __future__ import annotations
@@ -14,6 +17,7 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from tenants.models import TenantOwnedModel
+from tenants.soft_delete import LIVE, SoftDeletableModel
 
 from .quantities import positive_quantity, positive_quantity_check
 from .units import ALL_CODES, NET_CONTENT_CODES, PACKAGING_CODES, choices_of
@@ -43,7 +47,7 @@ class Location(TenantOwnedModel):
         return self.code
 
 
-class Item(TenantOwnedModel):
+class Item(SoftDeletableModel):
     """A stock-keeping unit.
 
     Three separate unit concepts (see catalog/units.py): `stock_unit` is how stock is counted and
@@ -68,9 +72,15 @@ class Item(TenantOwnedModel):
     )
     is_active = models.BooleanField(default=True)
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
-            models.UniqueConstraint(fields=["tenant", "sku"], name="uniq_item_tenant_sku"),
+            models.UniqueConstraint(
+                fields=["tenant", "sku"],
+                condition=LIVE,
+                name="uniq_item_tenant_sku",
+                violation_error_code="unique",
+                violation_error_message=_("An item with this SKU already exists."),
+            ),
             models.CheckConstraint(
                 condition=models.Q(stock_unit__in=ALL_CODES), name="item_stock_unit_valid"
             ),
@@ -106,20 +116,26 @@ class Item(TenantOwnedModel):
         return self.sku
 
 
-class Supplier(TenantOwnedModel):
+class Supplier(SoftDeletableModel):
     name = models.CharField(max_length=200)
     is_active = models.BooleanField(default=True)
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
-            models.UniqueConstraint(fields=["tenant", "name"], name="uniq_supplier_tenant_name"),
+            models.UniqueConstraint(
+                fields=["tenant", "name"],
+                condition=LIVE,
+                name="uniq_supplier_tenant_name",
+                violation_error_code="unique",
+                violation_error_message=_("A supplier with this name already exists."),
+            ),
         ]
 
     def __str__(self) -> str:
         return self.name
 
 
-class SupplierPart(TenantOwnedModel):
+class SupplierPart(SoftDeletableModel):
     """What a supplier sells for an item: MOQ, pack, lead time and unit cost.
 
     `moq` and `pack_size` count STOCK UNITS of the item; `pack_unit` says what the supplier packs
@@ -138,10 +154,14 @@ class SupplierPart(TenantOwnedModel):
     )
     is_active = models.BooleanField(default=True)
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
             models.UniqueConstraint(
-                fields=["tenant", "supplier", "item"], name="uniq_supplierpart_tenant_supplier_item"
+                fields=["tenant", "supplier", "item"],
+                condition=LIVE,
+                name="uniq_supplierpart_tenant_supplier_item",
+                violation_error_code="unique",
+                violation_error_message=_("This supplier already has a part for this item."),
             ),
             models.CheckConstraint(
                 condition=positive_quantity_check("moq"), name="supplierpart_moq_positive"

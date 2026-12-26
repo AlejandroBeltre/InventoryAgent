@@ -1,8 +1,8 @@
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { apiError, installFetch, json, tokenBody } from "../test/fetchMock";
+import { apiError, installFetch, json, mfaStatus, tokenBody } from "../test/fetchMock";
 import { copy, renderApp } from "../test/render";
 import { anonymousRoutes, signedInRoutes } from "../test/setupApi";
 
@@ -147,13 +147,26 @@ describe("change password", () => {
     expect(screen.getByLabelText(/^Current password/)).toHaveAttribute("aria-invalid", "true");
   });
 
-  test("step_up_required (no screen designed) shows the server message and the code", async () => {
-    installFetch({ ...signedInRoutes(), "POST /api/auth/password/change/": () => apiError(403, "step_up_required", "Confirm your identity with a verification code to continue.", { max_age_minutes: 5 }) });
+  test("step_up_required asks for a code, then sends the same form again", async () => {
+    const { calls } = installFetch({
+      ...signedInRoutes(),
+      "GET /api/auth/mfa/status/": () => json(200, mfaStatus()),
+      "POST /api/auth/mfa/step-up/": () => json(200, { status: "verified", max_age_minutes: 5 }),
+      "POST /api/auth/password/change/": [
+        () => apiError(403, "step_up_required", "x", { max_age_minutes: 5 }),
+        () => json(200, tokenBody("after-change")),
+      ],
+    });
     await renderApp({ route: "/change-password" });
-    await fill(userEvent.setup());
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Confirm your identity with a verification code to continue.");
-    expect(alert).toHaveTextContent("Error code: step_up_required");
+    const u = userEvent.setup();
+    await fill(u);
+    const dialog = await screen.findByRole("alertdialog", { name: copy("en", "stepup.title") });
+    await u.type(within(dialog).getByLabelText(/^Code/), "123456");
+    await u.click(within(dialog).getByRole("button", { name: copy("en", "stepup.submit") }));
+    expect(await screen.findByText(copy("en", "pw.done"))).toBeInTheDocument();
+    const sent = calls.filter((c) => c.path === "/api/auth/password/change/").map((c) => c.body);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
   });
 
   test("password_unchanged has no copy yet: server message and code", async () => {

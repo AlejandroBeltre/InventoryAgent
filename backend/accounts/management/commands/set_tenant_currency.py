@@ -17,7 +17,8 @@ from accounts.services import set_tenant_currency
 class Command(BaseCommand):
     help = (
         "Set the currency shown beside every cost and price of a tenant: DOP, USD or EUR. "
-        "Amounts are never converted: the first choice also names the amounts already stored. Refuses to change a currency that is already set unless "
+        "Amounts are never converted: the first choice also names the amounts already stored. "
+        "Refuses to change a currency that is already set unless "
         "--replace is given. Audited without an actor (system action)."
     )
 

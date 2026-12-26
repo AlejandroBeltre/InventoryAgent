@@ -106,6 +106,9 @@ FILE_ALLOWLIST = {
     "audit/models.py",  # append-only guards on its own model
     "audit/services.py",  # generic snapshot and actor check on the user model
     "manage.py",  # Django entry point
+    # S2-22: introspects only the client-record models of its own closed RECORD_MODELS list
+    # (usage check, parent check, event names); pinned by tests/test_soft_delete.py.
+    "support/services.py",
     # S2-18: only parses args and calls accounts.services.bootstrap_first_admin; pinned by
     # tests/test_bootstrap_command.py (imports, calls, no model access).
     "accounts/management/commands/bootstrap_membership.py",
