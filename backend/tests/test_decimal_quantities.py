@@ -308,7 +308,9 @@ def test_the_migration_keeps_integers_and_refuses_a_lossy_reverse(
         MigrationExecutor(connection).migrate(list(targets))
 
     old = (("history", "0001_initial"), ("catalog", "0004_units_net_content_pack_unit"))
-    new = (("catalog", "0005_decimal_quantities"), ("history", "0002_decimal_quantities"))
+    # The latest migrations: the models used below need every later column (S2-22 deleted_at).
+    graph = MigrationExecutor(connection).loader.graph
+    new = (*graph.leaf_nodes("catalog"), *graph.leaf_nodes("history"))
     tenant = Tenant.objects.create(name="Mig", slug="mig")
     with tenant_context(tenant):
         item = Item.objects.create(sku="M", name="m", stock_unit="kg")
@@ -323,6 +325,7 @@ def test_the_migration_keeps_integers_and_refuses_a_lossy_reverse(
     def refused(match: str) -> None:
         with pytest.raises(RuntimeError, match=match):
             migrate(*old)
+        migrate(*new)  # later migrations were reversed before the refusal
 
     try:
         with tenant_context(tenant):

@@ -302,6 +302,8 @@ export interface RequestOptions {
   body?: unknown;
   /** Send the access token and refresh once on 401. Default true. Login and reset set false. */
   auth?: boolean;
+  /** Send this credential instead of the access token (an MFA challenge). Never refreshed or retried. */
+  bearer?: string;
   /** Do not open the session-expired dialog or tell other tabs when the session is dead. */
   quiet?: boolean;
   signal?: AbortSignal;
@@ -342,6 +344,9 @@ async function finish<T>(response: Response): Promise<T> {
 
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const auth = options.auth ?? true;
+  if (options.bearer !== undefined) {
+    return finish<T>(await fetchNetwork(url(path), buildInit(options, options.bearer)));
+  }
   if (!auth) {
     return finish<T>(await fetchNetwork(url(path), buildInit(options, null)));
   }

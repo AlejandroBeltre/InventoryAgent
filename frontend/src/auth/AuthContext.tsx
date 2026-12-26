@@ -6,6 +6,7 @@ export const SIGNAL_DEBOUNCE_MS = 300;
 import { useTranslation } from "react-i18next";
 
 import * as authApi from "../api/auth";
+import { confirmEnrolment, type EnrolmentAuth } from "../api/mfa";
 import { configureClient, endsSession, forgetSession, refreshAccessToken, signInCount } from "../api/client";
 import type { CrossTabSignal } from "../api/crossTab";
 import { clearAccessSession, getAccessToken } from "../api/tokenStore";
@@ -82,6 +83,8 @@ export interface AuthContextValue {
   state: AuthState;
   login: (email: string, password: string) => Promise<authApi.LoginOutcome>;
   completeMfa: (challenge: string, code: string) => Promise<authApi.LoginOutcome>;
+  /** Confirm an MFA setup and answer with the recovery codes. Completes a stopped login. */
+  completeEnrolment: (auth: EnrolmentAuth, code: string) => Promise<string[]>;
   logout: () => Promise<void>;
   changePassword: (request: PasswordChangeRequest) => Promise<void>;
   reloadUser: () => Promise<void>;
@@ -262,6 +265,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }): React
       state,
       login: async (email, password) => applyOutcome(await authApi.login(email, password)),
       completeMfa: async (challenge, code) => applyOutcome(await authApi.verifyMfa(challenge, code)),
+      completeEnrolment: async (auth, code) => {
+        const done = await confirmEnrolment(auth, code);
+        if (done.user !== null) {
+          dispatch({ type: "signed_in", user: done.user });
+        }
+        return done.recoveryCodes;
+      },
       logout: async () => {
         try {
           await authApi.logoutRequest();

@@ -28,6 +28,11 @@ export type LoginRequest = Schemas["LoginRequest"];
 export type PasswordChangeRequest = Schemas["PasswordChangeRequest"];
 export type PasswordResetConfirmRequest = Schemas["PasswordResetConfirmRequest"];
 export type MfaVerifyRequest = Schemas["MfaVerifyRequest"];
+export type MfaStatus = Schemas["MfaStatus"];
+export type MfaEnrolBeginRequest = Schemas["MfaEnrolBeginRequest"];
+/** A setup or a replacement waiting for a code from the new authenticator. */
+export type MfaPending = Schemas["MfaEnrolBeginResponse"];
+export type MfaEnrolConfirmResponse = Schemas["MfaEnrolConfirmResponse"];
 
 // The schema marks response fields with a model default as optional because the request may leave
 // them out. The serializers always send every field, so a row read from the API has all of them.

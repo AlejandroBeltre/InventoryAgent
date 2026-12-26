@@ -43,17 +43,37 @@ export function Dialog({ titleId, initialFocusId, sticky, alert, onClose, childr
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once on open
   }, []);
 
+  const requestClose = (): void => {
+    if (sticky !== true) {
+      onClose?.();
+    }
+  };
+
   return (
     <dialog
       ref={ref}
       aria-labelledby={titleId}
       role={sticky === true || alert === true ? "alertdialog" : undefined}
-      onCancel={(event) => {
-        if (sticky === true) {
+      // Only the owner closes the dialog, by unmounting it, so state and DOM agree. Chromium honours
+      // preventDefault on `cancel` once and closes on the next Esc, so the key is handled first.
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
           event.preventDefault();
-        } else {
-          event.preventDefault(); // the owner closes it by unmounting, so state and DOM agree
-          onClose?.();
+          requestClose();
+        }
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (event.target === event.currentTarget) {
+          requestClose();
+        }
+      }}
+      onClose={(event) => {
+        // Closed by the browser anyway (a back gesture, Esc with the focus outside): show it again and ask.
+        const dialog = event.currentTarget;
+        if (event.target === dialog && !dialog.open && typeof dialog.showModal === "function") {
+          dialog.showModal();
+          requestClose();
         }
       }}
     >
