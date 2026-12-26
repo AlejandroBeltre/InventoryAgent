@@ -48,9 +48,13 @@ BIDI_CONTROLS = frozenset(
 )
 # Characters that show nothing (R-V4, S2-03 review): two different SKUs would look the same.
 # Unicode format characters (Cf: zero-width space and joiners, BOM, soft hyphen), line and
-# paragraph separators, and the letters and symbols that are drawn blank.
+# paragraph separators, variation selectors, and the letters and symbols that are drawn blank.
 INVISIBLE_CATEGORIES = frozenset({"Cf", "Zl", "Zp"})
-BLANK_CHARACTERS = frozenset("\u034f\u115f\u1160\u2800\u3164\uffa0")
+BLANK_CHARACTERS = frozenset("\u034f\u115f\u1160\u2800\u3164\uffa0") | {
+    chr(code)
+    for block in (range(0x180B, 0x1810), range(0xFE00, 0xFE10), range(0xE0100, 0xE01F0))
+    for code in block
+}
 MAX_DECIMAL_DIGITS = 40
 
 
