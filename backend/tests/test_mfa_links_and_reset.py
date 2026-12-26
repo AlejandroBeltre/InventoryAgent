@@ -202,12 +202,14 @@ def test_a_secret_started_without_a_link_cannot_be_confirmed_after_a_promotion(
             membership_id=_membership_id(world.a, "viewer"),
             role="approver",
         )
-    for client in (session, _challenge(viewer)):  # the old session, and a new login
-        response = mfa_post(client, "mfa-enroll-confirm", {"code": code_for(secret)})
-        assert response.status_code == 403
-        assert response.json()["code"] == "mfa_enrolment_link_required"
-        begin = mfa_post(client, "mfa-enroll-begin", {"password": PASSWORD})
-        assert begin.json()["code"] == "mfa_enrolment_link_required"
+    old = mfa_post(session, "mfa-enroll-confirm", {"code": code_for(secret)})
+    assert old.status_code == 401  # the promotion ended the old session (re-review R1)
+    client = _challenge(viewer)
+    response = mfa_post(client, "mfa-enroll-confirm", {"code": code_for(secret)})
+    assert response.status_code == 403
+    assert response.json()["code"] == "mfa_enrolment_link_required"
+    begin = mfa_post(client, "mfa-enroll-begin", {"password": PASSWORD})
+    assert begin.json()["code"] == "mfa_enrolment_link_required"
     assert not mfa.is_enabled(viewer)
 
 
@@ -482,15 +484,24 @@ def test_a_promotion_removes_mfa_set_up_with_the_password_alone(
     assert refused.json()["code"] == "mfa_enrolment_link_required"
 
 
-def test_a_setup_begun_before_a_promotion_cannot_be_confirmed_after_it(world: World) -> None:
+def test_a_promotion_keeps_the_sessions_of_a_member_with_trusted_mfa(world: World) -> None:
     buyer = world.a.users["buyer"]
+    _enrol_with_link(buyer)
     client = World.client_for(buyer)
-    secret = mfa_post(client, "mfa-enroll-begin", {"password": PASSWORD}).json()["secret"]
     _promote(world, "buyer", "approver")
-    refused = mfa_post(client, "mfa-enroll-confirm", {"code": code_for(secret)})
-    assert refused.status_code == 403
-    assert refused.json()["code"] == "mfa_enrolment_link_required"
-    assert not mfa.is_enabled(buyer)
+    assert client.get(reverse("accounts:me")).json()["role"] == "approver"
+
+
+def test_a_password_change_does_not_renew_a_session_that_now_needs_mfa(world: World) -> None:
+    """Re-review R1."""
+    buyer = world.a.users["buyer"]
+    client = bearer(login(buyer.email).json()["access_token"])
+    with tenant_context(world.a.tenant):
+        services.set_require_mfa_for_all(actor=world.a.users["admin"], value=True)
+    body = {"current_password": PASSWORD, "new_password": NEW_PASSWORD}
+    refused = mfa_post(client, "password-change", body)
+    assert refused.status_code == 401 and refused.json()["code"] == "mfa_required_relogin"
+    assert User.objects.get(pk=buyer.pk).check_password(PASSWORD)
 
 
 def test_a_link_can_be_used_where_mfa_is_optional(world: World) -> None:

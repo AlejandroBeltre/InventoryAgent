@@ -24,7 +24,7 @@
         check: function (v, s) { var p = D.parts.filter(function (x) { return String(x.id) === s; })[0]; return p && (String(p.itemId) !== String(v.item) || String(p.supplierId) !== String(v.supplier)) ? ['val.part_mismatch'] : null; } },
       { name: 'ordered', label: 'field.ordered_date', type: 'date', req: true, disabled: d },
       { name: 'received', label: 'field.received_date', type: 'date', hint: 'hint.received_date', disabled: d, check: function (v, s) { return v.ordered && s < v.ordered ? ['val.received_before_ordered'] : null; } },
-      { name: 'qty', label: 'field.quantity', type: 'int', req: true, min: 1, hint: 'hint.quantity', disabled: d },
+      { name: 'qty', label: 'field.quantity', type: 'qty', req: true, positive: true, unitOf: function (v) { return v.item; }, hint: 'hint.quantity', disabled: d },
       { name: 'cost', label: 'field.unit_cost', type: 'decimal', req: true, min: 0, hint: 'hint.unit_cost', disabled: d }
     ];
   }
