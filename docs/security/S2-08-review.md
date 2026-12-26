@@ -167,3 +167,22 @@ By reading: if A's save succeeds after A logged out and B signed in, the save is
 ## Not verified
 
 The races were tested with a mocked API only, not in a browser with real cookies and Web Locks. Playwright coverage remains on the S2-07 list of later tasks.
+
+---
+
+# Third pass, 2026-12-26
+
+- Reviewed: the diff of commit `5c1d031` only.
+- Checks run by the reviewer, in a copy outside the repository: 402 frontend tests pass, type check and lint pass. Each of the seven guards was removed one at a time; exactly one test failed each time (`src/api`, `src/auth` and `src/data` tests).
+
+| Finding | Status | Evidence |
+|---|---|---|
+| F5 page kept after a user change | Fixed | `routes.tsx:50-52` keys the data area by user id and tenant id, so lists, forms and toasts are dropped. The test uses two tenants. Signing in again as the same user keeps the key, so an unsaved form survives |
+| F6 guards without a test | Fixed | All five now have a test, including the sign-in check in `boot` |
+| F7 late save moves the next user's page | Fixed | `useSaved` navigates only while the form is mounted. The "saved" message still shows if the same user moved to another page |
+
+No new findings. `/change-password` is outside the keyed area. It shows no tenant data, and the server checks the current password of the user whose token is sent, so no change is required.
+
+Still open, not blocking: the owner's approval of the new `fl_oz` copy (first review, F4), and browser coverage of the races, which remain tested with a mocked API only.
+
+## Final verdict for `5c1d031`: APPROVED
