@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import date, timedelta
 from typing import Any
 
-from accounts import mfa_views
+from accounts import mfa, mfa_views
 from accounts import views as auth_views
 from accounts.models import Membership, MfaEnrolmentLink, User
 from catalog import views as catalog_views
@@ -23,6 +23,7 @@ from tenants.models import Tenant
 from core.health import health
 from core.schema_view import ApiSchemaView
 from tests.membership_helpers import member
+from tests.mfa_helpers import enable_mfa
 
 from .registry import Allowlist, Endpoint, Registry
 from .world import PASSWORD
@@ -606,6 +607,11 @@ _ACTION_ONLY = (
 
 
 def _seed_member(tenant: Tenant) -> Membership:
+    # These actions need an administrator with MFA; without it every attempt would stop at the
+    # step-up check, before the membership is looked up, and prove nothing about tenants.
+    for admin in Membership.objects.filter(role="admin", is_active=True):
+        if not mfa.is_enabled(admin.user):
+            enable_mfa(admin.user)
     user = User.objects.create_user(f"secret-{tenant.slug}-{_fresh()}@example.com", PASSWORD)
     return member(user, tenant, "buyer")
 

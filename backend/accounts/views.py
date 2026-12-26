@@ -468,6 +468,17 @@ class PasswordChangeView(TenantAPIView):
         if problems:
             return password_invalid(problems)
         with transaction.atomic():
+            # S2-26 review F4: an administrator's reset (or an enrolment) may have ended this
+            # login since the checks above; it must not come back with fresh tokens.
+            locked = locking.lock_user(user.pk)
+            jti = cast(jwt.Claims, request.auth).jti
+            if locked is None or not tokens.is_live_login(locked, jti):
+                return error_response(
+                    "token_invalid",
+                    _("The access token is not valid."),
+                    status.HTTP_401_UNAUTHORIZED,
+                )
+            user = locked
             user.set_password(new_password)
             user.save(update_fields=["password"])
             tokens.invalidate_all_tokens(user, "password_changed")

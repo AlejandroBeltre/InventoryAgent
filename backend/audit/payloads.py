@@ -59,11 +59,12 @@ PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     "auth.password_reset_rejected": frozenset({"reason"}),
     # S2-02 MFA. Fixed vocabularies and counts only: never a secret, code or hash.
     # `purpose`: verify | enroll. `method`: totp | recovery. `reason`: invalid_code |
-    # code_reused | invalid_password | invalid_link. `codes_issued` / `remaining` / `count`:
-    # integers.
+    # code_reused | invalid_password | invalid_link | link_required. `codes_issued` /
+    # `remaining` / `count`: integers.
     "mfa.challenge_issued": frozenset({"purpose"}),
     "mfa.enroll_started": frozenset(),
-    "mfa.enroll_confirmed": frozenset({"codes_issued"}),
+    # `with_link` (S2-26): an administrator's one-time link was used.
+    "mfa.enroll_confirmed": frozenset({"codes_issued", "with_link"}),
     "mfa.enroll_failed": frozenset({"reason"}),
     "mfa.verify_succeeded": frozenset({"method"}),
     "mfa.verify_failed": frozenset({"reason"}),
@@ -78,7 +79,9 @@ PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     "mfa.replace_started": frozenset(),
     "mfa.replaced": frozenset({"codes_issued"}),
     "mfa.replace_failed": frozenset({"reason"}),
-    "mfa.admin_reset": frozenset(),
+    # `reason`: requested | role_granted (a self-made setup, removed when its owner becomes an
+    # approver or administrator).
+    "mfa.admin_reset": frozenset({"reason"}),
     # An administrator gave a wrong password for a link or a reset; the target is the admin.
     "mfa.admin_action_refused": frozenset({"reason"}),
     "mfa.secrets_reencrypted": frozenset({"count"}),

@@ -236,7 +236,8 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
         assert seen.pop(name) == [TenantRequired, FreshMfa]
     # S2-26: administrator actions on a member (a role permission, which also needs a tenant).
     for name in ("members:mfa-enrolment-link", "members:mfa-reset"):
-        (permission,) = seen.pop(name)
+        permission, step_up = seen.pop(name)
+        assert step_up is FreshMfa
         assert issubclass(permission, HasAction) and permission.action is Action.MANAGE_USERS
     assert {k: v for k, v in seen.items()} == {k: [v] for k, v in expected.items()}
 

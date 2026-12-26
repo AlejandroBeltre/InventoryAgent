@@ -83,6 +83,7 @@ def test_no_listed_key_looks_like_a_secret_or_personal_data() -> None:
         "method",
         "remaining",
         "codes_issued",
+        "with_link",  # S2-26
         "count",
         "ip_prefix",
         "first_failed_at",

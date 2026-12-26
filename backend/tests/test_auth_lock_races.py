@@ -528,3 +528,74 @@ def test_admin_reset_or_new_link_versus_enrolment_confirm(transactional_audit_db
 
     for _ in range(10):
         once()
+
+
+@requires_postgres
+@pytest.mark.parametrize("kind", ["totp", "recovery"])
+def test_admin_reset_versus_step_up(
+    transactional_audit_db: None, code_checked: threading.Event, kind: str
+) -> None:
+    """S2-26 review F2: step-up locks the credential and then a token row; the reset locks tokens
+    and then the credential. Both take the user row first, so neither deadlocks."""
+
+    def once() -> None:
+        code_checked.clear()
+        admin, user = _user(), _user()
+        with tenant_context(_tenant[0]), service_writes():
+            Membership.objects.filter(user=admin).update(role="admin")
+            target = Membership.objects.get(user=user).pk
+        secret = enable_mfa(user)
+        code = mfa.regenerate_recovery_codes(user)[0] if kind == "recovery" else code_for(secret)
+        session = _session(user, proof=True)
+
+        def reset() -> Any:
+            assert code_checked.wait(10)
+            with tenant_context(_tenant[0]):
+                return services.reset_member_mfa(actor=admin, membership_id=target)
+
+        def step_up() -> Any:
+            return bearer(session.access).post(
+                reverse("accounts:mfa-step-up"), {"code": code}, format="json", REMOTE_ADDR=_ip()
+            )
+
+        results = _race(step_up, reset)
+        _no_raw_errors(results)
+        assert results[0].status_code == 200, results[0].json()
+        assert not MfaCredential.objects.filter(user=user).exists()
+        assert not RefreshTokenRecord.objects.filter(user=user, revoked_at__isnull=True).exists()
+
+    for _ in range(8):
+        once()
+
+
+@requires_postgres
+@pytest.mark.parametrize("first", ["promotion", "confirm"])
+def test_promotion_versus_a_self_made_enrolment(transactional_audit_db: None, first: str) -> None:
+    """S2-26 review F1: whichever commits first, no approver keeps MFA set up without a link."""
+
+    def once() -> None:
+        admin, user = _user(), _user()
+        with tenant_context(_tenant[0]), service_writes():
+            Membership.objects.filter(user=admin).update(role="admin")
+            target = Membership.objects.get(user=user).pk
+        code = code_for(mfa.begin_enrolment(user).secret)
+
+        def promote() -> Any:
+            time.sleep(0.02 if first == "confirm" else 0)
+            with tenant_context(_tenant[0]):
+                return services.change_role(actor=admin, membership_id=target, role="approver")
+
+        def confirm() -> Any:
+            time.sleep(0.02 if first == "promotion" else 0)
+            try:
+                return mfa.confirm_enrolment(user, code)
+            except mfa.MfaEnrolmentLinkRequired:
+                return None
+
+        _no_raw_errors(_race(promote, confirm))
+        with tenant_context(_tenant[0]):
+            assert Membership.objects.get(user=user).role == "approver"
+        assert not mfa.is_enabled(user)
+
+    for _ in range(8):
+        once()

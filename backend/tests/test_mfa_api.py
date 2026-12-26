@@ -423,7 +423,9 @@ def test_confirm_activates_mfa_and_shows_recovery_codes_once(world: World, clock
     status_ = client.get(reverse("accounts:mfa-status")).json()
     assert status_["enabled"] is True and status_["recovery_codes_remaining"] == 10
     assert status_["step_up"]["fresh"] is True  # proving the code just now counts as a proof
-    assert [e.payload for e in _events(world, "mfa.enroll_confirmed")] == [{"codes_issued": 10}]
+    assert [e.payload for e in _events(world, "mfa.enroll_confirmed")] == [
+        {"codes_issued": 10, "with_link": False}
+    ]
     clock.advance(30)
     assert login(buyer.email).json()["code"] == "mfa_required"
     assert all(len(code.replace("-", "")) == 16 for code in codes)
@@ -472,13 +474,14 @@ def test_confirm_without_begin_is_a_conflict(world: World) -> None:
 # ---- policy and forced enrolment -----------------------------
 
 
-def test_policy_is_the_approver_role_and_the_tenant_setting(world: World) -> None:
-    assert mfa.policy_for(world.a.users["approver"]) == mfa.Policy(True, "role")
-    for role in ("admin", "buyer", "viewer"):
+def test_policy_is_the_approver_and_admin_roles_and_the_tenant_setting(world: World) -> None:
+    assert mfa.policy_for(world.a.users["approver"]) == mfa.Policy(True, "role_approver")
+    assert mfa.policy_for(world.a.users["admin"]) == mfa.Policy(True, "role_admin")
+    for role in ("buyer", "viewer"):
         assert mfa.policy_for(world.a.users[role]) == mfa.Policy(False, None)
     with tenant_context(world.a.tenant):
         services.set_require_mfa_for_all(actor=world.a.users["admin"], value=True)
-    for role in ("admin", "buyer", "viewer"):
+    for role in ("buyer", "viewer"):
         assert mfa.policy_for(world.a.users[role]) == mfa.Policy(True, "tenant_setting")
     assert mfa.policy_for(world.a.users["approver"]).reason == "role"
     assert mfa.policy_for(world.b.users["buyer"]) == mfa.Policy(False, None)  # another tenant
@@ -492,7 +495,7 @@ def test_the_elevated_approver_is_required_too(world: World) -> None:
         services.set_can_approve_risky(
             actor=world.a.users["admin"], membership_id=membership.pk, value=True
         )
-    assert mfa.policy_for(approver) == mfa.Policy(True, "role")
+    assert mfa.policy_for(approver) == mfa.Policy(True, "role_approver")
 
 
 def test_policy_is_read_from_the_database_at_each_login(world: World) -> None:
@@ -530,7 +533,7 @@ def test_forced_enrolment_completes_the_login_and_returns_the_codes(
     me = session.get(reverse("accounts:me"))
     assert me.status_code == 200 and me.json()["role"] == "approver"
     status_ = session.get(reverse("accounts:mfa-status")).json()
-    assert status_["required"] is True and status_["required_reason"] == "role"
+    assert status_["required"] is True and status_["required_reason"] == "role_approver"
     assert status_["step_up"]["fresh"] is True
     assert len(_events(world, "auth.login_succeeded")) == 1
     assert refresh(done.cookies["refresh_token"].value).status_code == 200
@@ -715,7 +718,7 @@ def test_status_reports_policy_and_freshness(world: World) -> None:
         "enabled": False,
         "enrolment_pending": False,
         "required": True,
-        "required_reason": "role",
+        "required_reason": "role_approver",
         "recovery_codes_remaining": 0,
         "step_up": {"fresh": False, "max_age_minutes": 5},
     }
