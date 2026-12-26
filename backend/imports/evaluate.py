@@ -21,12 +21,11 @@ from tenants.models import TenantOwnedModel
 
 from .entities import COLUMNS, CellProblem, Column, header_keys, normal_header
 from .models import Entity
-from .readers import FileProblem, Row, Table, read_table
+from .readers import FileProblem, Row, Table, printable, read_table
 
 PROGRESS_EVERY = 1000  # rows
 QUERY_CHUNK = 1000  # values in one IN (...)
 MAX_LISTED = 10  # names or row numbers quoted in one message
-MAX_VALUE_CHARS = 300
 HISTORY_ENTITIES = (Entity.SALES, Entity.PURCHASES, Entity.STOCK)
 
 
@@ -87,14 +86,6 @@ def _items_by_sku(wanted: set[str]) -> dict[str, Any]:
 
 def _suppliers_by_name(wanted: set[str]) -> dict[str, Any]:
     return {s.name: s for chunk in _chunks(wanted) for s in Supplier.objects.filter(name__in=chunk)}
-
-
-def printable(text: str) -> str:
-    """A cell value as an error report shows it: control characters escaped, long text cut."""
-    shown = "".join(
-        ch if ch.isprintable() else f"\\u{ord(ch):04x}" for ch in text[:MAX_VALUE_CHARS]
-    )
-    return shown + "…" if len(text) > MAX_VALUE_CHARS else shown
 
 
 class _Evaluator:

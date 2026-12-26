@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import zipfile
 from datetime import timedelta
 from typing import Any
@@ -59,7 +60,41 @@ def rezip(content: bytes, part: str, change: Any) -> bytes:
 
 
 SHEET = "xl/worksheets/sheet1.xml"
-BOOK = xlsx_bytes([SALES, good("sales")])
+STRINGS = "xl/sharedStrings.xml"
+MAIN = b"http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+
+
+def as_excel(content: bytes) -> bytes:
+    """The workbook with its texts in the shared strings part, as Excel saves it. openpyxl writes
+    them into the cells."""
+    strings: list[bytes] = []
+
+    def share(data: bytes) -> bytes:
+        def link(found: re.Match[bytes]) -> bytes:
+            strings.append(found[1])
+            return b't="s"><v>%d</v>' % (len(strings) - 1)
+
+        return re.sub(rb't="inlineStr"><is>(.*?)</is>', link, data)
+
+    def declare(data: bytes) -> bytes:
+        kind = b"application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"
+        part = b'<Override PartName="/%s" ContentType="%s"/>' % (STRINGS.encode(), kind)
+        return data.replace(b"</Types>", part + b"</Types>")
+
+    out = io.BytesIO(rezip(rezip(content, SHEET, share), "[Content_Types].xml", declare))
+    with zipfile.ZipFile(out, "a") as archive:
+        items = b"".join(b"<si>%s</si>" % item for item in strings)
+        archive.writestr(STRINGS, b'<sst xmlns="%s">%s</sst>' % (MAIN, items))
+    return out.getvalue()
+
+
+BOOK = as_excel(xlsx_bytes([SALES, good("sales")]))
+
+
+def test_a_workbook_with_shared_strings_imports(world: World) -> None:
+    seed_catalog(world.a.tenant)
+    job = checked(client(world.a), "sales", BOOK, "a.xlsx")
+    assert (job["status"], job["valid_rows"], job["invalid_rows"]) == ("ready", 1, 0)
 
 
 @pytest.mark.parametrize(
@@ -163,7 +198,7 @@ def test_too_many_zip_entries(world: World) -> None:
 
 def test_a_row_with_too_many_cells(world: World) -> None:
     def widen(data: bytes) -> bytes:
-        return data.replace(b"</row>", b"<c/>" * readers.MAX_ROW_NODES + b"</row>", 1)
+        return data.replace(b"</row>", b"<c/>" * readers.MAX_ITEM_NODES + b"</row>", 1)
 
     assert failure(world, rezip(BOOK, SHEET, widen), "a.xlsx")["code"] == "too_complex"
 
@@ -182,6 +217,155 @@ def test_a_cell_in_the_last_column_does_not_blow_up_the_rows(world: World) -> No
 
     job = checked(client(world.a), "sales", rezip(BOOK, SHEET, far), "a.xlsx")
     assert (job["status"], job["valid_rows"]) == ("ready", 1)
+
+
+def test_a_namespace_cannot_switch_the_limits_off(world: World) -> None:
+    """expat with a space as separator refused this file at its root, openpyxl did not."""
+
+    def attack(data: bytes) -> bytes:
+        data = data.replace(b"<worksheet ", b'<worksheet xmlns:x="a b" ', 1)
+        return data.replace(b"</row>", b"<c/>" * readers.MAX_ITEM_NODES + b"</row>", 1)
+
+    assert failure(world, rezip(BOOK, SHEET, attack), "a.xlsx")["code"] == "too_complex"
+
+
+def test_a_part_read_as_a_whole_has_the_small_limit_whatever_its_root(world: World) -> None:
+    styles = b"<sst>" + b"<xf/>" * readers.MAX_PART_NODES + b"</sst>"
+    bomb = rezip(BOOK, "xl/styles.xml", lambda _: styles)
+    assert failure(world, bomb, "a.xlsx")["code"] == "too_complex"
+
+
+def test_the_strings_part_reused_as_styles_is_scanned_again(world: World) -> None:
+    strings = b"<sst>" + b"<xf/>" * readers.MAX_PART_NODES + b"</sst>"
+    bomb = rezip(BOOK, "xl/styles.xml", lambda _: strings)
+    bomb = rezip(
+        bomb,
+        "[Content_Types].xml",
+        lambda data: data.replace(b"/xl/sharedStrings.xml", b"/xl/styles.xml"),
+    )
+    assert failure(world, bomb, "a.xlsx")["code"] == "too_complex"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"<si>" + b"<r><t/></r>" * readers.MAX_ITEM_NODES + b"</si>",
+        b"<si>" + b"<si/>" * readers.MAX_ITEM_NODES + b"</si>",  # nested ones do not reset it
+        b"<x>" * (readers.MAX_DEPTH + 1) + b"</x>" * (readers.MAX_DEPTH + 1),
+    ],
+)
+def test_one_huge_string_or_a_deep_tree(world: World, body: bytes) -> None:
+    root = b'<sst xmlns="%s">' % MAIN
+    assert (
+        failure(world, rezip(BOOK, STRINGS, lambda _: root + body + b"</sst>"), "a.xlsx")["code"]
+        == "too_complex"
+    )
+
+
+def _sheet_list(count: int, target: str) -> bytes:
+    """A workbook that lists `count` more sheets."""
+
+    def names(data: bytes) -> bytes:
+        more = "".join(
+            f'<sheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+            f' name="s{n}" sheetId="{n + 100}" r:id="x{n}"/>'
+            for n in range(count)
+        )
+        return data.replace(b"</sheets>", more.encode() + b"</sheets>")
+
+    def links(data: bytes) -> bytes:
+        kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet"
+        more = "".join(
+            f'<Relationship Id="x{n}" Type="{kind}" Target="{target}"/>' for n in range(count)
+        )
+        return data.replace(b"</Relationships>", more.encode() + b"</Relationships>")
+
+    return rezip(rezip(BOOK, "xl/workbook.xml", names), "xl/_rels/workbook.xml.rels", links)
+
+
+def test_the_sheets_are_limited_and_a_part_is_read_once(world: World) -> None:
+    many = _sheet_list(readers.MAX_SHEETS, "/xl/worksheets/none.xml")
+    assert failure(world, many, "a.xlsx")["code"] == "too_complex"
+
+
+def test_two_sheets_cannot_share_a_part(world: World) -> None:
+    again = _sheet_list(1, "/xl/worksheets/sheet1.xml")
+    assert failure(world, again, "a.xlsx")["code"] == "unreadable"
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        csv_bytes([SALES, ["a"] * (readers.MAX_CSV_VALUES + 5)]),
+        csv_bytes([SALES, [*["a"] * 600, "\n", *["a"] * 600]]),  # one record on two lines
+    ],
+)
+def test_a_csv_record_with_too_many_values(world: World, content: bytes) -> None:
+    assert failure(world, content)["code"] == "too_complex"
+
+
+def test_a_header_with_too_many_columns(world: World) -> None:
+    header = [*SALES, *[f"x{n}" for n in range(readers.MAX_HEADERS)]]
+    for fmt, content in (("csv", csv_bytes([header])), ("xlsx", xlsx_bytes([header]))):
+        table = pytest.raises(
+            readers.FileProblem,
+            readers.read_table,
+            content,
+            fmt,
+            max_rows=10,
+            known=lambda text: text in SALES,
+        ).value
+        assert (table.code, table.params["columns"][0]) == ("unknown_columns", "x0")
+
+
+@pytest.mark.parametrize("fmt", ["csv", "xlsx"])
+def test_wide_rows_keep_only_what_the_rules_need(fmt: str) -> None:
+    rows = [SALES, *[["a"] * 900] * 50]
+    content = csv_bytes(rows) if fmt == "csv" else xlsx_bytes(rows)
+    table = readers.read_table(content, fmt, max_rows=100, known=lambda text: text in SALES)
+    assert {len(row.cells) for row in table.rows} == {len(SALES) + 1}
+
+
+def test_an_out_of_range_excel_date_is_not_written_to_the_log(
+    world: World, recwarn: pytest.WarningsRecorder, caplog: pytest.LogCaptureFixture
+) -> None:
+    import warnings
+    from datetime import datetime
+
+    warnings.simplefilter("always")
+    seed_catalog(world.a.tenant)
+    book = xlsx_bytes([SALES, [datetime(2026, 1, 2), "I-1", 1]])
+    book = rezip(book, SHEET, lambda data: data.replace(b"<v>46024</v>", b"<v>987654321</v>"))
+    job = checked(client(world.a), "sales", book, "a.xlsx")
+    assert (job["status"], job["invalid_rows"]) == ("ready", 1)
+    assert not [w for w in recwarn if "987654321" in str(w.message)]
+    assert "987654321" not in caplog.text
+
+
+def test_running_out_of_memory_is_not_blamed_on_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    def crash(*args: Any) -> None:
+        raise MemoryError
+
+    monkeypatch.setattr(readers, "apply_stylesheet", crash)
+    with pytest.raises(MemoryError):
+        readers.read_table(BOOK, "xlsx", max_rows=10, known=bool)
+
+
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (b"a_x005F_x000D_b", "a_x000D_b"),
+        (b"ax005F_b", "ax005F_b"),
+        (b"a_x000D_b", "a\rb"),
+        (b"a_x0000_b", "a\0b"),
+    ],
+)
+def test_excel_escapes_are_decoded_never_dropped(stored: bytes, expected: str) -> None:
+    inline = xlsx_bytes([["name"], ["MARK"]])
+    for book, part in ((inline, SHEET), (as_excel(inline), STRINGS)):
+        changed = rezip(book, part, lambda data: data.replace(b"MARK", stored))
+        table = readers.read_table(changed, "xlsx", max_rows=10, known=bool)
+        assert table.rows[0].cells[0].text == expected
 
 
 # ---- templates ----------------------------------------------------------------------------------
@@ -264,7 +448,21 @@ def test_the_error_report_is_localised_and_safe_to_open(world: World) -> None:
     assert rows[3][1] == "Cantidad" and rows[3][3]
 
 
-@pytest.mark.parametrize("text", ["=1", "+1", "-1+1", "@a", " =1", "\t=1"])
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("a;=cmd|x!A1;", "a;'=cmd|x!A1;"),
+        ('a;"=1"', 'a;"\'=1"'),
+        ("a, +1\t@b", "a, '+1\t'@b"),
+        ("=1;=1", "'=1;'=1"),
+        ("a-1;b=2", "a-1;b=2"),
+    ],
+)
+def test_formula_starts_after_a_list_separator_are_defused(text: str, shown: str) -> None:
+    assert spreadsheet_safe(text) == shown
+
+
+@pytest.mark.parametrize("text", ["=1", "+1", "-1+1", "@a", " =1"])
 def test_formula_starts_are_defused(text: str) -> None:
     assert spreadsheet_safe(text) == "'" + text
 

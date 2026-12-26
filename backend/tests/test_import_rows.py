@@ -209,6 +209,7 @@ def test_a_purchase_links_the_supplier_part_of_its_pair(world: World) -> None:
         ("items", "sku", "A\u200bB", "invisible_characters"),
         ("items", "sku", "A\u00adB", "invisible_characters"),
         ("items", "name", "A\u3164B", "invisible_characters"),
+        ("items", "sku", "AB\ufe0f", "invisible_characters"),
         ("items", "name", "A\u202eB", "control_characters"),
         ("items", "name", "A\nB", "control_characters"),
         ("items", "name", "x" * 201, "too_long"),
@@ -376,6 +377,19 @@ def test_excel_cells_that_cannot_be_taken_as_written(
     seed_catalog(world.a.tenant)
     job = excel(world, "sales", row)
     assert errors(world.a.tenant, job["id"]) == [(2, *expected)]
+
+
+@pytest.mark.parametrize(
+    ("number", "code"), [(1e30, "max_quantity"), (1e300, "max_quantity"), (7.5, "not_integer")]
+)
+def test_a_huge_or_broken_excel_integer_rejects_its_row(
+    world: World, number: float, code: str
+) -> None:
+    seed_catalog(world.a.tenant)
+    row: list[Any] = good("supplier_parts")
+    row[HEADERS["supplier_parts"].index("lead_time_days")] = number
+    job = excel(world, "supplier_parts", row)
+    assert errors(world.a.tenant, job["id"]) == [(2, "lead_time_days", code)]
 
 
 def test_a_sku_that_excel_formats_as_a_number_is_not_guessed(world: World) -> None:

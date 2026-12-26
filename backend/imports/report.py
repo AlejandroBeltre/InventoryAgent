@@ -21,8 +21,9 @@ def spreadsheet_safe(text: str) -> str:
     """A cell that begins like a formula gets a leading apostrophe, so that opening the report
     never runs what someone put in the uploaded file. Plain negative numbers stay as they are."""
     if text.lstrip().startswith(_FORMULA_STARTS) and not re.fullmatch(_PLAIN_NUMBER, text):
-        return "'" + text
-    return text
+        text = "'" + text
+    # Excel may split the file at ";" (the list separator in Spanish), whatever the quotes say.
+    return re.sub(r"([;,\t][\s\"']*)([=+\-@])", r"\1'\2", text)
 
 
 def error_report(job: ImportJob) -> bytes:

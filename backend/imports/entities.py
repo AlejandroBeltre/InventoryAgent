@@ -149,8 +149,11 @@ def _read_decimal(cell: Cell) -> str:
 def _read_integer(cell: Cell) -> int:
     if isinstance(cell.value, str) and re.fullmatch(_INTEGER, cell.value):
         return int(cell.value)
-    if isinstance(cell.value, Decimal) and cell.value.is_finite() and cell.value % 1 == 0:
-        return int(cell.value)
+    number = cell.value
+    if isinstance(number, Decimal) and number.is_finite():
+        whole = number.to_integral_value()  # exact for any size, unlike % 1
+        if number == whole:
+            return int(whole)
     raise CellProblem("not_integer")
 
 
