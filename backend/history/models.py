@@ -1,6 +1,7 @@
 """History: sales, purchases, stock counts, stock adjustments, stockout periods.
 
-FR-B2, FR-B4, FR-B5. All models are tenant-owned and every record carries a Location.
+FR-B2, FR-B4, FR-B5. All models are tenant-owned and every record carries a Location. All are
+soft-deletable, by support only (tenants/soft_delete.py).
 Every quantity is an exact decimal with at most 3 decimal places, whatever the item's stock unit
 (owner decision 2026-12-23; see catalog/quantities.py). Each rule is enforced twice: validators for
 full_clean paths and DB CheckConstraints for every other write path.
@@ -26,10 +27,11 @@ from catalog.quantities import (
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models
-from tenants.models import TenantOwnedModel
+from django.utils.translation import gettext_lazy as _
+from tenants.soft_delete import LIVE, SoftDeletableModel
 
 
-class Sale(TenantOwnedModel):
+class Sale(SoftDeletableModel):
     """Units of an item sold at a location on a date. Several rows per day are allowed."""
 
     date = models.DateField()
@@ -44,7 +46,7 @@ class Sale(TenantOwnedModel):
         decimal_places=4,
     )
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
             models.CheckConstraint(
                 condition=positive_quantity_check("quantity"), name="sale_quantity_positive"
@@ -60,7 +62,7 @@ class Sale(TenantOwnedModel):
         ordering = ["date", "id"]
 
 
-class Purchase(TenantOwnedModel):
+class Purchase(SoftDeletableModel):
     """A purchase line: ordered on one date, received (nullable until then) on another."""
 
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="purchases")
@@ -76,7 +78,7 @@ class Purchase(TenantOwnedModel):
         validators=[MinValueValidator(Decimal("0"))], max_digits=14, decimal_places=4
     )
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
             models.CheckConstraint(
                 condition=positive_quantity_check("quantity"), name="purchase_quantity_positive"
@@ -108,7 +110,7 @@ class Purchase(TenantOwnedModel):
             )
 
 
-class StockRecord(TenantOwnedModel):
+class StockRecord(SoftDeletableModel):
     """An observed on-hand level (a count) at a location as of a date. Never negative."""
 
     class Source(models.TextChoices):
@@ -122,11 +124,16 @@ class StockRecord(TenantOwnedModel):
     source = models.CharField(max_length=10, choices=Source.choices, default=Source.COUNT)
     is_stockout = models.BooleanField(default=False)
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "item", "location", "as_of_date"],
+                condition=LIVE,
                 name="uniq_stockrecord_tenant_item_location_date",
+                violation_error_code="unique",
+                violation_error_message=_(
+                    "A stock count for this item, location and date already exists."
+                ),
             ),
             models.CheckConstraint(
                 condition=models.Q(on_hand__gte=0, on_hand__lte=QUANTITY_MAX),
@@ -144,7 +151,7 @@ class StockRecord(TenantOwnedModel):
         ordering = ["as_of_date", "id"]
 
 
-class StockAdjustment(TenantOwnedModel):
+class StockAdjustment(SoftDeletableModel):
     """A signed change to stock (write-off, found stock, correction). Delta is never zero.
 
     Kept apart from StockRecord so a negative number can never be mistaken for an
@@ -167,7 +174,7 @@ class StockAdjustment(TenantOwnedModel):
     reason = models.CharField(max_length=12, choices=Reason.choices)
     note = models.CharField(max_length=500, blank=True)
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
             models.CheckConstraint(
                 condition=~models.Q(delta=0)
@@ -194,7 +201,7 @@ class StockAdjustment(TenantOwnedModel):
             )
 
 
-class StockoutPeriod(TenantOwnedModel):
+class StockoutPeriod(SoftDeletableModel):
     """An explicit stockout range, inclusive. end_date null means still out of stock."""
 
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="stockout_periods")
@@ -204,11 +211,16 @@ class StockoutPeriod(TenantOwnedModel):
     start_date = models.DateField()
     end_date = models.DateField(null=True, blank=True)
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(SoftDeletableModel.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "item", "location", "start_date"],
+                condition=LIVE,
                 name="uniq_stockoutperiod_tenant_item_location_start",
+                violation_error_code="unique",
+                violation_error_message=_(
+                    "A stockout period for this item, location and start date already exists."
+                ),
             ),
             models.CheckConstraint(
                 condition=models.Q(end_date__isnull=True)
