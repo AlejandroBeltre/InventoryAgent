@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "audit",
     "catalog",
     "history",
+    "support",
 ]
 
 MIDDLEWARE = [

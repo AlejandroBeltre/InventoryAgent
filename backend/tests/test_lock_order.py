@@ -108,6 +108,11 @@ ALLOWED_ROW_LOCKS = {
     # S2-21: a new or reactivated supplier part locks item, then supplier, FOR NO KEY UPDATE. A
     # part update already holds its own part row first, so the order is part, item, supplier.
     "catalog/services.py": 2,
+    # S2-22: the records support deletes or restores, one model, in pk order. FOR UPDATE on
+    # purpose: it must wait for (and block) the FOR KEY SHARE of a racing child insert. It then
+    # only reads children, inserts audit rows and, on a restore, takes KEY SHARE on the parents
+    # in the order part, item, supplier. See accounts/locking.py.
+    "support/services.py": 1,
 }
 _RAW_LOCK = re.compile(r"\bFOR\s+(NO\s+KEY\s+UPDATE|KEY\s+SHARE|UPDATE|SHARE)\b")
 
@@ -156,6 +161,7 @@ def test_no_select_related_or_of_on_a_locked_queryset_outside_the_allowlist() ->
                             "catalog/views.py",
                             "history/services.py",
                             "catalog/services.py",
+                            "support/services.py",
                         } and ast.unparse(kw.value) == ("('self',)"), (
                             f"{_rel(path)}:{node.lineno} locks joined tables"
                         )
