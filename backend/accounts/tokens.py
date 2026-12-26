@@ -41,6 +41,9 @@ MFA_CHALLENGE = (
     "mfa_challenge"  # S2-02: reaches only the MFA endpoints, never `authenticate_access`
 )
 REVOKED_BY_ENROLMENT = "mfa_enrolled"  # revoked_reason written when enrolment ends other logins
+REVOKED_BY_REPLACEMENT = "mfa_replaced"  # S2-26: a new authenticator ended the other logins
+REVOKED_BY_RESET = "mfa_reset"  # S2-26: an administrator reset the user's MFA
+_ENDED_BY_MFA = frozenset({REVOKED_BY_ENROLMENT, REVOKED_BY_REPLACEMENT, REVOKED_BY_RESET})
 _PURGE_BATCH = 100
 _PURGE_AFTER = timedelta(days=1)
 
@@ -325,11 +328,11 @@ def rotate_refresh(token: str) -> tuple[User, TokenPair]:
 
 
 def _ended_by_enrolment(record: RefreshTokenRecord) -> bool:
-    """True for a never-rotated token whose family was revoked by MFA enrolment."""
+    """True for a never-rotated token whose family an MFA change ended on purpose."""
     return (
         record.rotated_at is None
         and record.revoked_at is not None
-        and record.revoked_reason == REVOKED_BY_ENROLMENT
+        and record.revoked_reason in _ENDED_BY_MFA
     )
 
 

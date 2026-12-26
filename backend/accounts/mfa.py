@@ -21,6 +21,13 @@ Trust and flow, in one place:
 * STEP-UP: a successful code at /api/auth/mfa/step-up/ (or at login) stamps
   `RefreshTokenRecord.mfa_verified_at`. `has_fresh_mfa` reads the newest stamp of the current
   login family and requires an enabled credential, so a user without MFA can never satisfy it.
+* FIRST ENROLMENT (S2-26). Where policy requires MFA the password is not enough to enrol: the
+  user also needs the one-time link an administrator issued (accounts.enrolment_links). A user
+  who turns MFA on by choice, from a session, needs only the password again.
+* REPLACE (S2-26). `begin_replacement` stores a new secret beside the active one, which keeps
+  working until `confirm_replacement` proves the new authenticator and swaps them in one write.
+* ADMIN RESET (S2-26). `admin_reset` removes the credential and codes, ends every session and
+  sets `User.mfa_reset_pending`: MFA is then required, and enrolling again needs a link.
 * Every state change records its AuditEvent in the same transaction (accounts.audit_events);
   payloads hold ids and short fixed reasons, never a secret, code or hash.
 
@@ -47,7 +54,7 @@ from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from rest_framework.request import Request
 
-from . import locking, mfa_crypto, tokens, totp
+from . import enrolment_links, locking, mfa_crypto, tokens, totp
 from .audit_events import emit
 from .errors import AuthApiError
 from .models import MfaChallenge, MfaCredential, MfaRecoveryCode, RefreshTokenRecord, User
@@ -86,6 +93,18 @@ class MfaNoPendingEnrolment(MfaError):
     code = "mfa_no_pending_enrolment"
 
 
+class MfaNoPendingReplacement(MfaError):
+    code = "mfa_no_pending_replacement"
+
+
+class MfaEnrolmentLinkRequired(MfaError):
+    code = "mfa_enrolment_link_required"
+
+
+class MfaEnrolmentLinkInvalid(MfaError):
+    code = "mfa_enrolment_link_invalid"
+
+
 class MfaRequiredByPolicy(MfaError):
     code = "mfa_required_by_policy"
 
@@ -97,7 +116,7 @@ class MfaAccountUnavailable(MfaError):
 @dataclass(frozen=True)
 class Policy:
     required: bool
-    reason: str | None  # "role" | "tenant_setting" | None
+    reason: str | None  # "role" | "tenant_setting" | "admin_reset" | None
 
 
 @dataclass(frozen=True)
@@ -120,6 +139,8 @@ def policy_for(user: User) -> Policy:
         return Policy(True, "role")
     if membership.tenant.require_mfa_for_all:
         return Policy(True, "tenant_setting")
+    if user.mfa_reset_pending:
+        return Policy(True, "admin_reset")
     return Policy(False, None)
 
 
@@ -256,13 +277,24 @@ class Enrolment:
     uri: str  # otpauth:// provisioning URI (the frontend renders the QR code)
 
 
-def begin_enrolment(user: User) -> Enrolment:
-    """Create (or replace) the PENDING credential. Enables nothing, locks nobody out."""
+def begin_enrolment(user: User, link_token: str | None = None) -> Enrolment:
+    """Create (or replace) the PENDING credential. Enables nothing, locks nobody out.
+
+    Where policy requires MFA, `link_token` must be the user's live enrolment link; the pending
+    secret is tied to that link. A link that is given is always checked, never ignored.
+    """
     with transaction.atomic():
         locked = _lock_user(user)
         existing = MfaCredential.objects.select_for_update().filter(user_id=locked.pk).first()
         if existing is not None and existing.is_confirmed:
             raise MfaAlreadyEnabled("MFA is already enabled")
+        link_id: int | None = None
+        if link_token is not None:
+            link_id = enrolment_links.find_live(locked, link_token)
+            if link_id is None:
+                raise MfaEnrolmentLinkInvalid("the enrolment link is not live")
+        elif policy_for(locked).required:
+            raise MfaEnrolmentLinkRequired("this enrolment needs an enrolment link")
         secret = totp.generate_secret()
         key_id, sealed = mfa_crypto.seal(secret, locked.pk)
         if existing is None:
@@ -271,10 +303,15 @@ def begin_enrolment(user: User) -> Enrolment:
                 key_id=key_id,
                 secret_encrypted=sealed,
                 created_at=_now(),
+                enrolment_link_id=link_id,
             )
         else:
             MfaCredential.objects.filter(pk=existing.pk).update(
-                key_id=key_id, secret_encrypted=sealed, created_at=_now(), last_used_step=None
+                key_id=key_id,
+                secret_encrypted=sealed,
+                created_at=_now(),
+                last_used_step=None,
+                enrolment_link_id=link_id,
             )
         emit("mfa.enroll_started", user=locked, actor=locked)
     return Enrolment(secret, totp.provisioning_uri(secret, locked.email, settings.MFA_ISSUER))
@@ -289,6 +326,9 @@ def confirm_enrolment(
     `within`, when given, is called inside the same transaction after the credential
     is activated (the forced-enrolment login uses it to consume the challenge and issue tokens,
     so either everything happens or nothing does).
+
+    The policy is read again here: a secret that was made pending without a link (before the
+    user became an approver, say) cannot be confirmed once a link is needed.
     """
     with transaction.atomic():
         locked = _lock_user(user)
@@ -308,6 +348,15 @@ def confirm_enrolment(
         MfaCredential.objects.filter(pk=credential.pk).update(
             confirmed_at=_now(), last_used_step=step
         )
+        if credential.enrolment_link_id is not None:
+            if not enrolment_links.spend(locked, credential.enrolment_link_id):
+                raise MfaEnrolmentLinkInvalid("the enrolment link is no longer live")
+        elif policy_for(locked).required:
+            raise MfaEnrolmentLinkRequired("this enrolment was started without a link")
+        enrolment_links.revoke_live(locked)
+        if locked.mfa_reset_pending:
+            User.objects.filter(pk=locked.pk).update(mfa_reset_pending=False)
+            locked.mfa_reset_pending = False
         codes = _replace_recovery_codes(locked)
         emit(
             "mfa.enroll_confirmed",
@@ -318,6 +367,89 @@ def confirm_enrolment(
         if within is not None:
             within(locked)
     return codes
+
+
+# ---- replacing the authenticator (S2-26) -----------------------------------------------------
+
+
+def begin_replacement(user: User) -> Enrolment:
+    """Store a new secret beside the active one, which keeps working. The caller enforces fresh
+    MFA and the password. Starting again discards the previous unconfirmed secret."""
+    with transaction.atomic():
+        locked = _lock_user(user)
+        if not is_enabled(locked):
+            raise MfaNotEnabled("MFA is not enabled")
+        secret = totp.generate_secret()
+        key_id, sealed = mfa_crypto.seal(secret, locked.pk)
+        MfaCredential.objects.filter(user_id=locked.pk).update(
+            replacement_key_id=key_id,
+            replacement_secret_encrypted=sealed,
+            replacement_started_at=_now(),
+        )
+        emit("mfa.replace_started", user=locked, actor=locked)
+    return Enrolment(secret, totp.provisioning_uri(secret, locked.email, settings.MFA_ISSUER))
+
+
+def confirm_replacement(user: User, code: str, *, jti: str) -> list[str] | None:
+    """Switch to the new authenticator when `code` comes from it. Returns new recovery codes (the
+    old set stops working, it may have been lost with the old phone), or None when the code is
+    wrong (nothing written). The login behind `jti` stays, stamped with this proof; every other
+    login of the user ends.
+    """
+    with transaction.atomic():
+        locked = _lock_user(user)
+        credential = MfaCredential.objects.select_for_update().filter(user_id=locked.pk).first()
+        if credential is None or not credential.is_confirmed:
+            raise MfaNotEnabled("MFA is not enabled")
+        started = credential.replacement_started_at
+        lifetime = timedelta(seconds=int(settings.MFA_REPLACEMENT_SECONDS))
+        if started is None or _now() - started > lifetime:
+            raise MfaNoPendingReplacement("There is no replacement in progress")
+        if _TOTP_SHAPE.fullmatch(code) is None:
+            return None
+        secret = mfa_crypto.open_sealed(
+            credential.replacement_key_id, credential.replacement_secret_encrypted, locked.pk
+        )
+        step = totp.match_step(secret, code, _now().timestamp())
+        if step is None:
+            return None
+        MfaCredential.objects.filter(pk=credential.pk).update(
+            key_id=credential.replacement_key_id,
+            secret_encrypted=credential.replacement_secret_encrypted,
+            confirmed_at=_now(),
+            last_used_step=step,
+            replacement_key_id="",
+            replacement_secret_encrypted="",
+            replacement_started_at=None,
+        )
+        codes = _replace_recovery_codes(locked)
+        stamp_current_login(locked, jti)
+        family = tokens.family_of_access(jti)
+        if family is None:
+            raise MfaAccountUnavailable("the login behind this token is no longer active")
+        tokens.revoke_other_families(locked, family, tokens.REVOKED_BY_REPLACEMENT)
+        emit("mfa.replaced", user=locked, actor=locked, payload={"codes_issued": len(codes)})
+    return codes
+
+
+# ---- administrator reset (S2-26) ---------------------------------------------------------------
+
+
+def admin_reset(locked: User, *, actor: User | None) -> None:
+    """Remove the user's authenticator and recovery codes and end every session.
+
+    Call only from accounts.services (which authorises `actor`), inside its transaction, with
+    `locked` from locking.lock_user. Until the user enrols again with an enrolment link,
+    `mfa_reset_pending` keeps MFA required, so the password alone neither signs in nor enrols.
+    """
+    if not is_enabled(locked):
+        raise MfaNotEnabled("MFA is not enabled")
+    User.objects.filter(pk=locked.pk).update(mfa_reset_pending=True)
+    locked.mfa_reset_pending = True
+    tokens.invalidate_all_tokens(locked, tokens.REVOKED_BY_RESET)
+    MfaRecoveryCode.objects.filter(user_id=locked.pk).delete()
+    MfaCredential.objects.filter(user_id=locked.pk).delete()
+    emit("mfa.admin_reset", user=locked, actor=actor)
 
 
 def _replace_recovery_codes(user: User) -> list[str]:
@@ -508,7 +640,8 @@ def post_password_hook(request: Request, user: User) -> None:
 
 
 def reencrypt_all(*, dry_run: bool = False) -> int:
-    """Move every stored secret to the active encryption key. Returns how many were (or, in a
+    """Move every stored secret (an unconfirmed replacement included) to the active encryption
+    key. Returns how many were (or, in a
     dry run, would be) moved. A dry run opens every row that is not on the active key, so a
     missing old key or a tampered row fails loudly, but it writes nothing.
 
@@ -518,17 +651,26 @@ def reencrypt_all(*, dry_run: bool = False) -> int:
     active = mfa_crypto.active_key_id()
     moved = 0
     with transaction.atomic():
-        for credential in MfaCredential.objects.select_for_update().exclude(key_id=active):
-            plain = mfa_crypto.open_sealed(
-                credential.key_id, credential.secret_encrypted, credential.user_id
-            )
-            moved += 1
-            if dry_run:
-                continue
-            key_id, sealed = mfa_crypto.seal(plain, credential.user_id)
-            MfaCredential.objects.filter(pk=credential.pk).update(
-                key_id=key_id, secret_encrypted=sealed
-            )
+        for credential in MfaCredential.objects.select_for_update().exclude(
+            key_id=active, replacement_key_id__in=["", active]
+        ):
+            for key_field, secret_field in (
+                ("key_id", "secret_encrypted"),
+                ("replacement_key_id", "replacement_secret_encrypted"),
+            ):
+                stored_key = getattr(credential, key_field)
+                if stored_key in ("", active):
+                    continue
+                plain = mfa_crypto.open_sealed(
+                    stored_key, getattr(credential, secret_field), credential.user_id
+                )
+                moved += 1
+                if dry_run:
+                    continue
+                key_id, sealed = mfa_crypto.seal(plain, credential.user_id)
+                MfaCredential.objects.filter(pk=credential.pk).update(
+                    **{key_field: key_id, secret_field: sealed}
+                )
         if moved and not dry_run:
             record_platform_event(
                 event_type="mfa.secrets_reencrypted", actor=None, payload={"count": moved}

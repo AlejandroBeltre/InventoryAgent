@@ -8,6 +8,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     # S2-25: the OpenAPI schema; off unless API_SCHEMA_ENABLED (see core/schema_view.py).
     path("api/schema/", ApiSchemaView.as_view(), name="api-schema"),
     path("api/auth/", include("accounts.urls")),
+    path("api/", include("accounts.member_urls")),
     path("api/", include("catalog.urls")),
     path("api/", include("history.urls")),
 ]

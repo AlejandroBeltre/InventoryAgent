@@ -55,6 +55,10 @@ class UserAlreadyMemberError(MembershipError):
     """The user already has a membership (MVP: one tenant per user)."""
 
 
+class MemberInactiveError(MembershipError):
+    """The user or their membership is not active, so there is no access to protect."""
+
+
 class NoChangeError(MembershipError):
     """The requested change equals the current state; nothing was written."""
 
