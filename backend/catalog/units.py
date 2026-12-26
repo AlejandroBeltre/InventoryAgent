@@ -150,11 +150,15 @@ def format_quantity(value: Decimal) -> str:
     return text
 
 
-def pack_label(quantity: int, stock_unit: str, pack_unit: str) -> str:
-    """ "10 bags per box" / "10 bolsas por caja", in the active language."""
-    return _("%(quantity)d %(stock_unit)s per %(pack_unit)s") % {
-        "quantity": quantity,
-        "stock_unit": UNITS[stock_unit].name(quantity),
+def pack_label(quantity: Decimal, stock_unit: str, pack_unit: str) -> str:
+    """ "10 bags per box" / "10 bolsas por caja", in the active language.
+
+    The singular is for exactly 1. Any other quantity, fractions included, takes the plural in
+    both languages: "0.5 bags per box", "2.5 bolsas por caja".
+    """
+    return _("%(quantity)s %(stock_unit)s per %(pack_unit)s") % {
+        "quantity": format_quantity(quantity),
+        "stock_unit": UNITS[stock_unit].name(1 if quantity == 1 else 2),
         "pack_unit": UNITS[pack_unit].name(1),
     }
 

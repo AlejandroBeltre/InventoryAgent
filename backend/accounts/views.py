@@ -402,6 +402,15 @@ class LogoutView(TenantAPIView):
         return clear_refresh_cookie(Response({"status": "logged_out"}))
 
 
+def relogin_for_mfa() -> Response:
+    """MFA became required after this sign-in, which carries no proof: sign in again."""
+    return error_response(
+        "mfa_required_relogin",
+        _("Two-factor authentication is required. Sign in again."),
+        status.HTTP_401_UNAUTHORIZED,
+    )
+
+
 class MeView(TenantAPIView):
     """The caller, with the active tenant, role and locale (or an explicit no-tenant state)."""
 
@@ -426,6 +435,10 @@ class PasswordChangeView(TenantAPIView):
             400: error(
                 "invalid_request, current_password_incorrect, password_unchanged or "
                 "password_invalid (with `errors`)."
+            ),
+            401: error(
+                "mfa_required_relogin (MFA became required since this sign-in), token_invalid or "
+                "token_expired."
             ),
             403: error("step_up_required (users with MFA need a fresh MFA proof)."),
             429: error("rate_limited or account_locked."),
@@ -468,6 +481,20 @@ class PasswordChangeView(TenantAPIView):
         if problems:
             return password_invalid(problems)
         with transaction.atomic():
+            # S2-26 review F4: an administrator's reset (or an enrolment) may have ended this
+            # login since the checks above; it must not come back with fresh tokens.
+            locked = locking.lock_user(user.pk)
+            jti = cast(jwt.Claims, request.auth).jti
+            if locked is None or not tokens.is_live_login(locked, jti):
+                return error_response(
+                    "token_invalid",
+                    _("The access token is not valid."),
+                    status.HTTP_401_UNAUTHORIZED,
+                )
+            # S2-26 re-review R1: a login without a proof must not be renewed once policy needs MFA.
+            if not has_mfa and mfa.requires_mfa_proof(locked):
+                return relogin_for_mfa()
+            user = locked
             user.set_password(new_password)
             user.save(update_fields=["password"])
             tokens.invalidate_all_tokens(user, "password_changed")

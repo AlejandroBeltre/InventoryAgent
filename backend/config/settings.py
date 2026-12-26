@@ -265,6 +265,13 @@ MFA_ISSUER = os.environ.get("MFA_ISSUER", "Inventory Engine")  # shown in the au
 MFA_CHALLENGE_SECONDS = 5 * 60  # life of the token issued between password and second factor
 MFA_STEP_UP_MAX_AGE_MINUTES = 5  # how recent an MFA proof must be (1 to 60) for step_up_required
 MFA_RECOVERY_CODE_COUNT = 10
+# S2-26: life of an administrator's one-time enrolment link, and how long a new authenticator may
+# wait for its first code while the old one keeps working.
+MFA_ENROLMENT_LINK_SECONDS = 24 * 60 * 60
+MFA_REPLACEMENT_SECONDS = 15 * 60
+MFA_ENROLMENT_URL_TEMPLATE = (
+    FRONTEND_BASE_URL + "/mfa-setup#token={token}"  # fragment: never sent to a server
+)
 MFA_ENCRYPTION_KEY_ID = os.environ.get("MFA_ENCRYPTION_KEY_ID", "m1")
 MFA_ENCRYPTION_KEY = os.environ.get("MFA_ENCRYPTION_KEY", "")  # a Fernet key (url-safe base64)
 # Decrypt-only keys for rotation: MFA_PREVIOUS_ENCRYPTION_KEYS="m0:<fernet key>,...".

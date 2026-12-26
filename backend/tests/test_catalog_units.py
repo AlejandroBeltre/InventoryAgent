@@ -83,13 +83,22 @@ def test_every_unit_has_a_translated_singular_plural_and_abbreviation(lang: str)
         ("es", 24, "can", "pack", "24 latas por paquete"),
         ("es", 40, "sack", "pallet", "40 sacos por palé"),
         ("es", 6, "unit", "box", "6 unidades por caja"),
+        # fractions keep their decimals and take the plural; stored scale does not show
+        ("en", "2.500", "bag", "box", "2.5 bags per box"),
+        ("en", "0.5", "bag", "box", "0.5 bags per box"),
+        ("en", "1.000", "bag", "box", "1 bag per box"),
+        ("en", "1.001", "bag", "box", "1.001 bags per box"),
+        ("en", "1000.000", "can", "pallet", "1000 cans per pallet"),
+        ("en", "99999999999.999", "g", "pack", "99999999999.999 grams per pack"),
+        ("es", "2.5", "kg", "sack", "2.5 kilogramos por saco"),
+        ("es", "1.000", "bag", "box", "1 bolsa por caja"),
     ],
 )
 def test_pack_label_has_correct_plurals(
-    lang: str, quantity: int, stock: str, pack: str, expected: str
+    lang: str, quantity: int | str, stock: str, pack: str, expected: str
 ) -> None:
     with translation.override(lang):
-        assert pack_label(quantity, stock, pack) == expected
+        assert pack_label(Decimal(quantity), stock, pack) == expected
 
 
 @pytest.mark.parametrize(
