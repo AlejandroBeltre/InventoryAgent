@@ -219,5 +219,6 @@ form > .hint { margin-bottom: var(--sp-4); }
 .block { margin-top: var(--sp-5); }
 .choices { border: 0; padding: 0; margin: 0 0 var(--sp-4); display: grid; gap: var(--sp-2); }
 .asfound { white-space: pre; }
-.badge.wrap { white-space: normal; margin: var(--sp-1) 0; }
+.nowrap { white-space: nowrap; }
+.badge.wrap { white-space: normal; border-radius: var(--radius-md); margin: var(--sp-1) 0; }
 #import-step:focus { outline: none; } /* focused by the wizard on a new step, like h1 */

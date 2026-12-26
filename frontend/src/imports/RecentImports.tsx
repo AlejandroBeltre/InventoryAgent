@@ -50,7 +50,7 @@ export function RecentImports({ openJob, version }: { openJob: number | null; ve
 
   const columns = useMemo<Column<ImportJob>[]>(
     () => [
-      { key: "when", label: "import.col_when", cell: (job) => formatDateTime(job.created_at, language) },
+      { key: "when", label: "import.col_when", cell: (job) => <span className="nowrap">{formatDateTime(job.created_at, language)}</span> },
       { key: "data", label: "import.col_data", cell: (job) => t(`import.entity.${job.entity}`) },
       { key: "file", label: "import.col_file", cell: (job) => <span className="mono">{job.file_name}</span> },
       { key: "status", label: "import.col_status", cell: (job) => <JobStatus status={job.status} /> },
