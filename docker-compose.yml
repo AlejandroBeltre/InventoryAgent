@@ -89,18 +89,45 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    command: celery -A config worker --loglevel=info
+    # Everything except imports: emails, the login-failure flush, the import sweep.
+    command: celery -A config worker -Q celery --loglevel=info
     environment: *backend-env
-    volumes:
+    volumes: &backend-volumes
       - ./backend:/app/backend
       - ./engine:/app/engine
-    depends_on:
+    depends_on: &backend-depends
       db-grants:
         condition: service_completed_successfully
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  # S2-35: reads uploaded files, and nothing else. See docs/runbooks/workers.md for the numbers.
+  worker-imports:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: >
+      celery -A config worker -Q imports --loglevel=info
+      --concurrency=2 --prefetch-multiplier=1 --max-memory-per-child=400000
+    environment:
+      <<: *backend-env
+      WORKER_CHILD_MEMORY_MB: "640"
+    mem_limit: 1536m
+    memswap_limit: 1536m
+    volumes: *backend-volumes
+    depends_on: *backend-depends
+
+  # Sends the scheduled tasks (CELERY_BEAT_SCHEDULE) to the queues. Run exactly one.
+  beat:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: celery -A config beat --loglevel=info --schedule=/tmp/celerybeat-schedule
+    environment: *backend-env
+    volumes: *backend-volumes
+    depends_on: *backend-depends
 
   web:
     build:

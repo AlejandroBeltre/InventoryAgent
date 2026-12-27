@@ -50,7 +50,7 @@ def commit_import(job_id: int) -> str:
 
 @shared_task(name="imports.sweep")
 def sweep_imports() -> int:
-    """Every tenant: end silent jobs and drop unused files. To be scheduled (infra)."""
+    """Every tenant: end silent jobs and drop unused files. Runs every hour (S2-35)."""
     changed = 0
     for tenant in Tenant.objects.order_by("pk"):
         with tenant_context(tenant):

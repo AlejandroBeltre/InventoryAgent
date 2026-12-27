@@ -406,6 +406,9 @@ def _crash(job: ImportJob, exc: Exception) -> None:
         type(exc).__name__,
         "".join(traceback.format_tb(exc.__traceback__)),
     )
+    # The traceback keeps the whole file in memory. After a MemoryError, that can leave no room to
+    # store the failure.
+    traceback.clear_frames(exc.__traceback__)
     fail(job, "job_failed", reference=reference)
 
 
