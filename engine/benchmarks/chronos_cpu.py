@@ -84,19 +84,29 @@ class Case:
     adapter: bool = False  # through the engine's adapter, as a real run
 
 
-def full_suite(cpu_counts: Sequence[int]) -> list[Case]:
-    """What the time and memory depend on. About an hour on 4 vCPUs."""
-    most = max(cpu_counts)
+def size_suite(cpu_counts: Sequence[int]) -> list[Case]:
+    """Every model by number of series and CPUs, and a full client on Chronos-2."""
     cases = [
-        Case("size", model, cpus, cpus, (1, 50, 500)) for cpus in cpu_counts for model in WEIGHTS
+        # Fewer series for the small Chronos-3: it is several times slower than the others.
+        Case("size", model, cpus, cpus, (1, 50, 200 if model == "chronos-3-small" else 500))
+        for cpus in cpu_counts
+        for model in WEIGHTS
     ]
+    return cases + [case for case in client_suite(cpu_counts) if case.model == CHRONOS_2]
+
+
+def options_suite(cpu_counts: Sequence[int]) -> list[Case]:
+    """What else the time and memory depend on."""
+    most = max(cpu_counts)
+    cases = []
     for model in WEIGHTS:
-        case = Case("", model, most, most, (500,))
+        small = model == "chronos-3-small"
+        case = Case("", model, most, most, (200 if small else 500,))
         if model != CHRONOS_2:
             cases.append(replace(case, group="settings", setting="library", batch_rows=128))
             cases.append(replace(case, group="settings", setting="lean"))
-        if model == "chronos-3-small":
-            continue  # it follows the mini one, several times slower
+        if small:
+            continue  # the rest follows the mini one
         cases += [
             replace(case, group="batch", series=(1024,), batch_rows=rows)
             for rows in (64, 128, 256, 512)
@@ -104,7 +114,7 @@ def full_suite(cpu_counts: Sequence[int]) -> list[Case]:
         cases.append(replace(case, group="covariates", covariates=3))
         cases += [replace(case, group="history", history_weeks=weeks) for weeks in (52, 156)]
         cases += [replace(case, group="horizon", horizon_weeks=weeks) for weeks in (4, 26)]
-    return cases + [case for case in client_suite(cpu_counts) if case.model == CHRONOS_2]
+    return cases
 
 
 def client_suite(cpu_counts: Sequence[int]) -> list[Case]:
@@ -130,7 +140,12 @@ def threads_suite(cpu_counts: Sequence[int]) -> list[Case]:
     ]
 
 
-SUITES = {"full": full_suite, "client": client_suite, "threads": threads_suite}
+SUITES = {
+    "size": size_suite,
+    "options": options_suite,
+    "client": client_suite,
+    "threads": threads_suite,
+}
 
 
 def histories(count: int, weeks: int) -> list[tuple[WeekBucket, ...]]:
@@ -339,7 +354,7 @@ def rows(case: Case, result: dict[str, Any]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Times Chronos on this machine's CPU.")
-    parser.add_argument("--suite", choices=tuple(SUITES), default="full")
+    parser.add_argument("--suite", choices=tuple(SUITES), default="size")
     parser.add_argument("--cpus", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--output", type=Path, help="where to write every result as JSON")
     parser.add_argument("--download", action="store_true", help="only fetch the pinned weights")

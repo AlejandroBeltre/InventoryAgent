@@ -18,12 +18,13 @@ concurrency:
 
 jobs:
   benchmark:
-    name: benchmark (machine ${{ matrix.machine }})
+    name: ${{ matrix.suite }} (machine ${{ matrix.machine }})
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        suite: [size, options, threads, quota]
         machine: [1, 2] # two machines, because their processors can differ
     steps:
       - uses: actions/checkout@v4
@@ -42,32 +43,30 @@ jobs:
       - name: Download the pinned weights
         run: python engine/benchmarks/chronos_cpu.py --download
       - name: Measure
+        if: matrix.suite != 'quota'
         env:
           HF_HUB_OFFLINE: "1"
         run: |
           set -o pipefail
-          python engine/benchmarks/chronos_cpu.py --output results.json | tee results.md
-      - name: More threads than CPUs
-        env:
-          HF_HUB_OFFLINE: "1"
-        run: |
-          set -o pipefail
-          python engine/benchmarks/chronos_cpu.py --suite threads --cpus 2 | tee -a results.md
+          python engine/benchmarks/chronos_cpu.py --suite ${{ matrix.suite }} \
+            --cpus ${{ matrix.suite == 'threads' && '2' || '1 2 4' }} --output results.json \
+            | tee results.md
       # A container with a CPU limit sees every processor of its host but may use only its share.
       - name: More threads than a CPU quota of 2
+        if: matrix.suite == 'quota'
         env:
           HF_HUB_OFFLINE: "1"
         run: |
           set -o pipefail
           sudo --preserve-env systemd-run --scope --quiet -p CPUQuota=200% --uid="$(id -u)" \
             env "HOME=$HOME" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "$(which python)" \
-            engine/benchmarks/chronos_cpu.py --suite threads --cpus 4 \
-            | tee -a results.md
+            engine/benchmarks/chronos_cpu.py --suite threads --cpus 4 --output results.json \
+            | tee results.md
       - name: Show the table on the run's page
         if: always()
         run: if [ -f results.md ]; then cat results.md >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: chronos-benchmark-${{ matrix.machine }}
+          name: chronos-benchmark-${{ matrix.suite }}-${{ matrix.machine }}
           path: results.*
