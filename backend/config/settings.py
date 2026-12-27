@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "catalog",
     "history",
     "imports",
+    "forecasts",
     "support",
 ]
 

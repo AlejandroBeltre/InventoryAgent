@@ -1,0 +1,173 @@
+"""Save engine forecasts and make them again (FR-C6).
+
+`save_forecasts` is the only place that creates `Forecast` rows. `reproduce` runs the stored model
+on the stored inputs and compares the numbers, so it also works after the client's records changed.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from audit.services import record_event
+from django.contrib.auth.models import AbstractBaseUser
+from django.db import transaction
+
+from engine.forecasting import (
+    ForecastRequest,
+    ForecastResult,
+    ForecastStatus,
+    QuantileLevels,
+    dump_inputs,
+    dump_result,
+    load_periods,
+    load_request,
+    registry,
+)
+from engine.stockouts import SeriesKey
+from engine.tiers import TierResult
+
+from .models import Forecast
+
+BATCH = 500  # rows per insert and per audit event; the ids of a batch fit in one event
+
+
+@dataclass(frozen=True)
+class ForecastOutcome:
+    """What the engine said about one item at one location. The key holds the primary keys.
+
+    `request` and `result` are both given when the tier allows a forecast, and only then. A model
+    that failed is a result too, with the status FAILED.
+    """
+
+    tier: TierResult
+    request: ForecastRequest | None = None
+    result: ForecastResult | None = None
+
+    def __post_init__(self) -> None:
+        gate, request, result = self.tier, self.request, self.result
+        if request is None or result is None:
+            if gate.can_forecast or request is not None or result is not None:
+                raise ValueError(f"{gate.key}: tier {gate.tier} needs a request and its result")
+            return
+        if not gate.can_forecast:
+            raise ValueError(f"{gate.key}: tier {gate.tier} allows no forecast")
+        made_from = (request.series.key, request.series.as_of, request.levels)
+        if made_from != (result.key, result.data_cutoff, result.levels) or made_from[:2] != (
+            gate.key,
+            gate.as_of,
+        ):
+            raise ValueError(f"{gate.key}: the tier, the request and the result do not match")
+        if len(result.periods) != (
+            request.horizon_weeks if result.status is ForecastStatus.OK else 0
+        ):
+            raise ValueError(f"{gate.key}: the result does not cover the horizon")
+
+
+@dataclass(frozen=True)
+class Reproduction:
+    result: ForecastResult
+    matches: bool  # the same status and the same quantiles
+    changed_libraries: tuple[str, ...]  # their version is not the stored one
+
+
+def series_key(item_id: int, location_id: int) -> SeriesKey:
+    """The key to build the engine's inputs with."""
+    return SeriesKey(str(item_id), str(location_id))
+
+
+def save_forecasts(
+    outcomes: Sequence[ForecastOutcome], *, actor: AbstractBaseUser | None = None
+) -> list[Forecast]:
+    """Store every outcome in the current tenant, or none. Rows are in the order given."""
+    rows = [_row(outcome) for outcome in outcomes]
+    # The insert key-shares the items; one order for every writer (accounts/locking.py).
+    ordered = sorted(rows, key=lambda row: (row.item_id, row.location_id))
+    with transaction.atomic():
+        for start in range(0, len(ordered), BATCH):
+            saved = Forecast.objects.bulk_create(ordered[start : start + BATCH])
+            record_event(
+                event_type="forecast.created",
+                actor=actor,
+                payload={
+                    "count": len(saved),
+                    "statuses": dict(Counter(str(row.status) for row in saved)),
+                    "ids": [row.pk for row in saved],
+                },
+            )
+    return rows
+
+
+def _row(outcome: ForecastOutcome) -> Forecast:
+    gate, request, result = outcome.tier, outcome.request, outcome.result
+    made: dict[str, Any] = {"status": ForecastStatus.INSUFFICIENT_DATA.value}
+    if request is not None and result is not None:
+        made = dump_result(result)
+        made |= {"horizon_weeks": request.horizon_weeks, "inputs": dump_inputs(request)}
+    return Forecast(
+        item_id=int(gate.key.item),
+        location_id=int(gate.key.location),
+        data_cutoff=gate.as_of,
+        tier=gate.tier.value,
+        tier_status=gate.status.value,
+        tier_reasons=[reason.value for reason in gate.reasons],
+        tier_needs=[
+            {"code": need.code.value, "have": need.have, "required": need.required}
+            for need in gate.needs
+        ],
+        demoted_from=None if gate.demoted_from is None else gate.demoted_from.value,
+        last_data_date=gate.last_data_date,
+        **made,
+    )
+
+
+def _levels(forecast: Forecast) -> QuantileLevels:
+    if forecast.low_level is None or forecast.high_level is None:
+        raise ValueError(f"{forecast} has no numbers: tier {forecast.tier} allows no forecast")
+    return QuantileLevels(forecast.low_level, forecast.high_level)
+
+
+def stored_result(forecast: Forecast) -> ForecastResult:
+    """The result as the engine gave it. Raises ValueError at tier 0, where there is none."""
+    return ForecastResult(
+        key=series_key(forecast.item_id, forecast.location_id),
+        status=ForecastStatus(forecast.status),
+        model=forecast.model_name,
+        parameters=forecast.parameters,
+        library_versions=forecast.library_versions,
+        data_cutoff=forecast.data_cutoff,
+        levels=_levels(forecast),
+        periods=load_periods(forecast.periods),
+        message=forecast.message,
+    )
+
+
+def reproduce(forecast: Forecast) -> Reproduction:
+    """Make a stored forecast again from what is stored with it. Writes nothing.
+
+    Raises ValueError at tier 0, and UnknownModelError if the model no longer exists. Numbers that
+    differ are reported in `matches`, never hidden; `changed_libraries` can explain them.
+    """
+    stored = stored_result(forecast)
+    request = load_request(
+        forecast.inputs,
+        key=stored.key,
+        data_cutoff=stored.data_cutoff,
+        horizon_weeks=forecast.horizon_weeks or 0,  # never null here; the database checks it
+        levels=stored.levels,
+    )
+    (result,) = registry.create(forecast.model_name, **stored.parameters).forecast([request])
+    names = {*stored.library_versions, *result.library_versions}
+    return Reproduction(
+        result=result,
+        matches=(result.status, result.periods) == (stored.status, stored.periods),
+        changed_libraries=tuple(
+            sorted(
+                name
+                for name in names
+                if stored.library_versions.get(name) != result.library_versions.get(name)
+            )
+        ),
+    )
