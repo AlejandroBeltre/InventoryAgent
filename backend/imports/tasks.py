@@ -74,13 +74,13 @@ def commit_import(job_id: int) -> str:
 
 @shared_task(name="imports.sweep")
 def sweep_imports() -> int:
-    """Every tenant: end silent jobs and drop unused files. Runs every hour (S2-35)."""
+    """Every tenant, every hour: end silent jobs, drop unused files, remove old details."""
     changed = 0
     failed = 0
     for tenant in Tenant.objects.order_by("pk"):
         try:
             with tenant_context(tenant):
-                changed += services.sweep()
+                changed += services.sweep() + services.remove_details()
         except Exception as exc:  # the other tenants still get their sweep
             failed += 1
             logger.error("import sweep of tenant %s failed: %s", tenant.pk, type(exc).__name__)

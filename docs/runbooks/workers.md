@@ -16,7 +16,7 @@ All three restart when they stop (`restart: unless-stopped` in Compose, a restar
 
 The queue of each task is in `CELERY_TASK_ROUTES` (`backend/config/settings.py`). A worker reads only the
 queues after `-Q`. An import with no worker on the `imports` queue stays queued, and the sweep marks it
-failed (`stalled`) after 30 minutes.
+failed (`stalled`) after 2 hours.
 
 ## Memory
 
@@ -50,7 +50,7 @@ request.
 
 | Task | When | Does |
 |---|---|---|
-| `imports.sweep` | Every hour, at minute 17 (UTC) | Fails imports whose worker went silent, and drops uploaded files that nobody used for 24 hours |
+| `imports.sweep` | Every hour, at minute 17 (UTC) | Fails imports whose worker went silent for 30 minutes, or that waited 2 hours for a worker. Drops uploaded files that nobody used for 24 hours. Removes the preview and the rejected values of imports that ended 30 days ago |
 
 If one tenant cannot be swept, the others still are. The task then ends as failed (`SweepFailed`), and the
 log of `worker` names the tenant.
@@ -59,6 +59,16 @@ log of `worker` names the tenant.
 
 Two `beat` processes would send every task twice. The sweep can run twice without harm, but do not rely on
 that for other tasks.
+
+## Limits of imports (S2-36)
+
+They are `IMPORT_*` in `backend/config/settings.py`. Per tenant: 10 uploaded files kept at once, 3 imports
+waiting or running, 30 uploads in an hour.
+
+`IMPORT_DETAILS_RETENTION_DAYS` (default 30) can also be set as a variable, on the API and on `worker`,
+with the same value. A shorter time removes more at the next sweep, and nothing brings it back. The import
+itself stays, with its counts and the name, size and hash of the file. The audit log keeps the same, and
+the imported rows.
 
 ## Railway (the human does this, in S3-10)
 
@@ -94,7 +104,8 @@ The log of `beat` shows `Scheduler: Sending due task imports.sweep` every hour.
 
 ## An import is stuck
 
-1. "Queued" for minutes: is `worker-imports` running, and does its log show the `imports` queue?
+1. "Queued" for minutes: each tenant can have 3 imports waiting or running, so others may be first. Is
+   `worker-imports` running, and does its log show the `imports` queue?
 2. "Checking" or "running" for more than 30 minutes: the worker was killed. The sweep marks the job failed
    within the hour, and the person can upload the file again. No rows were imported.
 3. `job_failed` with a reference: search the reference in the log of `worker-imports`. `MemoryError` means

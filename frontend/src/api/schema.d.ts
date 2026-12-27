@@ -975,6 +975,8 @@ export interface components {
             readonly commit_requested_at: string | null;
             /** Format: date-time */
             readonly finished_at: string | null;
+            /** Format: date-time */
+            readonly details_removed_at: string | null;
         };
         ImportJobDetail: {
             readonly id: number;
@@ -1003,6 +1005,8 @@ export interface components {
             readonly commit_requested_at: string | null;
             /** Format: date-time */
             readonly finished_at: string | null;
+            /** Format: date-time */
+            readonly details_removed_at: string | null;
             readonly preview: components["schemas"]["ImportPreviewRow"][];
         };
         ImportOptions: {
@@ -2749,6 +2753,15 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            /** @description import_details_removed, when `job` names such an import. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     imports_list: {
@@ -2821,7 +2834,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
-            /** @description too_many_open_imports. */
+            /** @description too_many_open_imports or too_many_working_imports. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2832,6 +2845,15 @@ export interface operations {
             };
             /** @description file_too_large. */
             413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description too_many_uploads; see retry_after. */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2932,7 +2954,7 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            /** @description import_not_ready or no_valid_rows. */
+            /** @description import_not_ready, no_valid_rows or too_many_working_imports. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2966,6 +2988,15 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description import_details_removed. */
+            410: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     imports_options_retrieve: {

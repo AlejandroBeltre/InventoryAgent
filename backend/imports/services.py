@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import traceback
 import uuid
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from audit.context import correlation_scope
@@ -29,13 +30,15 @@ from django.core.serializers.json import DjangoJSONEncoder
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from history.services import validate_new_records
+from tenants.context import get_current_tenant
 from tenants.exceptions import TenantMismatch
-from tenants.models import TenantOwnedModel
+from tenants.models import Tenant, TenantOwnedModel
 
 from . import storage
 from .evaluate import MODELS, Evaluation, evaluate
 from .models import (
     CANCELLABLE,
+    WAITING,
     WORKING,
     Entity,
     FileFormat,
@@ -48,6 +51,9 @@ from .readers import FileProblem
 logger = logging.getLogger(__name__)
 
 BATCH = 1000
+# The job errors whose parameters are our own words and numbers. Those of any other error may quote
+# the file, so `remove_details` clears them.
+OWN_PARAMS = ("missing_columns", "duplicate_columns", "too_many_rows")
 UNIQUE_VIOLATION = "23505"
 FOREIGN_KEY_VIOLATION = "23503"
 
@@ -58,6 +64,14 @@ class NotAllowedNow(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class TooManyUploads(Exception):
+    """The tenant used up its uploads. `retry_after` is in seconds."""
+
+    def __init__(self, retry_after: int) -> None:
+        super().__init__(retry_after)
+        self.retry_after = retry_after
 
 
 class StalePreview(Exception):
@@ -73,16 +87,45 @@ def _event(job: ImportJob, verb: str, actor: AbstractBaseUser | None, **payload:
         record_event(event_type=f"import.{verb}", actor=actor, target=job, payload=payload)
 
 
-def _move(job: ImportJob, allowed: tuple[Status, ...], to: Status, **changes: Any) -> bool:
+def _move(
+    job: ImportJob,
+    allowed: tuple[Status, ...],
+    to: Status,
+    *,
+    needs_file: bool = False,
+    **changes: Any,
+) -> bool:
     """Change the status if it is one of `allowed`. False when it is not (any more)."""
     now = timezone.now()
-    moved = ImportJob.objects.filter(pk=job.pk, status__in=allowed).update(
-        status=to, heartbeat_at=now, **changes
-    )
-    return bool(moved)
+    jobs = ImportJob.objects.filter(pk=job.pk, status__in=allowed)
+    if needs_file:
+        jobs = jobs.filter(has_file=True)
+    return bool(jobs.update(status=to, heartbeat_at=now, **changes))
 
 
 # ---- upload -------------------------------------------------------------------------------------
+
+
+def _lock_tenant() -> None:
+    """Uploads and commit requests of one tenant take turns, so that a count they check cannot
+    change before they are done. Inserts never wait for this lock (accounts/locking.py)."""
+    Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
+
+
+def _check_upload_rate(now: datetime) -> None:
+    """At most IMPORT_MAX_UPLOADS_PER_HOUR in any hour. Jobs are never deleted, so they count it."""
+    hour = timedelta(hours=1)
+    limit = settings.IMPORT_MAX_UPLOADS_PER_HOUR
+    latest = ImportJob.objects.filter(created_at__gt=now - hour).order_by("-created_at")
+    times = list(latest.values_list("created_at", flat=True)[:limit])
+    if len(times) >= limit:
+        # The oldest of the last `limit` uploads has to be an hour old.
+        raise TooManyUploads(max(1, math.ceil((times[-1] + hour - now).total_seconds())))
+
+
+def _check_working() -> None:
+    if ImportJob.objects.filter(status__in=WORKING).count() >= settings.IMPORT_MAX_WORKING_JOBS:
+        raise NotAllowedNow("too_many_working_imports")
 
 
 def create_job(
@@ -90,11 +133,14 @@ def create_job(
 ) -> ImportJob:
     """Store the file and the job, `check_queued`. The caller starts the check afterwards."""
     sweep()
-    if ImportJob.objects.filter(has_file=True).count() >= settings.IMPORT_MAX_OPEN_JOBS:
-        raise NotAllowedNow("too_many_open_imports")
-    now = timezone.now()
     digest = hashlib.sha256(content).hexdigest()
     with transaction.atomic():
+        _lock_tenant()
+        now = timezone.now()
+        _check_upload_rate(now)
+        if ImportJob.objects.filter(has_file=True).count() >= settings.IMPORT_MAX_OPEN_JOBS:
+            raise NotAllowedNow("too_many_open_imports")
+        _check_working()
         job: ImportJob = ImportJob.objects.create(
             entity=entity,
             file_name=file_name,
@@ -243,13 +289,19 @@ def can_commit(job: ImportJob) -> bool:
 
 def request_commit(job: ImportJob, user: Any) -> None:
     """ready (or a retryable failure) -> queued. The caller starts the commit afterwards."""
-    if not can_commit(job):
-        raise NotAllowedNow("no_valid_rows" if job.status == Status.READY else "import_not_ready")
+    sweep()  # an import that lost its worker must not hold a place
     with transaction.atomic():
+        _lock_tenant()
+        job.refresh_from_db()
+        if not can_commit(job):
+            ready = job.status == Status.READY
+            raise NotAllowedNow("no_valid_rows" if ready else "import_not_ready")
+        _check_working()
         moved = _move(
             job,
             (Status(job.status),),
             Status.QUEUED,
+            needs_file=True,  # the sweep may drop it at any moment
             committed_by=user,
             commit_requested_at=timezone.now(),
             finished_at=None,
@@ -419,9 +471,9 @@ def sweep() -> int:
     """
     now = timezone.now()
     changed = 0
-    silent = now - timedelta(minutes=settings.IMPORT_STALLED_MINUTES)
-    for job in ImportJob.objects.filter(status__in=WORKING, heartbeat_at__lt=silent):
-        changed += fail(job, "stalled")
+    for job in ImportJob.objects.filter(status__in=WORKING):
+        if is_stalled(job):
+            changed += fail(job, "stalled")
     unused = now - timedelta(hours=settings.IMPORT_FILE_RETENTION_HOURS)
     waiting = (Status.READY, Status.FAILED)
     for job in ImportJob.objects.filter(status__in=waiting, has_file=True, heartbeat_at__lt=unused):
@@ -439,8 +491,42 @@ def sweep() -> int:
 
 
 def is_stalled(job: ImportJob) -> bool:
-    limit = timedelta(minutes=settings.IMPORT_STALLED_MINUTES)
-    return job.status in WORKING and timezone.now() - job.heartbeat_at > limit
+    waiting = job.status in WAITING
+    minutes = settings.IMPORT_WAITING_MINUTES if waiting else settings.IMPORT_STALLED_MINUTES
+    silent = timezone.now() - job.heartbeat_at > timedelta(minutes=minutes)
+    return job.status in WORKING and silent
+
+
+def remove_details() -> int:
+    """For the current tenant: remove the preview and the rejected values of the imports that ended
+    IMPORT_DETAILS_RETENTION_DAYS ago. The job, its counts and its file name stay, and the audit
+    log records what was removed. Returns how many jobs it changed. The scheduled task runs it."""
+    now = timezone.now()
+    old = now - timedelta(days=settings.IMPORT_DETAILS_RETENTION_DAYS)
+    ended = ImportJob.objects.filter(
+        finished_at__lt=old, details_removed_at__isnull=True, has_file=False
+    ).exclude(status__in=WORKING)
+    changed = 0
+    for job in ended.order_by("pk"):
+        changes: dict[str, Any] = {"preview": [], "details_removed_at": now}
+        if job.error_code not in OWN_PARAMS:
+            changes["error_params"] = {
+                key: ["…"] if isinstance(value, list) else "…"
+                for key, value in job.error_params.items()
+            }
+        with transaction.atomic():
+            if ended.filter(pk=job.pk).update(**changes):
+                removed, _ = ImportRowError.objects.filter(job=job).delete()
+                _event(
+                    job,
+                    "details_removed",
+                    None,
+                    preview_rows=len(job.preview),
+                    row_errors=removed,
+                    retention_days=settings.IMPORT_DETAILS_RETENTION_DAYS,
+                )
+                changed += 1
+    return changed
 
 
 def _status(job: ImportJob) -> str:

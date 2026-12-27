@@ -86,6 +86,7 @@ class ImportJobSerializer(serializers.ModelSerializer[ImportJob]):
             "checked_at",
             "commit_requested_at",
             "finished_at",
+            "details_removed_at",
         ]
         read_only_fields = fields
 

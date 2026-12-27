@@ -727,6 +727,12 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '410':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: import_details_removed, when `job` names such an import.
   /api/imports/:
     get:
       operationId: imports_list
@@ -874,13 +880,19 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: too_many_open_imports.
+          description: too_many_open_imports or too_many_working_imports.
         '413':
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
           description: file_too_large.
+        '429':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: too_many_uploads; see retry_after.
         '503':
           content:
             application/json:
@@ -986,7 +998,7 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: import_not_ready or no_valid_rows.
+          description: import_not_ready, no_valid_rows or too_many_working_imports.
   /api/imports/{id}/error-report/:
     get:
       operationId: imports_error_report_retrieve
@@ -1017,6 +1029,12 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '410':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: import_details_removed.
   /api/imports/options/:
     get:
       operationId: imports_options_retrieve
@@ -3444,12 +3462,18 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        details_removed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
       required:
       - blank_rows
       - can_commit
       - checked_at
       - commit_requested_at
       - created_at
+      - details_removed_at
       - entity
       - error
       - file_format
@@ -3543,6 +3567,11 @@ components:
           format: date-time
           readOnly: true
           nullable: true
+        details_removed_at:
+          type: string
+          format: date-time
+          readOnly: true
+          nullable: true
         preview:
           type: array
           items:
@@ -3554,6 +3583,7 @@ components:
       - checked_at
       - commit_requested_at
       - created_at
+      - details_removed_at
       - entity
       - error
       - file_format

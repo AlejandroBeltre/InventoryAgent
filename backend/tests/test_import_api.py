@@ -5,12 +5,14 @@ Reads across tenants are in the production registry (tests/harness/endpoints.py)
 from __future__ import annotations
 
 import io
+from datetime import timedelta
 from typing import Any
 
 import pytest
 from django.test import RequestFactory
-from imports import tasks
-from imports.models import ImportFile, ImportJob
+from django.utils import timezone
+from imports import services, tasks
+from imports.models import Entity, FileFormat, ImportFile, ImportJob
 from imports.parsers import ImportFileParser, ImportUploadBroken
 from kombu.exceptions import OperationalError
 from rest_framework.request import Request
@@ -127,6 +129,58 @@ def test_open_imports_are_limited(world: World, settings: Any) -> None:
     assert (response.status_code, body(response)["code"]) == (409, "too_many_open_imports")
     assert api.post(route("import-cancel", first["id"])).status_code == 200
     checked(api, "suppliers", SUPPLIERS)
+
+
+def test_imports_in_progress_are_limited(world: World, settings: Any) -> None:
+    settings.IMPORT_MAX_WORKING_JOBS = 2
+    api = client(world.a)
+    ready = checked(api, "suppliers", SUPPLIERS)
+    with tenant_context(world.a.tenant):
+        first, last = (
+            services.create_job(  # stored; no worker has seen them
+                user=world.a.users["buyer"],
+                entity=Entity.SUPPLIERS,
+                file_name="a.csv",
+                file_format=FileFormat.CSV,
+                content=SUPPLIERS,
+            )
+            for _ in range(2)
+        )
+        ImportJob.objects.filter(pk=first.pk).update(status="running")
+    for response in (
+        upload(api, "suppliers", SUPPLIERS),
+        api.post(route("import-commit", ready["id"])),
+    ):
+        assert (response.status_code, body(response)["code"]) == (409, "too_many_working_imports")
+    assert checked(client(world.b), "suppliers", SUPPLIERS)["status"] == "ready"
+    with tenant_context(world.a.tenant):
+        ImportJob.objects.filter(pk=last.pk).update(status="succeeded")
+    assert committed(api, ready["id"])["status"] == "succeeded"
+
+
+def test_uploads_per_hour_are_limited_for_each_tenant(world: World, settings: Any) -> None:
+    settings.IMPORT_MAX_UPLOADS_PER_HOUR = 2
+    api = client(world.a)
+    ids = [checked(api, "suppliers", SUPPLIERS)["id"] for _ in range(2)]
+    for job_id in ids:  # a cancelled upload counts too
+        assert api.post(route("import-cancel", job_id)).status_code == 200
+    with tenant_context(world.a.tenant):
+        ImportJob.objects.filter(pk=ids[0]).update(
+            created_at=timezone.now() - timedelta(minutes=50)
+        )
+    response = upload(api, "suppliers", SUPPLIERS, HTTP_ACCEPT_LANGUAGE="es")
+    refused = body(response)
+    assert (response.status_code, refused["code"]) == (429, "too_many_uploads")
+    assert 0 < refused["retry_after"] <= 600
+    assert response["Retry-After"] == str(refused["retry_after"])
+    assert "2 archivos en una hora" in refused["detail"] and "10 min" in refused["detail"]
+    assert jobs(world) == 2
+    assert upload(client(world.b), "suppliers", SUPPLIERS).status_code == 201
+    with tenant_context(world.a.tenant):
+        ImportJob.objects.filter(pk=ids[0]).update(
+            created_at=timezone.now() - timedelta(minutes=61)
+        )
+    assert upload(api, "suppliers", SUPPLIERS).status_code == 201
 
 
 def test_the_same_file_twice_is_a_warning_once_it_was_imported(world: World) -> None:

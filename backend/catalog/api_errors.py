@@ -22,10 +22,12 @@ class ApiError(APIException):
         *,
         status_code: int = status.HTTP_400_BAD_REQUEST,
         extra: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
     ) -> None:
         super().__init__(str(detail), code)
         self.status_code = status_code
         self.extra = extra or {}
+        self.response_headers = headers or {}
 
 
 def api_error(
