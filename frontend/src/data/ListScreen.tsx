@@ -64,6 +64,8 @@ interface ListScreenProps<Row extends CatalogRow, Ordering> {
   footnote?: React.ReactNode;
 }
 
+const STATUSES = ["active", "inactive"] as const;
+
 const sortKeysOf = (orderings: object): string[] => Object.keys(orderings);
 
 /** List of catalog records: search, filters, order, pages, deactivate and reactivate (flows.md S2-08). */
@@ -80,7 +82,7 @@ export function ListScreen<Row extends CatalogRow, Ordering>(props: ListScreenPr
   const role = state.user?.role ?? null;
   const canEdit = canEditData(role);
   const [sortKeys] = useState(() => sortKeysOf(orderings));
-  const { params, update } = useListParams(sortKeys);
+  const { params, update } = useListParams(sortKeys, STATUSES);
   const { search, status, unit, sort, page, pageSize } = params;
   const ordering = orderings[sort.key]?.[sort.direction];
   if (ordering === undefined) {
@@ -292,7 +294,7 @@ export function ListScreen<Row extends CatalogRow, Ordering>(props: ListScreenPr
                 { value: "inactive", label: t("common.inactive") },
               ]}
               onChange={(next) => {
-                update({ status: next === "active" || next === "inactive" ? next : "" });
+                update({ status: STATUSES.find((value) => value === next) ?? "" });
               }}
             />
             {unitFilter === undefined ? null : (
