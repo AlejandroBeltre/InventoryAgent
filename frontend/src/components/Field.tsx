@@ -18,6 +18,8 @@ export interface FieldProps {
   disabled?: boolean;
   maxLength?: number;
   autoFocus?: boolean;
+  /** Live line under the input that reads the value back; "" while there is nothing to say. */
+  reads?: string;
 }
 
 function describedBy(id: string, hint: string | null | undefined, error: string | string[] | null | undefined): string | undefined {
@@ -70,7 +72,7 @@ function Messages({ id, hint, error }: { id: string; hint?: string | null; error
 
 /** Text input with its label, hint and error wired together (components.md: text input). */
 export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextField(props, ref) {
-  const { id, label, value, onChange, error, hint, required, autoComplete, inputMode, readOnly, disabled, maxLength, autoFocus } = props;
+  const { id, label, value, onChange, error, hint, required, autoComplete, inputMode, readOnly, disabled, maxLength, autoFocus, reads } = props;
   return (
     <div className="field">
       <Label id={id} label={label} required={required} />
@@ -95,6 +97,11 @@ export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextF
         autoCapitalize="none"
         spellCheck={false}
       />
+      {reads === undefined ? null : (
+        <p className="reads" aria-live="polite">
+          {reads}
+        </p>
+      )}
       <Messages id={id} hint={hint} error={error} />
     </div>
   );
@@ -144,6 +151,53 @@ export const PasswordField = forwardRef<HTMLInputElement, FieldProps>(function P
   );
 });
 
+type PlainFieldProps = Pick<FieldProps, "id" | "label" | "value" | "onChange" | "error" | "hint" | "required" | "disabled">;
+
+/** Native date input; the value is ISO YYYY-MM-DD, or "" (components.md: date field). */
+export function DateField({ id, label, value, onChange, error, hint, required, disabled }: PlainFieldProps): React.JSX.Element {
+  return (
+    <div className="field">
+      <Label id={id} label={label} required={required} />
+      <input
+        id={id}
+        className="input"
+        type="date"
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+        disabled={disabled}
+        aria-invalid={hasError(error) ? true : undefined}
+        aria-required={required === true ? true : undefined}
+        aria-describedby={describedBy(id, hint, error)}
+      />
+      <Messages id={id} hint={hint} error={error} />
+    </div>
+  );
+}
+
+export function TextAreaField({ id, label, value, onChange, error, hint, required, disabled }: PlainFieldProps): React.JSX.Element {
+  return (
+    <div className="field">
+      <Label id={id} label={label} required={required} />
+      <textarea
+        id={id}
+        className="input"
+        rows={3}
+        value={value}
+        onChange={(event) => {
+          onChange(event.target.value);
+        }}
+        disabled={disabled}
+        aria-invalid={hasError(error) ? true : undefined}
+        aria-required={required === true ? true : undefined}
+        aria-describedby={describedBy(id, hint, error)}
+      />
+      <Messages id={id} hint={hint} error={error} />
+    </div>
+  );
+}
+
 export interface SelectOption {
   value: string;
   label: string;
@@ -154,7 +208,7 @@ export interface SelectGroup {
   options: SelectOption[];
 }
 
-interface SelectFieldProps extends Pick<FieldProps, "id" | "label" | "value" | "onChange" | "error" | "hint" | "required" | "disabled"> {
+interface SelectFieldProps extends PlainFieldProps {
   /** Text of the empty option: an em dash in forms, "All" in filters. */
   emptyLabel?: string;
   options?: SelectOption[];
@@ -210,10 +264,11 @@ interface CheckboxFieldProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   error?: string | string[] | null;
+  hint?: string;
   disabled?: boolean;
 }
 
-export function CheckboxField({ id, label, checked, onChange, error, disabled }: CheckboxFieldProps): React.JSX.Element {
+export function CheckboxField({ id, label, checked, onChange, error, hint, disabled }: CheckboxFieldProps): React.JSX.Element {
   return (
     <div className="field">
       <div className="check">
@@ -226,11 +281,11 @@ export function CheckboxField({ id, label, checked, onChange, error, disabled }:
           }}
           disabled={disabled}
           aria-invalid={hasError(error) ? true : undefined}
-          aria-describedby={describedBy(id, null, error)}
+          aria-describedby={describedBy(id, hint, error)}
         />
         <Label id={id} label={label} />
       </div>
-      <Messages id={id} error={error} />
+      <Messages id={id} hint={hint} error={error} />
     </div>
   );
 }
@@ -242,13 +297,13 @@ export interface SummaryItem {
 }
 
 /** Error summary shown on submit (components.md: form block). Focus moves to it. */
-export const FormSummary = forwardRef<HTMLDivElement, { items: SummaryItem[] }>(function FormSummary({ items }, ref) {
+export const FormSummary = forwardRef<HTMLDivElement, { id?: string; items: SummaryItem[] }>(function FormSummary({ id = "error-summary", items }, ref) {
   const { t } = useTranslation();
   if (items.length === 0) {
     return null;
   }
   return (
-    <div className="banner banner-danger" id="error-summary" tabIndex={-1} role="alert" aria-label={t("a11y.error_summary")} ref={ref}>
+    <div className="banner banner-danger" id={id} tabIndex={-1} role="alert" aria-label={t("a11y.error_summary")} ref={ref}>
       <Icon name="error" className="ico" />
       <div>
         <h3>{t("common.error_summary_title", { count: items.length })}</h3>

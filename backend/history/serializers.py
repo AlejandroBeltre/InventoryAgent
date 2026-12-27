@@ -20,6 +20,7 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 from catalog.models import Item, Location, Supplier, SupplierPart
+from catalog.quantities import QUANTITY_DECIMAL_PLACES, QUANTITY_MAX_DIGITS
 from catalog.serializers import (
     StrictBooleanField,
     StrictCharField,
@@ -133,6 +134,7 @@ class HistorySerializer(StrictFieldsSerializer):
     use_default_location = StrictBooleanField(write_only=True, required=False)
     item_sku = serializers.CharField(source="item.sku", read_only=True)
     item_name = serializers.CharField(source="item.name", read_only=True)
+    item_stock_unit = serializers.CharField(source="item.stock_unit", read_only=True)
     location_code = serializers.CharField(source="location.code", read_only=True)
 
     record_model: ClassVar[type[Any]]
@@ -238,6 +240,7 @@ class SaleSerializer(HistorySerializer):
             "item",
             "item_sku",
             "item_name",
+            "item_stock_unit",
             "location",
             "location_code",
             "use_default_location",
@@ -271,6 +274,7 @@ class PurchaseSerializer(HistorySerializer):
             "item",
             "item_sku",
             "item_name",
+            "item_stock_unit",
             "supplier_part",
             "location",
             "location_code",
@@ -342,6 +346,7 @@ class StockRecordSerializer(HistorySerializer):
             "item",
             "item_sku",
             "item_name",
+            "item_stock_unit",
             "location",
             "location_code",
             "use_default_location",
@@ -372,6 +377,7 @@ class StockAdjustmentSerializer(HistorySerializer):
             "item",
             "item_sku",
             "item_name",
+            "item_stock_unit",
             "location",
             "location_code",
             "use_default_location",
@@ -407,6 +413,7 @@ class StockoutPeriodSerializer(HistorySerializer):
             "item",
             "item_sku",
             "item_name",
+            "item_stock_unit",
             "location",
             "location_code",
             "use_default_location",
@@ -424,3 +431,24 @@ class StockoutPeriodSerializer(HistorySerializer):
                 _("The end date cannot be before the start date."),
                 "end_before_start",
             )
+
+
+# ---- stock overview (read only) --------------------------------------------------------------
+
+
+class StockOverviewSerializer(serializers.ModelSerializer):  # type: ignore[type-arg]
+    """An active item with its latest count. Both count fields are null when it was never counted:
+    a missing count is said, never shown as zero."""
+
+    latest_on_hand = serializers.DecimalField(
+        max_digits=QUANTITY_MAX_DIGITS,
+        decimal_places=QUANTITY_DECIMAL_PLACES,
+        allow_null=True,
+        read_only=True,
+    )
+    latest_count_date = serializers.DateField(allow_null=True, read_only=True)
+
+    class Meta:
+        model = Item
+        fields = ["id", "sku", "name", "stock_unit", "latest_on_hand", "latest_count_date"]
+        read_only_fields = fields
