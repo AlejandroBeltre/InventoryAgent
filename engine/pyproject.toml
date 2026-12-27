@@ -7,7 +7,12 @@ name = "inventory-engine"
 version = "0.1.0"
 description = "Pure Python forecasting and reorder-policy engine. No Django imports."
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+  "numpy>=2,<3",  # BSD-3-Clause
+  # Apache-2.0; forecasting models (S3-03). One minor version, because a new one can change the
+  # forecasts, and forecasts must be reproducible. It brings tqdm (MPL-2.0 and MIT), unmodified.
+  "statsforecast>=2.1.1,<2.2",
+]
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "mypy>=1.11"]
@@ -30,6 +35,6 @@ python_version = "3.12"
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["chronos.*", "huggingface_hub.*", "numpy.*", "pandas.*"]  # the optional extra, absent in CI
+module = ["chronos.*", "huggingface_hub.*", "pandas.*"]  # the optional extra, absent in CI
 ignore_missing_imports = true
 follow_imports = "skip"
