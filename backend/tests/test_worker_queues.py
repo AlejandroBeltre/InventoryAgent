@@ -53,6 +53,14 @@ def test_the_sweep_runs_every_hour_and_every_scheduled_task_exists() -> None:
     assert sweep["options"]["expires"] < 60 * 60
 
 
+def test_the_failed_logins_are_summarised_every_five_minutes() -> None:
+    """Otherwise the last window of a quiet system never reaches the audit log (S2-27 review I1)."""
+    schedule: dict[str, Any] = settings.CELERY_BEAT_SCHEDULE
+    flush = schedule["accounts.flush_login_failures"]
+    assert flush["schedule"] == crontab(minute="*/5")
+    assert flush["options"]["expires"] < 5 * 60
+
+
 def test_a_lost_import_task_is_not_run_again() -> None:
     """Acknowledged late, a file that kills its worker would kill the next one too."""
     for task in (tasks.check_import, tasks.commit_import):
