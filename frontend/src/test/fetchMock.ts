@@ -7,6 +7,8 @@ export interface RecordedCall {
   path: string;
   headers: Headers;
   body: unknown;
+  /** The body when it is a file. */
+  file?: Blob;
   credentials: RequestCredentials | undefined;
 }
 
@@ -71,6 +73,7 @@ export function installFetch(routes: Record<string, Handler | Handler[]>): { cal
       path,
       headers: new Headers(init?.headers),
       body: typeof raw === "string" ? (JSON.parse(raw) as unknown) : undefined,
+      ...(raw instanceof Blob ? { file: raw } : {}),
       credentials: init?.credentials,
     };
     calls.push(call);
@@ -86,4 +89,57 @@ export function installFetch(routes: Record<string, Handler | Handler[]>): { cal
   });
   vi.stubGlobal("fetch", mock);
   return { calls, count: (key) => calls.filter((c) => `${c.method} ${c.path}` === key).length };
+}
+
+/**
+ * Uploads go through XMLHttpRequest (fetch has no upload progress). This one answers from the same
+ * routes as installFetch, after reporting that half of the file was sent.
+ */
+export function installUploads(): void {
+  class FakeXhr {
+    upload: { onprogress: ((event: { lengthComputable: boolean; loaded: number; total: number }) => void) | null } = { onprogress: null };
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    onabort: (() => void) | null = null;
+    status = 0;
+    responseText = "";
+    private method = "";
+    private path = "";
+    private aborted = false;
+    private readonly sent = new Headers();
+    private received = new Headers();
+
+    open(method: string, path: string): void {
+      this.method = method;
+      this.path = path;
+    }
+    setRequestHeader(name: string, value: string): void {
+      this.sent.set(name, value);
+    }
+    getAllResponseHeaders(): string {
+      return [...this.received].map(([name, value]) => `${name}: ${value}\r\n`).join("");
+    }
+    abort(): void {
+      this.aborted = true;
+      this.onabort?.();
+    }
+    send(body: Blob): void {
+      this.upload.onprogress?.({ lengthComputable: true, loaded: body.size / 2, total: body.size });
+      fetch(this.path, { method: this.method, headers: this.sent, body })
+        .then(async (response) => {
+          this.status = response.status;
+          this.received = response.headers;
+          this.responseText = await response.text();
+          if (!this.aborted) {
+            this.onload?.();
+          }
+        })
+        .catch(() => {
+          if (!this.aborted) {
+            this.onerror?.();
+          }
+        });
+    }
+  }
+  vi.stubGlobal("XMLHttpRequest", FakeXhr);
 }

@@ -30,6 +30,10 @@ Decimals: the quantity hints take `{decimals}`; `field.on_hand` and `field.delta
 
 The `unit.<code>` keys now use the API's codes (`backend/catalog/units.py`): `unit`, `dozen`, `bag`, `sack`, `box`, `bottle`, `can`, `pack`, `bar`, `jar`, `ml`, `l` instead of the design's own (`unidad`, `docena`, `bolsa`, ...). The approved words did not change. Added `unit.fl_oz` and `unit.fl_oz.abbr`, a unit the API has and the design missed; the words are the ones the API already uses.
 
+## Revision 6 changes (import wizard, S2-09)
+
+Added for states that the import API has and the design missed: `import.status.checking`, `import.status.ready`, `import.status.cancelled`, `import.status.expired`, `import.stalled`, `import.blank_rows`. A job that waits for its check uses `import.status.queued`. Approval: see `../APPROVALS.md`.
+
 ## What is not here
 
 - Import template column headers (CSV/Excel). The backend (S2-05) owns them in Spanish and English; see api-needs.md N5.

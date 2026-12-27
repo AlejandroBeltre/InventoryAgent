@@ -22,7 +22,6 @@ export type IconName =
   | "check_circle"
   | "info"
   | "arrow_back"
-  | "construction"
   | "add"
   | "edit"
   | "block"
