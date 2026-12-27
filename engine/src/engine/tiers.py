@@ -14,6 +14,9 @@ Each tier needs everything the one below needs. The numbers are the defaults of 
   of purchase history, counted from the oldest order that has arrived.
 * SEASONAL (3): 104 weeks of history.
 
+Without a planning horizon (no supplier lead time is known) an item is MANUAL: nothing says how much
+history it needs or how far ahead to look, and a made-up lead time would be a guess.
+
 How history is measured
 -----------------------
 * Only up to the last sale or stock record. The series continues to the cutoff with weeks without
@@ -80,6 +83,7 @@ class TierReason(StrEnum):
 
 
 class NeedCode(StrEnum):
+    SUPPLIER_LEAD_TIME = "SUPPLIER_LEAD_TIME"  # no planning horizon without it
     USABLE_HISTORY_DAYS = "USABLE_HISTORY_DAYS"
     WEEKS_WITH_SALES = "WEEKS_WITH_SALES"
     HISTORY_WEEKS = "HISTORY_WEEKS"
@@ -184,7 +188,7 @@ def _purchase_history_days(purchases: Sequence[PurchaseEntry], as_of: date) -> i
 def _needs_by_tier(
     series: WeeklySeries,
     purchases: Sequence[PurchaseEntry],
-    horizon: PlanningHorizon,
+    horizon: PlanningHorizon | None,
     last_data: date | None,
     config: TierConfig,
 ) -> dict[Tier, list[Need]]:
@@ -198,10 +202,16 @@ def _needs_by_tier(
         return [Need(code, have, need) for code, have, need in amounts if have < need]
 
     history = (NeedCode.HISTORY_WEEKS, len(weeks))
-    baseline = lacking(
-        (NeedCode.USABLE_HISTORY_DAYS, 7 * len(usable), config.min_horizons * horizon.days),
-        (NeedCode.WEEKS_WITH_SALES, sum(d > 0 for d in usable), config.min_weeks_with_sales),
+    with_sales = (
+        NeedCode.WEEKS_WITH_SALES,
+        sum(d > 0 for d in usable),
+        config.min_weeks_with_sales,
     )
+    if horizon is None:
+        baseline = [Need(NeedCode.SUPPLIER_LEAD_TIME), *lacking(with_sales)]
+    else:
+        days = (NeedCode.USABLE_HISTORY_DAYS, 7 * len(usable), config.min_horizons * horizon.days)
+        baseline = lacking(days, with_sales)
     calibrated = lacking(
         (*history, config.calibrated_weeks),
         (
@@ -228,12 +238,13 @@ def assign_tier(
     series: WeeklySeries,
     *,
     purchases: Sequence[PurchaseEntry],
-    horizon: PlanningHorizon,
+    horizon: PlanningHorizon | None,
     config: TierConfig = DEFAULT_TIER_CONFIG,
 ) -> TierResult:
     """The tier of one item at one location. See the module docstring for the rules.
 
     `series` is the weekly series built from `history`; its `as_of` is the cutoff.
+    `horizon` is None when the item has no known lead time.
     """
     if history.key != series.key:
         raise ValueError(f"the history is of {history.key} and the series of {series.key}")

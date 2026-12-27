@@ -7,10 +7,16 @@ on:
     paths: &paths
       - engine/pyproject.toml
       - engine/src/engine/forecasting/**
+      - engine/src/engine/backtest.py
+      - engine/src/engine/stockouts.py
+      - engine/src/engine/synthetic.py
       - engine/src/engine/weekly.py
       - engine/tests/conftest.py
       - engine/tests/test_chronos2.py
       - engine/tests/test_forecaster_contract.py
+      - engine/tests/goldens.py
+      - engine/tests/test_goldens.py
+      - engine/tests/golden/chronos2.json
       - .github/workflows/chronos.yml
   push:
     branches: [main]
@@ -57,3 +63,10 @@ jobs:
           CHRONOS2_TESTS: "1"
           HF_HUB_OFFLINE: "1"
         run: pytest -k chronos2 --durations=5
+      # The weights are often only here, so a changed golden file is copied from this log.
+      - name: Show the new golden file
+        if: failure()
+        working-directory: engine
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python tests/goldens.py chronos2 --update && cat tests/golden/chronos2.json

@@ -1,0 +1,242 @@
+{
+  "made_with": {
+    "chronos-forecasting": "3.0.0",
+    "huggingface_hub": "2.8.0",
+    "inventory-engine": "0.1.0",
+    "numpy": "2.5.5",
+    "python": "3.12.16",
+    "torch": "2.16.0+cpu",
+    "transformers": "5.27.1"
+  },
+  "steady": {
+    "forecasts": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2026-02-23": [75.382, 84.899, 96.337],
+          "2026-03-02": [75.072, 84.74, 96.309],
+          "2026-03-09": [75.05, 84.675, 96.249]
+        }
+      }
+    },
+    "backtest": {
+      "status": "OK",
+      "origins": ["2025-08-31", "2025-09-14", "2025-09-28", "2025-10-12", "2025-10-26", "2025-11-09", "2025-11-23", "2025-12-07", "2025-12-21", "2026-01-04", "2026-01-18", "2026-02-01"],
+      "scale": 7.766234,
+      "models": {
+        "naive_baseline": {
+          "status": "OK",
+          "accuracy": {
+            "weeks": 36,
+            "pinball_low": 2.301372,
+            "pinball_median": 3.972222,
+            "pinball_high": 2.131261,
+            "pinball": 2.801618,
+            "mase": 1.022947,
+            "scaled_pinball": 0.360743
+          },
+          "relative_pinball": 1.0,
+          "missed": {}
+        },
+        "chronos2": {
+          "status": "OK",
+          "accuracy": {
+            "weeks": 36,
+            "pinball_low": 1.234044,
+            "pinball_median": 3.759486,
+            "pinball_high": 2.056806,
+            "pinball": 2.350112,
+            "mase": 0.968162,
+            "scaled_pinball": 0.302606
+          },
+          "relative_pinball": 0.838841,
+          "missed": {}
+        }
+      }
+    },
+    "forecasts_after_30_weeks": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2024-07-29": [73.659, 83.75, 93.457],
+          "2024-08-05": [72.976, 83.794, 94.066],
+          "2024-08-12": [72.707, 83.993, 94.593]
+        }
+      }
+    },
+    "forecasts_with_covariate": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2026-02-23": [75.393, 84.554, 95.107],
+          "2026-03-02": [75.257, 84.442, 95.128],
+          "2026-03-09": [75.213, 84.313, 95.048]
+        }
+      }
+    }
+  },
+  "intermittent": {
+    "forecasts": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2026-02-23": [0.047, 0.213, 5.625],
+          "2026-03-02": [0.022, 0.252, 6.05],
+          "2026-03-09": [0.015, 0.273, 6.21],
+          "2026-03-16": [0.035, 0.263, 5.938]
+        }
+      }
+    },
+    "backtest": {
+      "status": "OK",
+      "origins": ["2025-08-24", "2025-09-07", "2025-09-21", "2025-10-05", "2025-10-19", "2025-11-02", "2025-11-16", "2025-11-30", "2025-12-14", "2025-12-28", "2026-01-11", "2026-01-25"],
+      "scale": 2.480519,
+      "models": {
+        "naive_baseline": {
+          "status": "OK",
+          "accuracy": {
+            "weeks": 40,
+            "pinball_low": 0.21,
+            "pinball_median": 1.2125,
+            "pinball_high": 0.74156,
+            "pinball": 0.721353,
+            "mase": 0.977618,
+            "scaled_pinball": 0.290807
+          },
+          "relative_pinball": 1.0,
+          "missed": {}
+        },
+        "chronos2": {
+          "status": "OK",
+          "accuracy": {
+            "weeks": 40,
+            "pinball_low": 0.217255,
+            "pinball_median": 1.05335,
+            "pinball_high": 0.471572,
+            "pinball": 0.580726,
+            "mase": 0.849298,
+            "scaled_pinball": 0.234115
+          },
+          "relative_pinball": 0.805051,
+          "missed": {}
+        }
+      }
+    },
+    "forecasts_after_30_weeks": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2024-07-29": [0.0, 0.659, 6.079],
+          "2024-08-05": [0.0, 0.492, 5.578],
+          "2024-08-12": [0.0, 0.394, 5.55],
+          "2024-08-19": [0.0, 0.337, 5.456]
+        }
+      }
+    },
+    "forecasts_with_covariate": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2026-02-23": [0.097, 0.276, 5.559],
+          "2026-03-02": [0.08, 0.278, 5.939],
+          "2026-03-09": [0.063, 0.277, 6.105],
+          "2026-03-16": [0.082, 0.287, 5.887]
+        }
+      }
+    }
+  },
+  "seasonal": {
+    "forecasts": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2026-02-23": [57.821, 69.18, 80.809],
+          "2026-03-02": [53.298, 64.942, 76.454],
+          "2026-03-09": [49.309, 60.585, 72.185]
+        }
+      }
+    },
+    "backtest": {
+      "status": "OK",
+      "origins": ["2025-08-31", "2025-09-14", "2025-09-28", "2025-10-12", "2025-10-26", "2025-11-09", "2025-11-23", "2025-12-07", "2025-12-21", "2026-01-04", "2026-01-18", "2026-02-01"],
+      "scale": 9.135974,
+      "models": {
+        "naive_baseline": {
+          "status": "OK",
+          "accuracy": {
+            "weeks": 36,
+            "pinball_low": 3.046681,
+            "pinball_median": 6.905292,
+            "pinball_high": 2.456411,
+            "pinball": 4.136128,
+            "mase": 1.511671,
+            "scaled_pinball": 0.45273
+          },
+          "relative_pinball": 1.0,
+          "missed": {}
+        },
+        "chronos2": {
+          "status": "OK",
+          "accuracy": {
+            "weeks": 36,
+            "pinball_low": 1.838783,
+            "pinball_median": 3.712278,
+            "pinball_high": 1.530744,
+            "pinball": 2.360602,
+            "mase": 0.812673,
+            "scaled_pinball": 0.258385
+          },
+          "relative_pinball": 0.570728,
+          "missed": {}
+        }
+      }
+    },
+    "forecasts_after_30_weeks": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2024-07-29": [6.198, 16.294, 27.546],
+          "2024-08-05": [3.483, 16.373, 29.279],
+          "2024-08-12": [0.993, 16.443, 31.376]
+        }
+      }
+    },
+    "forecasts_with_covariate": {
+      "chronos2": {
+        "status": "OK",
+        "parameters": {
+          "revision": "29ec3766d36d6f73f0696f85560a422f50e8498c"
+        },
+        "weeks": {
+          "2026-02-23": [58.63, 69.209, 79.935],
+          "2026-03-02": [53.831, 64.822, 75.245],
+          "2026-03-09": [49.658, 60.178, 70.7]
+        }
+      }
+    }
+  }
+}

@@ -749,3 +749,37 @@ msgstr "Send the file name in the %(header)s header."
 
 msgid "The file is empty."
 msgstr "The file is empty."
+
+# S3-07: forecast runs and alerts
+msgid "Forecast run %(run)s failed. Open the run to see why."
+msgstr "Forecast run %(run)s failed. Open the run to see why."
+
+msgid "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
+msgstr "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
+
+msgid "There are no active items to forecast."
+msgstr "There are no active items to forecast."
+
+msgid "No item got a forecast, and at least one failed with an error."
+msgstr "No item got a forecast, and at least one failed with an error."
+
+msgid "The forecast run stopped with an error."
+msgstr "The forecast run stopped with an error."
+
+msgid "The forecast run took too long and was stopped."
+msgstr "The forecast run took too long and was stopped."
+
+msgid "The forecast run stopped responding."
+msgstr "The forecast run stopped responding."
+
+msgid "The forecast run could not be started."
+msgstr "The forecast run could not be started."
+
+msgid "There is not enough data to forecast this item."
+msgstr "There is not enough data to forecast this item."
+
+msgid "The forecast of this item failed with an error."
+msgstr "The forecast of this item failed with an error."
+
+msgid "A forecast run is already in progress. Wait until it ends."
+msgstr "A forecast run is already in progress. Wait until it ends."

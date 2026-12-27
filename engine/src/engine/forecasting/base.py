@@ -196,6 +196,12 @@ class Forecaster(ABC):
                 results[index] = self._from_answer(requests[index], answer)
         return tuple(results[index] for index in range(len(requests)))
 
+    @final
+    def failed(self, request: ForecastRequest, message: str) -> ForecastResult:
+        """The FAILED result of a request whose `forecast` call raised, for a caller that goes on
+        with its other series."""
+        return self._result(request, ForecastStatus.FAILED, message=message)
+
     def _result(
         self,
         request: ForecastRequest,
