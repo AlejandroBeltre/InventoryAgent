@@ -6,7 +6,7 @@ number, column and reason. Nothing is corrected silently.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, cast
 
@@ -14,8 +14,10 @@ import pytest
 from catalog.models import Item, Supplier, SupplierPart
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.utils import timezone
 from history.models import Purchase, Sale, StockRecord
 from history.services import get_default_location, validate_new_records, validate_record
+from imports.models import ImportRowError
 from tenants.context import tenant_context
 
 from tests.harness.world import World
@@ -222,6 +224,27 @@ def test_a_bad_cell_is_rejected_with_its_reason(
 ) -> None:
     seed_catalog(world.a.tenant)
     assert reasons(world, entity, good(entity, **{column: value})) == [(2, column, code)]
+
+
+@pytest.mark.parametrize(
+    ("entity", "column", "ahead"),
+    [("sales", "date", 1), ("stock", "as_of_date", 1), ("purchases", "ordered_date", 365)],
+)
+def test_the_last_date_of_each_file_is_the_last_date_of_its_form(
+    world: World, entity: str, column: str, ahead: int
+) -> None:
+    """Sales and counts: tomorrow at the latest (S2-38)."""
+    seed_catalog(world.a.tenant)
+    blank = {"received_date": ""} if entity == "purchases" else {}
+    last, after = (
+        (timezone.localdate() + timedelta(days=days)).isoformat() for days in (ahead, ahead + 1)
+    )
+    rows = [good(entity, **blank, **{column: value}) for value in (last, after)]
+    job = check_rows(world, entity, *rows)
+    assert job["valid_rows"] == 1
+    assert errors(world.a.tenant, job["id"]) == [(3, column, "date_out_of_range")]
+    with tenant_context(world.a.tenant):
+        assert ImportRowError.objects.get(job_id=job["id"]).params["max"] == last
 
 
 def test_every_reason_of_a_row_is_reported(world: World) -> None:

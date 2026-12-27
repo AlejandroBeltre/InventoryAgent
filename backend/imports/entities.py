@@ -90,7 +90,7 @@ class Column:
                 return CellProblem(
                     "date_out_of_range",
                     min=MIN_HISTORY_DATE.isoformat(),
-                    max=max_history_date().isoformat(),
+                    max=max_history_date(field.days_ahead).isoformat(),
                 )
             return CellProblem("invalid_date")
         if code == "min_value":

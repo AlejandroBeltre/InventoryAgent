@@ -462,7 +462,9 @@ def test_dates_outside_the_plausible_range_are_refused_and_the_edges_accepted(
     world: World, kind: str
 ) -> None:
     field = DATE_FIELD[kind]
-    for bad in ("1899-12-31", (date.today() + timedelta(days=366)).isoformat(), "9999-12-31"):
+    # What already happened may be dated tomorrow at the latest (S2-38).
+    ahead = 1 if kind in ("sale", "stockrecord", "stockadjustment") else 365
+    for bad in ("1899-12-31", day(-ahead - 1), "9999-12-31"):
         sent = good(kind, world.a, **{field: bad})
         if kind == "purchase":
             sent["received_date"] = None
@@ -471,13 +473,29 @@ def test_dates_outside_the_plausible_range_are_refused_and_the_edges_accepted(
         response = client(world.a).post(url(kind), sent, format="json")
         assert errors_of(response)[field][0]["code"] == "out_of_range"
     edge_min = good(kind, world.a, **{field: "1900-01-01"})
-    edge_max = good(kind, world.a, **{field: (date.today() + timedelta(days=365)).isoformat()})
+    edge_max = good(kind, world.a, **{field: day(-ahead)})
     for sent in (edge_min, edge_max):
         if kind == "purchase":
             sent["received_date"] = None
         if kind == "stockoutperiod":
             sent["end_date"] = None
-        assert client(world.a).post(url(kind), sent, format="json").status_code == 201
+        response = client(world.a).post(url(kind), sent, format="json")
+        assert response.status_code == 201
+    moved = client(world.a).patch(
+        url(kind, body(response)["id"]), {field: day(-ahead - 1)}, format="json"
+    )
+    assert errors_of(moved)[field][0]["code"] == "out_of_range"
+    assert day(-ahead) in errors_of(moved)[field][0]["message"]
+
+
+def test_a_record_stored_with_a_later_date_can_still_be_corrected(world: World) -> None:
+    """Rows saved before S2-38 may lie further ahead. Only a date that is sent is checked."""
+    row = create("sale", world.a)
+    with tenant_context(world.a.tenant):
+        Sale.objects.filter(pk=row["id"]).update(date=day(-30))
+    target = url("sale", row["id"])
+    assert client(world.a).patch(target, {"quantity": 4}, format="json").status_code == 200
+    assert client(world.a).patch(target, {"date": day(1)}, format="json").status_code == 200
 
 
 @pytest.mark.parametrize("field", ["unit_price"])
