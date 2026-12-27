@@ -30,6 +30,6 @@ python_version = "3.12"
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["chronos.*", "huggingface_hub.*", "numpy.*", "pandas.*"]  # the optional extra, absent in CI
+module = ["chronos.*", "huggingface_hub.*", "numpy.*", "pandas.*", "torch.*"]  # the optional extra, absent in CI
 ignore_missing_imports = true
 follow_imports = "skip"
