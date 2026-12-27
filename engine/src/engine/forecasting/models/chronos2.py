@@ -127,7 +127,7 @@ class Chronos2(Forecaster):
     supports_covariates = True
     batch_invariant = False
     # The packages behind the numbers; their versions are stored with every forecast (S3-06).
-    libraries = ("chronos-forecasting", "torch", "transformers", "numpy", "huggingface-hub")
+    libraries = ("chronos-forecasting", "torch", "transformers", "numpy", "huggingface_hub")
 
     def __init__(self, revision: str = WEIGHTS_REVISION) -> None:
         self._revision = revision

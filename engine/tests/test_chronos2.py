@@ -72,6 +72,7 @@ class FakePipeline:
 def nothing_loaded(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     if request.node.get_closest_marker("chronos2_weights") is None:
         monkeypatch.setattr(chronos2, "_loaded", {})
+        monkeypatch.setattr(Chronos2, "libraries", ())  # they may not be installed
 
 
 def use(monkeypatch: pytest.MonkeyPatch, pipeline: FakePipeline) -> FakePipeline:

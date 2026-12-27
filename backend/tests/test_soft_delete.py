@@ -201,7 +201,11 @@ def test_validation_reports_a_live_duplicate_and_ignores_a_deleted_one(
 def test_every_client_record_model_is_covered() -> None:
     soft = {m for m in apps.get_models() if issubclass(m, SoftDeletableModel)}
     assert soft == set(RECORD_MODELS.values())
-    data = {m for app in ("catalog", "history") for m in apps.get_app_config(app).get_models()}
+    data = {
+        m
+        for app in ("catalog", "history", "forecasts")
+        for m in apps.get_app_config(app).get_models()
+    }
     assert data - soft == {Location}  # every tenant needs its default location
 
 
