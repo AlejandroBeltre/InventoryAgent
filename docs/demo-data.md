@@ -63,6 +63,9 @@ history, because no person uploaded a file.
 | `--tenant`, `--tenant-name` | none | Slug and name of a new tenant to create. |
 | `--empty` | off | Create the tenant without data. |
 
+If writing the files fails, for example on a full disk, no tenant is created, but files already
+written stay: empty the folder before the next run.
+
 More rows than one import accepts (50,000) are split into numbered parts.
 
 ## What the data looks like
