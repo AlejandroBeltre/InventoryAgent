@@ -5,10 +5,9 @@ import { useTranslation } from "react-i18next";
 import { purchases, type OrderingOf, type PurchaseQuery } from "../api/history";
 import type { Purchase } from "../api/types";
 import type { Column } from "../components/DataTable";
-import { amountText, totalText } from "../i18n/decimals";
 import { formatDate } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
-import { DateCell, ItemCell, QuantityCell } from "./cells";
+import { AmountCell, DateCell, ItemCell, QuantityCell, TotalCell } from "./cells";
 import { DATE_FILTERS, dateFields } from "./dateFilter";
 import { HistoryNotes } from "./HistoryNotes";
 import { ImportLink } from "./ImportLink";
@@ -48,12 +47,12 @@ export function PurchasesPage(): React.JSX.Element {
       { key: "item", label: "field.item", sortable: true, cell: (row) => <ItemCell sku={row.item_sku} name={row.item_name} /> },
       { key: "supplier", label: "field.supplier", sortable: true, cell: (row) => row.supplier_name },
       { key: "quantity", label: "field.quantity", sortable: true, numeric: true, cell: (row) => <QuantityCell value={row.quantity} unit={row.item_stock_unit} /> },
-      { key: "unit_cost", label: "field.unit_cost", sortable: true, numeric: true, cell: (row) => amountText(row.unit_cost, language) },
-      { key: "total", label: "field.total", numeric: true, cell: (row) => totalText(row.quantity, row.unit_cost, language) },
+      { key: "unit_cost", label: "field.unit_cost", sortable: true, numeric: true, cell: (row) => <AmountCell value={row.unit_cost} /> },
+      { key: "total", label: "field.total", numeric: true, cell: (row) => <TotalCell quantity={row.quantity} unitCost={row.unit_cost} /> },
       { key: "received", label: "field.received_date", sortable: true, cell: (row) => <DateCell value={row.received_date} /> },
       { key: "status", label: "field.status", cell: (row) => <ReceivedPill received={row.received_date !== null} /> },
     ],
-    [language],
+    [],
   );
   return (
     <ListScreen<Purchase, OrderingOf<PurchaseQuery>>

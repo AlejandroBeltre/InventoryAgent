@@ -3,8 +3,8 @@ import type React from "react";
 import { useTranslation } from "react-i18next";
 
 import type { ImportColumn, ImportPreviewRow } from "../api/types";
-import { NOTHING } from "../data/cells";
-import { amountText, formatDecimal } from "../i18n/decimals";
+import { AmountCell, NOTHING } from "../data/cells";
+import { formatDecimal } from "../i18n/decimals";
 import { formatDate } from "../i18n/format";
 import type { Language } from "../i18n/language";
 import { unitName } from "../i18n/units";
@@ -16,7 +16,7 @@ const DATES: ReadonlySet<string> = new Set(["date", "ordered_date", "received_da
 const UNITS: ReadonlySet<string> = new Set(["stock_unit", "pack_unit", "net_content_unit"]);
 
 /** A value as the data screens will show it once it is imported. */
-function shown(t: TFunction, language: Language, key: string, value: unknown): string {
+function shown(t: TFunction, language: Language, key: string, value: unknown): React.ReactNode {
   if (value === null || value === undefined || value === "") {
     return NOTHING;
   }
@@ -33,7 +33,7 @@ function shown(t: TFunction, language: Language, key: string, value: unknown): s
     return formatDecimal(value, language);
   }
   if (AMOUNTS.has(key)) {
-    return amountText(value, language);
+    return <AmountCell value={value} />;
   }
   if (DATES.has(key)) {
     return formatDate(value, language);

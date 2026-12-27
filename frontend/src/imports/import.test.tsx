@@ -263,6 +263,14 @@ describe("upload", () => {
 });
 
 describe("review", () => {
+  test("costs in the preview name the organisation's currency (S2-34)", async () => {
+    const me = user({ tenant: { id: 1, name: "Distribuidora Costa Norte", slug: "costa-norte", currency_code: "DOP" } });
+    api({ ...signedInRoutes(me), "GET /api/imports/12/": always(READY) });
+    await open("/import?job=12");
+    const cost = (await screen.findByText("DOP")).closest("td");
+    expect(cost).toHaveTextContent("$285.00 DOP");
+  });
+
   test.each<[Language, string]>([
     ["en", "Import 47,998 valid rows"],
     ["es", "Importar 47,998 filas válidas"],

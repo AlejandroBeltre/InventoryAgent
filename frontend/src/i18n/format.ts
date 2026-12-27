@@ -12,11 +12,6 @@ export function formatNumber(value: number, language: Language, options?: Intl.N
   return new Intl.NumberFormat(intlLocale(language), options).format(value);
 }
 
-/** `currency` is an ISO 4217 code from the tenant settings (api-needs N2; not available yet). */
-export function formatMoney(value: number, currency: string, language: Language): string {
-  return formatNumber(value, language, { style: "currency", currency });
-}
-
 /** A moment (ISO 8601 with an offset), shown in the reader's own time zone. */
 export function formatDateTime(iso: string, language: Language): string {
   return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
