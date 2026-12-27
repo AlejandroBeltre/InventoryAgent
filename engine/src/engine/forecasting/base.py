@@ -3,10 +3,13 @@
 Callers use `Forecaster.forecast`; a model implements `_predict`. The base class checks everything
 that must hold for any model, so an adapter cannot forget it:
 
-* A series whose status is not OK gets no forecast; the result carries that status.
-* A series with fewer observed weeks than the model needs is INSUFFICIENT_DATA. This is only what
-  the model needs to compute at all. Whether a SKU has enough history to be useful is decided by the
-  calibration tiers.
+* A series that is INSUFFICIENT_DATA, or has fewer observed weeks than the model needs, gets an
+  INSUFFICIENT_DATA result. This is only what the model needs to compute at all. Whether a SKU has
+  enough history to be useful is decided by the calibration tiers.
+* An INCONSISTENT series (its stock history contradicts itself) is forecast like any other: its
+  recorded stockouts are masked, but stockouts that only the counts show are not. The model does not
+  judge this. The caller must run the calibration tier gate first, which decides whether such a
+  series is forecast and shows the warning.
 * Covariates given to a model that cannot take them raise UnsupportedCovariatesError.
 * A model reports a series that it could not forecast as a SeriesFailure, which becomes a FAILED
   result with its message. An exception is not caught here: it fails the whole batch, loudly.
@@ -52,7 +55,6 @@ class ModelContractError(RuntimeError):
 class ForecastStatus(StrEnum):
     OK = "OK"
     INSUFFICIENT_DATA = "INSUFFICIENT_DATA"
-    INCONSISTENT = "INCONSISTENT"  # the stock history contradicts itself
     FAILED = "FAILED"  # the model could not forecast this series
 
 
@@ -157,12 +159,11 @@ class Forecaster(ABC):
         for index, request in enumerate(requests):
             series = request.series
             observed = sum(value is not None for value in series.demand)
-            if series.status is not Status.OK:
-                message = "; ".join(e.message for e in series.errors) or "the series is not usable"
-                status = ForecastStatus(series.status.value)
-                results[index] = self._result(request, status, message=message)
-            elif observed < self.min_observed_weeks:
+            insufficient = series.status is Status.INSUFFICIENT_DATA
+            if insufficient or observed < self.min_observed_weeks:
                 message = f"{observed} observed week(s), the model needs {self.min_observed_weeks}"
+                if insufficient:
+                    message = "; ".join(e.message for e in series.errors) or "not enough data"
                 status = ForecastStatus.INSUFFICIENT_DATA
                 results[index] = self._result(request, status, message=message)
             else:

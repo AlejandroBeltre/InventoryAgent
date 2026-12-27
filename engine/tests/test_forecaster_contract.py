@@ -142,11 +142,19 @@ def test_too_few_observed_weeks_give_no_forecast(model: Forecaster) -> None:
     assert result.periods == () and result.message
 
 
-def test_a_series_with_contradictions_gives_no_forecast(model: Forecaster) -> None:
-    bad = replace(HISTORIES["steady"], status=Status.INCONSISTENT)
+def test_a_series_marked_insufficient_gives_no_forecast(model: Forecaster) -> None:
+    bad = replace(HISTORIES["steady"], status=Status.INSUFFICIENT_DATA)
     (result,) = model.forecast([ForecastRequest(bad, HORIZON)])
-    assert result.status is ForecastStatus.INCONSISTENT
+    assert result.status is ForecastStatus.INSUFFICIENT_DATA
     assert result.periods == () and result.message
+
+
+def test_contradicting_stock_records_are_left_to_the_tier_gate(model: Forecaster) -> None:
+    history = HISTORIES["steady"]
+    marked = replace(history, status=Status.INCONSISTENT)
+    assert model.forecast([ForecastRequest(marked, HORIZON)]) == model.forecast(
+        [ForecastRequest(history, HORIZON)]
+    )
 
 
 def test_covariates_are_used_or_refused(model: Forecaster) -> None:
