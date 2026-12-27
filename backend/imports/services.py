@@ -296,7 +296,7 @@ def _commit(job: ImportJob) -> str:
     validate_new_records(records)
     created = MODELS[Entity(job.entity)].objects.bulk_create(records, batch_size=BATCH)
     status = Status.COMPLETED_WITH_REJECTIONS if result.invalid_rows else Status.SUCCEEDED
-    for rows in _audit_batches(created):
+    for rows in audit_batches(created):
         _event(job, "rows_created", job.committed_by, entity=job.entity, rows=rows)
     storage.delete(job)
     # Last, so that the lock on the job is short: cancelling and giving up wait for it.
@@ -320,7 +320,7 @@ def _commit(job: ImportJob) -> str:
     return status.value
 
 
-def _audit_batches(records: list[TenantOwnedModel]) -> Iterator[list[dict[str, Any]]]:
+def audit_batches(records: list[TenantOwnedModel]) -> Iterator[list[dict[str, Any]]]:
     """Every created row with its values, in as few audit events as their size limit allows."""
     encoder = DjangoJSONEncoder()
     limit = MAX_PAYLOAD_BYTES - 512  # room for the rest of the payload
