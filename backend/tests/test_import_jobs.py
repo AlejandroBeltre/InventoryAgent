@@ -190,7 +190,7 @@ def test_a_retryable_failure_can_be_dropped_to_free_its_place(
     api = client(world.a)
     job = checked(api, "suppliers", SUPPLIERS)
     with monkeypatch.context() as patch:
-        patch.setattr(services, "_audit_batches", lambda rows: 1 / 0)
+        patch.setattr(services, "audit_batches", lambda rows: 1 / 0)
         assert committed(api, job["id"])["can_commit"]
     dropped = api.post(route("import-cancel", job["id"]))
     assert dropped.status_code == 200
