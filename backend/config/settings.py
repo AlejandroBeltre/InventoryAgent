@@ -179,8 +179,8 @@ IMPORT_WAITING_MINUTES = 120
 # hold the import worker for long while the others wait.
 IMPORT_MAX_WORKING_JOBS = 3
 IMPORT_MAX_UPLOADS_PER_HOUR = 30  # per tenant
-# S2-36: how long the rejected values and the preview of an ended import are kept. The owner has not
-# confirmed the 30 days yet.
+# S2-36: how long the rejected values and the preview of an ended import are kept (owner decision
+# 2026-12-27).
 try:
     IMPORT_DETAILS_RETENTION_DAYS = int(os.environ.get("IMPORT_DETAILS_RETENTION_DAYS", "30"))
 except ValueError as _exc:
