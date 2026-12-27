@@ -36,6 +36,8 @@ export type MfaEnrolConfirmResponse = Schemas["MfaEnrolConfirmResponse"];
 
 // The schema marks response fields with a model default as optional because the request may leave
 // them out. The serializers always send every field, so a row read from the API has all of them.
+export type Member = Required<Schemas["Member"]>;
+export type IssuedLink = Schemas["MfaEnrolmentLink"];
 export type Item = Required<Schemas["Item"]>;
 export type Supplier = Required<Schemas["Supplier"]>;
 export type ItemPatch = Schemas["PatchedItemRequest"];

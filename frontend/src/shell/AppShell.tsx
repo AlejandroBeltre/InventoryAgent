@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 
 import { useAuth } from "../auth/AuthContext";
-import { visibleNav } from "../auth/roles";
+import { canManageUsers, TEAM_NAV, visibleNav, type NavItem } from "../auth/roles";
 import { Icon } from "../components/Icon";
 import { LanguageSwitch } from "../components/LanguageSwitch";
 import { BrandMark } from "../components/Logo";
@@ -23,6 +23,19 @@ export function AppShell(): React.JSX.Element {
   const items = visibleNav(state.user?.role ?? null);
 
   useFocusMainOnNavigate(mainRef, location.pathname);
+
+  const navLink = (item: NavItem): React.JSX.Element => (
+    <NavLink
+      key={item.id}
+      to={item.path}
+      onClick={() => {
+        setNavOpen(false);
+      }}
+    >
+      <Icon name={item.icon} />
+      {t(item.labelKey)}
+    </NavLink>
+  );
 
   const label = navOpen ? t("a11y.menu_close") : t("a11y.menu_open");
   return (
@@ -57,18 +70,13 @@ export function AppShell(): React.JSX.Element {
       </header>
       <nav className={navOpen ? "sidebar open" : "sidebar"} id="sidebar" aria-label={t("a11y.main_nav")}>
         <h2>{t("nav.group_data")}</h2>
-        {items.map((item) => (
-          <NavLink
-            key={item.id}
-            to={item.path}
-            onClick={() => {
-              setNavOpen(false);
-            }}
-          >
-            <Icon name={item.icon} />
-            {t(item.labelKey)}
-          </NavLink>
-        ))}
+        {items.map(navLink)}
+        {canManageUsers(state.user?.role ?? null) ? (
+          <>
+            <h2 className="navgroup">{t("nav.group_admin")}</h2>
+            {navLink(TEAM_NAV)}
+          </>
+        ) : null}
       </nav>
       <main id="main" tabIndex={-1} ref={mainRef}>
         <OfflineBanner />
