@@ -27,6 +27,7 @@ docker compose exec api python manage.py generate_demo_data --output demo-data/f
     --tenant demo-food --tenant-name "Colmado Demo" --empty
 docker compose exec api python manage.py bootstrap_membership --tenant demo-food --email food@example.com
 docker compose exec api python manage.py mfa_enrolment_link --tenant demo-food --email food@example.com
+docker compose exec api python manage.py set_tenant_currency --tenant demo-food --currency USD
 ```
 
 ```
@@ -36,7 +37,11 @@ docker compose exec api python manage.py generate_demo_data --output demo-data/r
     --tenant demo-retail --tenant-name "Demo Store" --empty
 docker compose exec api python manage.py bootstrap_membership --tenant demo-retail --email retail@example.com
 docker compose exec api python manage.py mfa_enrolment_link --tenant demo-retail --email retail@example.com
+docker compose exec api python manage.py set_tenant_currency --tenant demo-retail --currency EUR
 ```
+
+The two currencies differ so that the review shows both. Without that step the amounts appear with no
+currency.
 
 The files are then in `backend/demo-data/` on your computer (git ignores that folder). Import them in
 the order of their numbers: suppliers, items, supplier parts, sales, purchases, stock. Every row is
