@@ -33,6 +33,9 @@ class Tenant(models.Model):
     currency_code = models.CharField(  # noqa: DJ001
         max_length=3, choices=Currency.choices, null=True, blank=True
     )
+    # S3-04: whether this tenant's forecasts may use Chronos-2. Read by tenants.forecasters; changed
+    # only through accounts.services.set_tenant_chronos2 (audited).
+    chronos2_enabled = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

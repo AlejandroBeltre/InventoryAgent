@@ -11,6 +11,10 @@ dependencies = []
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "mypy>=1.11"]
+# Chronos-2 (S3-04). Large, so it is in no default install. Install it only with the CPU build of
+# torch, as the README shows: the default Linux build brings NVIDIA libraries that are proprietary.
+# Apache-2.0. Upper bound: a new minor version can change the numbers, so it is reviewed first.
+chronos = ["chronos-forecasting>=3.0,<3.1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -18,8 +22,14 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = ["chronos2_weights: needs the real Chronos-2 model, see tests/conftest.py"]
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 mypy_path = "src"
+
+[[tool.mypy.overrides]]
+module = ["chronos.*", "huggingface_hub.*", "numpy.*"]  # the optional extra, absent in CI
+ignore_missing_imports = true
+follow_imports = "skip"
