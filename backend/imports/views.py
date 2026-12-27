@@ -257,7 +257,7 @@ class ImportViewSet(ListMixin, RetrieveMixin):
     )
     @action(detail=True, methods=["post"])
     def cancel(self, request: Request, pk: str = "") -> Response:
-        """Drop an import that was not committed, and its file."""
+        """Drop an import that was not committed, or a failed one that could be retried."""
         job = self.get_object()
         try:
             services.cancel(job, request.user)

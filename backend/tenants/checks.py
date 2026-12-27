@@ -14,6 +14,7 @@ from django.core.checks import CheckMessage, Error, register
 from django.db import models
 
 from .models import TenantManager, TenantOwnedModel
+from .soft_delete import LIVE, SoftDeletableModel, SoftDeleteManager
 
 # Framework apps whose models are not tenant data. Project apps must classify
 # every model: tenant-owned, or listed in settings.TENANT_EXEMPT_MODELS.
@@ -79,6 +80,24 @@ def check_tenant_owned_model(model: type[models.Model]) -> list[CheckMessage]:
     return errors
 
 
+def check_soft_deletable_model(model: type[models.Model]) -> list[CheckMessage]:
+    """E005: live-only managers, and uniqueness that ignores deleted rows."""
+    label = model._meta.label
+    problems = [
+        f"the {kind} manager is {type(manager).__name__}, not a SoftDeleteManager."
+        for kind, manager in (("default", model._default_manager), ("base", model._base_manager))
+        if not isinstance(manager, SoftDeleteManager)
+    ]
+    problems += [
+        f"UniqueConstraint {constraint.name!r} must use condition=LIVE."
+        for constraint in model._meta.constraints
+        if isinstance(constraint, models.UniqueConstraint) and constraint.condition != LIVE
+    ]
+    if model._meta.unique_together:
+        problems.append("unique_together also counts deleted rows; use UniqueConstraint.")
+    return [Error(f"{label}: {text}", obj=model, id="tenants.E005") for text in problems]
+
+
 def check_model_classified(model: type[models.Model], exempt: Iterable[str]) -> list[CheckMessage]:
     """E004: a project-app model must be tenant-owned or explicitly exempt."""
     if issubclass(model, TenantOwnedModel) or model._meta.label in set(exempt):
@@ -107,6 +126,8 @@ def check_tenant_models(
         for model in config.get_models():
             if issubclass(model, TenantOwnedModel):
                 errors.extend(check_tenant_owned_model(model))
+                if issubclass(model, SoftDeletableModel):
+                    errors.extend(check_soft_deletable_model(model))
             elif project_app:
                 errors.extend(check_model_classified(model, exempt))
     return errors
