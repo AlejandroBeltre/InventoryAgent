@@ -38,6 +38,9 @@ What lowers a tier or needs attention
 
 When several apply, `status` is the most serious one and `reasons` lists all of them.
 Ask `can_forecast` before making a forecast; do not infer it from the status.
+
+A forecast says nothing about stale data or contradicting stock. Store the tier, `status` and
+`reasons` with it, or the warning is lost.
 """
 
 from __future__ import annotations
