@@ -27,14 +27,18 @@ weekly high quantiles: that sum overstates it unless the weeks move together.
 from __future__ import annotations
 
 import math
+import platform
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from enum import StrEnum
+from functools import cache
+from importlib import metadata
 from typing import ClassVar, final
 
+from engine import __version__
 from engine.forecasting.quantiles import QuantileLevels
 from engine.stockouts import SeriesKey, Status
 from engine.weekly import WeeklySeries
@@ -121,10 +125,18 @@ class ForecastResult:
     status: ForecastStatus
     model: str
     parameters: Mapping[str, Parameter]
+    library_versions: Mapping[str, str]  # Python, the engine and `Forecaster.libraries`
     data_cutoff: date
     levels: QuantileLevels
     periods: tuple[PeriodForecast, ...] = ()
     message: str = ""  # why the status is not OK; for logs, not for the interface
+
+
+@cache
+def _library_versions(libraries: tuple[str, ...]) -> dict[str, str]:
+    """Raises PackageNotFoundError for a library that is not installed."""
+    own = {"python": platform.python_version(), "inventory-engine": __version__}
+    return own | {name: metadata.version(name) for name in libraries}
 
 
 class Forecaster(ABC):
@@ -133,6 +145,9 @@ class Forecaster(ABC):
     name: ClassVar[str]  # stored with every forecast: never reuse one for another method
     supports_covariates: ClassVar[bool] = False
     min_observed_weeks: ClassVar[int] = 1
+    # The distributions (names as in pip) whose version can change the numbers, also those that
+    # the model's own library uses. Their installed versions are stored with every forecast.
+    libraries: ClassVar[tuple[str, ...]] = ()
 
     @property
     def parameters(self) -> Mapping[str, Parameter]:
@@ -191,6 +206,7 @@ class Forecaster(ABC):
             status=status,
             model=self.name,
             parameters=dict(self.parameters),
+            library_versions=dict(_library_versions(self.libraries)),
             data_cutoff=request.series.as_of,
             levels=request.levels,
             periods=periods,
