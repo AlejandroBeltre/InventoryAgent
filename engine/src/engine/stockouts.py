@@ -79,7 +79,8 @@ DEFAULT_MAX_GAP_DAYS = 35
 Quantity = Decimal | int
 
 
-def _require_exact(name: str, value: object) -> None:
+def require_exact(name: str, value: object) -> None:
+    """Refuse a quantity that is not an exact, finite number."""
     if isinstance(value, bool) or not isinstance(value, Decimal | int):
         raise ValueError(f"{name} must be a Decimal or an int (got {type(value).__name__})")
     if isinstance(value, Decimal) and not value.is_finite():
@@ -108,6 +109,10 @@ class IssueCode(StrEnum):
     CONFLICTING_COUNTS = "CONFLICTING_COUNTS"
     RECORDS_AFTER_AS_OF_IGNORED = "RECORDS_AFTER_AS_OF_IGNORED"
     ADJUSTMENT_BEFORE_FIRST_COUNT = "ADJUSTMENT_BEFORE_FIRST_COUNT"
+    # Weekly series (engine.weekly)
+    NO_SALES = "NO_SALES"
+    INCOMPLETE_WEEK_EXCLUDED = "INCOMPLETE_WEEK_EXCLUDED"
+    SALES_DURING_STOCKOUT = "SALES_DURING_STOCKOUT"
 
 
 @dataclass(frozen=True, order=True)
@@ -125,7 +130,7 @@ class StockCount:
     is_stockout: bool = False
 
     def __post_init__(self) -> None:
-        _require_exact("on_hand", self.on_hand)
+        require_exact("on_hand", self.on_hand)
         if self.on_hand < 0:
             raise ValueError(f"on_hand must not be negative (got {self.on_hand})")
 
@@ -136,7 +141,7 @@ class StockAdjustmentEntry:
     delta: Quantity
 
     def __post_init__(self) -> None:
-        _require_exact("delta", self.delta)
+        require_exact("delta", self.delta)
         if self.delta == 0:
             raise ValueError("adjustment delta must not be zero")
 
