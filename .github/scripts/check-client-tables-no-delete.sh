@@ -20,7 +20,7 @@ tables=$(owner "SELECT table_name FROM information_schema.columns
 for table in $tables; do
   for stmt in "DELETE FROM $table" "TRUNCATE $table CASCADE"; do
     if out=$(app "$stmt" 2>&1); then fail "the app role ran: $stmt"; fi
-    grep -q "permission denied for table $table" <<<"$out" || fail "$stmt: unexpected error: $out"
+    grep -qw "permission denied for table $table" <<<"$out" || fail "$stmt: unexpected error: $out"
   done
   echo "ok: no DELETE or TRUNCATE on $table"
 done
@@ -58,4 +58,13 @@ if out=$(psql "$OWNER_URL" -v ON_ERROR_STOP=1 -v app_role="$role" -f "$grants" 2
   fail "the grants script accepted an unlisted table with deleted_at"
 fi
 grep -q "not in no_delete_tables: zz_soft_delete_probe" <<<"$out" || fail "unexpected error: $out"
+
+# So does a role that could still delete, for example through a predefined role.
+owner "DROP TABLE zz_soft_delete_probe"
+owner "GRANT pg_write_all_data TO $role"
+trap 'owner "REVOKE pg_write_all_data FROM $role"' EXIT
+if out=$(psql "$OWNER_URL" -v ON_ERROR_STOP=1 -v app_role="$role" -f "$grants" 2>&1); then
+  fail "the grants script accepted a role that can still delete client records"
+fi
+grep -q "can still DELETE or TRUNCATE" <<<"$out" || fail "unexpected error: $out"
 echo "ok: soft delete works, client records cannot be erased"

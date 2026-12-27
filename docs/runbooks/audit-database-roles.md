@@ -51,8 +51,12 @@ app role only.
 
 Add the table of every new `SoftDeletableModel` to the `no_delete_tables` list in
 `.github/scripts/db-grants.sql`. The script aborts if a table with a `deleted_at` column is missing
-from it, and a test compares the list with the models. This makes "client records are never erased" a
-database rule. It does not stop the OWNER role. Erasing data on a legal request would need the OWNER
+from it, and a test compares the list with the models. It also aborts if the app role can still delete
+from a listed table, for example through a role it inherits from.
+
+This makes "the app never erases the row of a client record" a database rule. It does not protect the
+contents: the app role needs UPDATE, so a raw UPDATE could still overwrite or hide a record without an
+audit event. It does not stop the OWNER role either. Erasing data on a legal request would need the OWNER
 and a procedure of its own, which does not exist yet.
 
 ## Railway steps (at deploy time)
@@ -89,6 +93,9 @@ and a procedure of its own, which does not exist yet.
    - `SELECT pg_has_role(current_user, '<owner role>', 'USAGE');` as APP must be false.
    - `SELECT has_table_privilege(current_user, 'audit_auditevent', p) FROM unnest(ARRAY['UPDATE','DELETE','TRUNCATE']) p;`
      as APP must return false, false, false.
+   - `SELECT c.relname, has_table_privilege(current_user, c.oid, 'DELETE, TRUNCATE') FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid WHERE a.attname = 'deleted_at' AND NOT a.attisdropped AND c.relkind = 'r';`
+     as APP must list the eight client tables, each with false (S2-37). `audit.E001` does not check
+     these. The grants script does, and aborts if the app role still has either right.
    - The migrate service logs show the grants script finished, the api start logs show no
      `audit.E001`.
 
@@ -99,7 +106,11 @@ and a procedure of its own, which does not exist yet.
   records exist: see `support-deletion.md`).
 - If the grants were applied wrongly, as OWNER revoke at once:
   `REVOKE UPDATE, DELETE, TRUNCATE ON audit_auditevent FROM <app role>;` (repeat for every
-  append-only table), then re-run the grants script.
+  append-only table) and `REVOKE DELETE, TRUNCATE ON <table> FROM <app role>;` for each client
+  table in `no_delete_tables`, then re-run the CURRENT grants script.
+- If the `migrate` service itself goes back to a version older than S2-37, its older grants script
+  gives DELETE on the client tables back. Run the current `db-grants.sql` as OWNER again right after,
+  and repeat the client-table query of step 5.
 - To cut the app role off entirely: `REVOKE ALL ON ALL TABLES IN SCHEMA public FROM <app role>;`
   and `ALTER ROLE <app role> NOLOGIN;`, then rotate its password.
 - Never set `AUDIT_REQUIRE_RESTRICTED_ROLE=0` to get past a failure without recording the
