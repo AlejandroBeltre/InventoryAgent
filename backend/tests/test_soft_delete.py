@@ -21,6 +21,7 @@ from django.core.management import CommandError, call_command
 from django.db import DatabaseError, IntegrityError, connection, models, transaction
 from django.test.utils import isolate_apps
 from django.utils import timezone
+from forecasts.models import ForecastRun
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from history.services import get_default_location, validate_record
 from support import services
@@ -206,7 +207,8 @@ def test_every_client_record_model_is_covered() -> None:
         for app in ("catalog", "history", "forecasts")
         for m in apps.get_app_config(app).get_models()
     }
-    assert data - soft == {Location}  # every tenant needs its default location
+    # Every tenant needs its default location, and a forecast run is a job, not a client record.
+    assert data - soft == {Location, ForecastRun}
 
 
 def test_nothing_outside_support_can_erase_or_mark_a_record(world: World) -> None:

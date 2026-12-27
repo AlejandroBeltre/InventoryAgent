@@ -59,7 +59,7 @@ def tier_of(
     adjustments: Sequence[StockAdjustmentEntry] = (),
     recorded: Sequence[RecordedPeriod] = (),
     as_of: date = AS_OF,
-    horizon: PlanningHorizon = HORIZON,
+    horizon: PlanningHorizon | None = HORIZON,
     config: TierConfig | None = None,
 ) -> TierResult:
     stock = SkuStockHistory(
@@ -129,6 +129,16 @@ def test_the_minimum_is_three_planning_horizons(lead: int, tier: Tier) -> None:
     if tier is Tier.MANUAL:
         assert r.status is TierStatus.INSUFFICIENT_DATA
         assert r.needs == (Need(NeedCode.USABLE_HISTORY_DAYS, 70, 72),)
+
+
+def test_without_a_lead_time_there_is_no_forecast_however_long_the_history() -> None:
+    result = full(110, horizon=None)
+    assert (result.tier, result.status) == (Tier.MANUAL, TierStatus.INSUFFICIENT_DATA)
+    assert result.needs == (Need(NeedCode.SUPPLIER_LEAD_TIME),)
+    assert full(3, horizon=None).needs == (
+        Need(NeedCode.SUPPLIER_LEAD_TIME),
+        Need(NeedCode.WEEKS_WITH_SALES, 3, 8),
+    )
 
 
 def test_exactly_three_horizons_are_enough() -> None:

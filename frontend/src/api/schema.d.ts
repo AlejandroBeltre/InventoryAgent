@@ -4,6 +4,23 @@
  */
 
 export interface paths {
+    "/api/alerts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Problems of background work, such as a forecast run that failed. */
+        get: operations["alerts_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/login/": {
         parameters: {
             query?: never;
@@ -295,6 +312,58 @@ export interface paths {
          *     allowed), and an Origin header, when present, must be in AUTH_ALLOWED_ORIGINS.
          */
         post: operations["auth_token_refresh_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/forecast-runs/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Forecast runs. A tenant has at most one that is queued or running. */
+        get: operations["forecast_runs_list"];
+        put?: never;
+        /** @description Forecast every active item in the background, with the data up to yesterday. */
+        post: operations["forecast_runs_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/forecast-runs/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Forecast runs. A tenant has at most one that is queued or running. */
+        get: operations["forecast_runs_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/forecasts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What each item got: a forecast, or the reason why it has none. Filter by `run`. */
+        get: operations["forecasts_list"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -874,12 +943,25 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Alert: {
+            readonly id: number;
+            code: components["schemas"]["AlertCodeEnum"];
+            /** @description The ids and numbers in the message. */
+            params: {
+                [key: string]: unknown;
+            };
+            readonly message: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
         /**
-         * @description * `same_file_imported` - same_file_imported
-         *     * `similar_key` - similar_key
+         * @description * `forecast_run_failed` - forecast_run_failed
+         *     * `forecast_run_partial` - forecast_run_partial
          * @enum {string}
          */
-        CodeEnum: "same_file_imported" | "similar_key";
+        AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial";
+        /** @enum {unknown} */
+        BlankEnum: "";
         /**
          * @description * `DOP` - DOP
          *     * `USD` - USD
@@ -899,6 +981,14 @@ export interface components {
             role: (components["schemas"]["RoleEnum"] | components["schemas"]["NullEnum"]) | null;
             can_approve_risky: boolean;
         };
+        /**
+         * @description * `0` - MANUAL
+         *     * `1` - BASELINE
+         *     * `2` - CALIBRATED
+         *     * `3` - SEASONAL
+         * @enum {integer}
+         */
+        DemotedFromEnum: 0 | 1 | 2 | 3;
         /**
          * @description * `user_inactive` - user_inactive
          *     * `no_membership` - no_membership
@@ -942,6 +1032,110 @@ export interface components {
             code: string;
             message: string;
         };
+        Forecast: {
+            readonly id: number;
+            run: number | null;
+            item: number;
+            item_sku: string;
+            item_name: string;
+            location: number;
+            status: components["schemas"]["ForecastStatusEnum"];
+            /** @description Why there is no forecast, or empty. */
+            readonly message: string;
+            /** Format: date */
+            readonly data_cutoff: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** @description 0 to 3; null when the item failed before it had a tier. */
+            tier: number | null;
+            /**
+             * @description Warnings about the data, also when there is a forecast. Empty without a tier.
+             *
+             *     * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+             *     * `STALE` - STALE
+             *     * `INCONSISTENT_STOCK` - INCONSISTENT_STOCK
+             *     * `OK` - OK
+             */
+            tier_status: components["schemas"]["TierStatusEnum"] | components["schemas"]["BlankEnum"];
+            tier_reasons: components["schemas"]["TierReasonsEnum"][];
+            /** @description What would raise the tier. */
+            tier_needs: components["schemas"]["TierNeed"][];
+            readonly demoted_from: (components["schemas"]["DemotedFromEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: date */
+            readonly last_data_date: string | null;
+            /** @description Empty when no model ran. */
+            model_name: string;
+            readonly horizon_weeks: number | null;
+            /** Format: double */
+            readonly low_level: number | null;
+            /** Format: double */
+            readonly high_level: number | null;
+            periods: components["schemas"]["ForecastPeriod"][];
+        };
+        ForecastPeriod: {
+            /**
+             * Format: date
+             * @description A Monday.
+             */
+            week_start: string;
+            low: string;
+            median: string;
+            high: string;
+        };
+        ForecastRun: {
+            readonly id: number;
+            status: components["schemas"]["ForecastRunStatusEnum"];
+            /** @description Why the run failed; null if it did not. */
+            readonly error: components["schemas"]["ForecastRunError"] | null;
+            /** Format: date */
+            readonly data_cutoff: string;
+            readonly review_period_days: number;
+            /** @description The active items; null until a worker starts the run. */
+            total_items: number | null;
+            /** @description Items that got a forecast so far. */
+            forecast_items: number;
+            /** @description Items without enough data so far. */
+            insufficient_items: number;
+            /** @description Items that failed so far. */
+            failed_items: number;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly started_at: string | null;
+            /** Format: date-time */
+            readonly finished_at: string | null;
+        };
+        ForecastRunError: {
+            code: components["schemas"]["ForecastRunErrorCodeEnum"];
+            message: string;
+        };
+        /**
+         * @description * `no_default_location` - no_default_location
+         *     * `no_active_items` - no_active_items
+         *     * `no_forecasts` - no_forecasts
+         *     * `run_failed` - run_failed
+         *     * `timed_out` - timed_out
+         *     * `stalled` - stalled
+         *     * `queue_unavailable` - queue_unavailable
+         * @enum {string}
+         */
+        ForecastRunErrorCodeEnum: "no_default_location" | "no_active_items" | "no_forecasts" | "run_failed" | "timed_out" | "stalled" | "queue_unavailable";
+        /**
+         * @description * `queued` - queued
+         *     * `running` - running
+         *     * `succeeded` - succeeded
+         *     * `partial` - partial
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        ForecastRunStatusEnum: "queued" | "running" | "succeeded" | "partial" | "failed";
+        /**
+         * @description * `OK` - OK
+         *     * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+         *     * `FAILED` - FAILED
+         * @enum {string}
+         */
+        ForecastStatusEnum: "OK" | "INSUFFICIENT_DATA" | "FAILED";
         ImportColumn: {
             key: string;
             label: string;
@@ -1062,12 +1256,18 @@ export interface components {
             columns: components["schemas"]["ImportColumn"][];
         };
         ImportWarning: {
-            code: components["schemas"]["CodeEnum"];
+            code: components["schemas"]["ImportWarningCodeEnum"];
             message: string;
             params: {
                 [key: string]: unknown;
             };
         };
+        /**
+         * @description * `same_file_imported` - same_file_imported
+         *     * `similar_key` - similar_key
+         * @enum {string}
+         */
+        ImportWarningCodeEnum: "same_file_imported" | "similar_key";
         Item: {
             readonly id: number;
             sku: string;
@@ -1251,6 +1451,51 @@ export interface components {
         NullEnum: null;
         /** @enum {string} */
         PackUnitEnum: "bag" | "sack" | "box" | "bottle" | "can" | "pack" | "bar" | "jar" | "pallet";
+        PaginatedAlertList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Alert"][];
+        };
+        PaginatedForecastList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Forecast"][];
+        };
+        PaginatedForecastRunList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ForecastRun"][];
+        };
         PaginatedImportJobList: {
             /** @example 123 */
             count: number;
@@ -1857,6 +2102,41 @@ export interface components {
              */
             currency_code: (components["schemas"]["CurrencyCodeEnum"] | components["schemas"]["NullEnum"]) | null;
         };
+        TierNeed: {
+            code: components["schemas"]["TierNeedCodeEnum"];
+            have: number | null;
+            required: number | null;
+        };
+        /**
+         * @description * `SUPPLIER_LEAD_TIME` - SUPPLIER_LEAD_TIME
+         *     * `USABLE_HISTORY_DAYS` - USABLE_HISTORY_DAYS
+         *     * `WEEKS_WITH_SALES` - WEEKS_WITH_SALES
+         *     * `HISTORY_WEEKS` - HISTORY_WEEKS
+         *     * `VERIFIED_STOCK_WEEKS` - VERIFIED_STOCK_WEEKS
+         *     * `PURCHASE_HISTORY_DAYS` - PURCHASE_HISTORY_DAYS
+         *     * `CONSISTENT_STOCK` - CONSISTENT_STOCK
+         *     * `RECENT_DATA` - RECENT_DATA
+         * @enum {string}
+         */
+        TierNeedCodeEnum: "SUPPLIER_LEAD_TIME" | "USABLE_HISTORY_DAYS" | "WEEKS_WITH_SALES" | "HISTORY_WEEKS" | "VERIFIED_STOCK_WEEKS" | "PURCHASE_HISTORY_DAYS" | "CONSISTENT_STOCK" | "RECENT_DATA";
+        /**
+         * @description * `BELOW_MINIMUM` - BELOW_MINIMUM
+         *     * `MEETS_BASELINE` - MEETS_BASELINE
+         *     * `MEETS_CALIBRATED` - MEETS_CALIBRATED
+         *     * `MEETS_SEASONAL` - MEETS_SEASONAL
+         *     * `STALE_DATA` - STALE_DATA
+         *     * `INCONSISTENT_STOCK` - INCONSISTENT_STOCK
+         * @enum {string}
+         */
+        TierReasonsEnum: "BELOW_MINIMUM" | "MEETS_BASELINE" | "MEETS_CALIBRATED" | "MEETS_SEASONAL" | "STALE_DATA" | "INCONSISTENT_STOCK";
+        /**
+         * @description * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+         *     * `STALE` - STALE
+         *     * `INCONSISTENT_STOCK` - INCONSISTENT_STOCK
+         *     * `OK` - OK
+         * @enum {string}
+         */
+        TierStatusEnum: "INSUFFICIENT_DATA" | "STALE" | "INCONSISTENT_STOCK" | "OK";
         /**
          * @description A new access token. The refresh token is set in the HttpOnly cookie `refresh_token`
          *     (SameSite=Strict, Path=/api/auth/token/), never in the body.
@@ -1958,6 +2238,38 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    alerts_list: {
+        parameters: {
+            query?: {
+                code?: "forecast_run_failed" | "forecast_run_partial";
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
+                ordering?: ("code" | "created_at" | "id" | "-code" | "-created_at" | "-id")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description Search terms (at most 5) over: code */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedAlertList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     auth_login_create: {
         parameters: {
             query?: never;
@@ -2721,6 +3033,137 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    forecast_runs_list: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
+                ordering?: ("created_at" | "id" | "status" | "-created_at" | "-id" | "-status")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description Search terms (at most 5) over: status */
+                search?: string;
+                status?: "queued" | "running" | "succeeded" | "partial" | "failed";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedForecastRunList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    forecast_runs_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description forecast_run_in_progress. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description queue_unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    forecast_runs_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    forecasts_list: {
+        parameters: {
+            query?: {
+                item?: number;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
+                ordering?: ("created_at" | "id" | "item_sku" | "status" | "tier" | "-created_at" | "-id" | "-item_sku" | "-status" | "-tier")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                run?: number;
+                /** @description Search terms (at most 5) over: item__sku, item__name */
+                search?: string;
+                status?: "OK" | "INSUFFICIENT_DATA" | "FAILED";
+                tier_status?: "INSUFFICIENT_DATA" | "STALE" | "INCONSISTENT_STOCK" | "OK";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedForecastList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     import_errors_list: {

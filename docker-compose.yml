@@ -89,7 +89,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    # Everything except imports: emails, the login-failure flush, the import sweep.
+    # Everything except imports and forecast runs: emails, the login-failure flush, the sweeps.
     restart: unless-stopped
     command: celery -A config worker -Q celery --loglevel=info
     environment: *backend-env
@@ -118,6 +118,21 @@ services:
       WORKER_CHILD_MEMORY_MB: "640"
     mem_limit: 1536m
     memswap_limit: 1536m
+    volumes: *backend-volumes
+    depends_on: *backend-depends
+
+  # S3-07: forecast runs, and nothing else. One process: a run keeps one CPU busy for minutes.
+  worker-forecasts:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    command: >
+      celery -A config worker -Q forecasts --loglevel=info
+      --concurrency=1 --prefetch-multiplier=1
+    environment: *backend-env
+    mem_limit: 1024m
+    memswap_limit: 1024m
     volumes: *backend-volumes
     depends_on: *backend-depends
 

@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "catalog",
     "history",
     "imports",
+    "alerts",
     "forecasts",
     "support",
 ]
@@ -76,9 +77,13 @@ CELERY_TASK_ALWAYS_EAGER = False
 # included, stays in the default queue ("celery"). A worker reads only the queues it is started
 # with (-Q): docs/runbooks/workers.md.
 IMPORT_QUEUE = "imports"
+# S3-07: forecast runs too. One can take many minutes, and the forecasting packages stay in the
+# memory of every process that has used them.
+FORECAST_QUEUE = "forecasts"
 CELERY_TASK_ROUTES = {
     "imports.check": {"queue": IMPORT_QUEUE},
     "imports.commit": {"queue": IMPORT_QUEUE},
+    "forecasts.run": {"queue": FORECAST_QUEUE},
 }
 # Sent by the one `celery beat` process. A run that no worker picked up before the next is due is
 # dropped, because the next one does the same.
@@ -92,6 +97,11 @@ CELERY_BEAT_SCHEDULE = {
     "imports.sweep": {
         "task": "imports.sweep",
         "schedule": crontab(minute="17"),
+        "options": {"expires": 55 * 60},
+    },
+    "forecasts.sweep": {
+        "task": "forecasts.sweep",
+        "schedule": crontab(minute="47"),
         "options": {"expires": 55 * 60},
     },
 }
@@ -188,6 +198,15 @@ except ValueError as _exc:
     raise RuntimeError("IMPORT_DETAILS_RETENTION_DAYS must be an integer") from _exc
 if not 1 <= IMPORT_DETAILS_RETENTION_DAYS <= 3650:
     raise RuntimeError("IMPORT_DETAILS_RETENTION_DAYS must be between 1 and 3650")
+
+# ---- Forecast runs (S3-07). Every value is a proposed default, not a decision: see the PR. ---
+# The planning horizon is the lead time plus this, until it is a setting of the tenant (FR-D2).
+FORECAST_REVIEW_PERIOD_DAYS = 7
+FORECAST_RUN_MAX_MINUTES = 120  # a run that takes longer ends as failed (`timed_out`)
+# A run saves its progress every few seconds. Silence for this long means that its worker is gone.
+FORECAST_STALLED_MINUTES = 30
+# One worker takes the runs of all tenants in turn, so a run can wait for some others to end.
+FORECAST_WAITING_MINUTES = 6 * 60
 
 # ---- JWT (S2-01). Every value is a proposed default, not a decision: see the PR. ----------
 JWT_ACCESS_SECONDS = 10 * 60

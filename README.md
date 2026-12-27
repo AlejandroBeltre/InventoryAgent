@@ -27,6 +27,7 @@ docker compose up --build
 | `api` | http://localhost:8000 | Runs migrations on start, then the Django dev server |
 | `worker` | none | Celery worker on the same image as `api`: emails and maintenance tasks |
 | `worker-imports` | none | A second worker with a memory limit, for file imports only |
+| `worker-forecasts` | none | A third worker, for forecast runs only |
 | `beat` | none | Sends the scheduled tasks. Run exactly one |
 | `web` | http://localhost:5173 | Vite dev server |
 | `db` | localhost:5432 | PostgreSQL 16, user/password/db `inventory` (dev only) |
@@ -61,7 +62,7 @@ npm --prefix frontend install
 
 Without `DATABASE_URL` the backend uses SQLite. Set `DJANGO_DEBUG=1` for local runs, or provide `DJANGO_SECRET_KEY`; settings refuse to load with neither.
 
-To run background tasks without Docker, start one worker that reads both queues: `cd backend && celery -A config worker -Q celery,imports`. Without `-Q`, file imports wait for ever in their own queue. Details: `docs/runbooks/workers.md`.
+To run background tasks without Docker, start one worker that reads every queue: `cd backend && celery -A config worker -Q celery,imports,forecasts`. Without `-Q`, file imports and forecast runs wait for ever in their own queues. Details: `docs/runbooks/workers.md`.
 
 ## Chronos-2 (optional)
 
