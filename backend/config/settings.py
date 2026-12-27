@@ -79,9 +79,15 @@ CELERY_TASK_ROUTES = {
     "imports.check": {"queue": IMPORT_QUEUE},
     "imports.commit": {"queue": IMPORT_QUEUE},
 }
-# Sent by the one `celery beat` process. A run that no worker picked up within the hour is dropped,
-# because the next one does the same.
+# Sent by the one `celery beat` process. A run that no worker picked up before the next is due is
+# dropped, because the next one does the same.
 CELERY_BEAT_SCHEDULE = {
+    # S2-27: failed logins reach the audit log at most this long after their 15-minute window ended.
+    "accounts.flush_login_failures": {
+        "task": "accounts.flush_login_failures",
+        "schedule": crontab(minute="*/5"),
+        "options": {"expires": 4 * 60},
+    },
     "imports.sweep": {
         "task": "imports.sweep",
         "schedule": crontab(minute="17"),
