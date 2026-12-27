@@ -103,6 +103,13 @@ jobs:
           fi
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "DROP TABLE zz_audit_probe"
 
+      # S2-37: client records can be marked deleted by support but never erased by the app.
+      - name: App role cannot erase client records, soft delete still works
+        env:
+          OWNER_URL: postgres://inventory:inventory@localhost:5432/inventory
+          APP_URL: postgres://inventory_app:inventory_app@localhost:5432/inventory
+        run: bash .github/scripts/check-client-tables-no-delete.sh
+
   engine:
     name: engine (mypy, pytest)
     runs-on: ubuntu-latest
