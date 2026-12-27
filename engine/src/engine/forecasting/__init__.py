@@ -20,6 +20,7 @@ from engine.forecasting.base import (
 )
 from engine.forecasting.quantiles import QuantileLevels
 from engine.forecasting.registry import ForecasterRegistry, UnknownModelError, registry
+from engine.forecasting.snapshot import dump_inputs, dump_result, load_periods, load_request
 
 __all__ = [
     "Covariate",
@@ -36,5 +37,9 @@ __all__ = [
     "SeriesFailure",
     "UnknownModelError",
     "UnsupportedCovariatesError",
+    "dump_inputs",
+    "dump_result",
+    "load_periods",
+    "load_request",
     "registry",
 ]

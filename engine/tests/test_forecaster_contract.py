@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ast
+import inspect
 import json
+import sys
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
+from importlib import metadata
 
 import pytest
 
@@ -94,6 +98,21 @@ def test_the_result_says_how_it_was_made(model: Forecaster) -> None:
     assert (result.data_cutoff, result.levels) == (history.as_of, levels)
     assert registry.create(result.model, **result.parameters).parameters == result.parameters
     assert json.loads(json.dumps(dict(result.parameters))) == result.parameters
+
+
+def test_the_libraries_behind_the_numbers_are_declared(model: Forecaster) -> None:
+    source = inspect.getsource(inspect.getmodule(type(model)) or type(model))
+    imported: set[str] = set()
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            imported |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            imported.add(node.module.split(".")[0])
+    distributions = metadata.packages_distributions()
+    for package in imported - sys.stdlib_module_names - {"engine"}:
+        assert set(distributions[package]) & set(model.libraries), f"{package} is not declared"
+    (result,) = model.forecast([ForecastRequest(HISTORIES["steady"], HORIZON)])
+    assert set(result.library_versions) == {"python", "inventory-engine", *model.libraries}
 
 
 def test_the_same_request_gives_the_same_result(model: Forecaster) -> None:
