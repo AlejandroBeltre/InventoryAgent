@@ -6,7 +6,7 @@
 
 This is a measurement, not a test: it checks no numbers and runs in no normal check. The workflow
 `chronos-benchmark` runs it when these files change or on request. To measure a server, run the
-commands above on it, with `--suite quick` for the cases that decide (`--cpus` sets their sizes).
+commands above on it, with `--suite client` for the cases that decide (`--cpus` sets their sizes).
 
 * Every case runs in a process of its own, so its peak memory is its own.
 * A case is held to `cpus` CPUs by affinity, and torch gets `threads` threads. CPUs are taken in
@@ -85,36 +85,52 @@ class Case:
 
 
 def full_suite(cpu_counts: Sequence[int]) -> list[Case]:
+    """What the time and memory depend on. About an hour on 4 vCPUs."""
     most = max(cpu_counts)
     cases = [
         Case("size", model, cpus, cpus, (1, 50, 500)) for cpus in cpu_counts for model in WEIGHTS
     ]
-    base = {model: Case("", model, most, most, (500,)) for model in WEIGHTS}
-    for model, case in base.items():
-        cases += [
-            replace(case, group="batch", series=(1024,), batch_rows=rows)
-            for rows in (16, 32, 64, 128, 256, 512)
-        ]
-        cases.append(replace(case, group="covariates", covariates=3))
-        cases.append(replace(case, group="history", history_weeks=52))
-        cases.append(replace(case, group="history", history_weeks=156))
-        cases.append(replace(case, group="horizon", horizon_weeks=4))
-        cases.append(replace(case, group="horizon", horizon_weeks=26))
+    for model in WEIGHTS:
+        case = Case("", model, most, most, (500,))
         if model != CHRONOS_2:
             cases.append(replace(case, group="settings", setting="library", batch_rows=128))
             cases.append(replace(case, group="settings", setting="lean"))
-    # More threads than CPUs: what happens when torch counts the processors of the host machine.
-    cases += [Case("threads", CHRONOS_2, 2, threads, (500,)) for threads in (1, 2, 4, 8, 32)]
-    return cases + quick_suite(cpu_counts)
+        if model == "chronos-3-small":
+            continue  # it follows the mini one, several times slower
+        cases += [
+            replace(case, group="batch", series=(1024,), batch_rows=rows)
+            for rows in (64, 128, 256, 512)
+        ]
+        cases.append(replace(case, group="covariates", covariates=3))
+        cases += [replace(case, group="history", history_weeks=weeks) for weeks in (52, 156)]
+        cases += [replace(case, group="horizon", horizon_weeks=weeks) for weeks in (4, 26)]
+    return cases + [case for case in client_suite(cpu_counts) if case.model == CHRONOS_2]
 
 
-def quick_suite(cpu_counts: Sequence[int]) -> list[Case]:
-    """One full client per model and CPU count."""
+def client_suite(cpu_counts: Sequence[int]) -> list[Case]:
+    """One full client per model and CPU count: the suite for choosing the size of a server."""
     return [
         Case("client", model, cpus, cpus, (FULL_CLIENT,), adapter=model == CHRONOS_2)
         for cpus in cpu_counts
         for model in WEIGHTS
     ]
+
+
+def threads_suite(cpu_counts: Sequence[int]) -> list[Case]:
+    """More threads than CPUs, as when torch counts the processors of the host machine.
+
+    Each case runs three times, in processes of its own, because a slow run can last for the whole
+    process. Run it under a CPU quota to see what a container with a limit does.
+    """
+    return [
+        Case("threads", CHRONOS_2, cpus, threads, (200,))
+        for cpus in cpu_counts
+        for _ in range(3)
+        for threads in (1, 2, 4, 8)
+    ]
+
+
+SUITES = {"full": full_suite, "client": client_suite, "threads": threads_suite}
 
 
 def histories(count: int, weeks: int) -> list[tuple[WeekBucket, ...]]:
@@ -301,7 +317,7 @@ def machine() -> dict[str, Any]:
 
 HEADER = (
     "| group | model | setting | CPUs | threads | rows per batch | history | horizon | covariates "
-    "| series | seconds | ms per series | series per second | peak MB | load s |"
+    "| series | seconds | slowest | ms per series | series per second | peak MB | load s |"
 )
 
 
@@ -312,9 +328,10 @@ def rows(case: Case, result: dict[str, Any]) -> list[str]:
         f"| {case.horizon_weeks} | {case.covariates} "
     )
     if "error" in result:
-        return [start + f"| FAILED: {' '.join(result['error'].split())[-300:]} |" + " |" * 5]
+        return [start + f"| FAILED: {' '.join(result['error'].split())[-300:]} |" + " |" * 6]
     return [
-        start + f"| {t['series']} | {t['seconds']:.3f} | {1000 * t['seconds'] / t['series']:.1f} "
+        start
+        + f"| {t['series']} | {t['seconds']:.3f} | {t['slowest']:.3f} | {1000 * t['seconds'] / t['series']:.1f} "
         f"| {t['series'] / t['seconds']:.0f} | {t['peak_mb']:.0f} | {result['load_seconds']:.1f} |"
         for t in result["timings"]
     ]
@@ -322,7 +339,7 @@ def rows(case: Case, result: dict[str, Any]) -> list[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Times Chronos on this machine's CPU.")
-    parser.add_argument("--suite", choices=("full", "quick"), default="full")
+    parser.add_argument("--suite", choices=tuple(SUITES), default="full")
     parser.add_argument("--cpus", type=int, nargs="+", default=[1, 2, 4])
     parser.add_argument("--output", type=Path, help="where to write every result as JSON")
     parser.add_argument("--download", action="store_true", help="only fetch the pinned weights")
@@ -340,12 +357,11 @@ def main() -> int:
         print(json.dumps(run_case(Case(**fields))))
         return 0
 
-    suite = full_suite if options.suite == "full" else quick_suite
     about = machine()
     print("\n".join(f"- {name}: {value}" for name, value in about.items()))
     print(f"\n{HEADER}\n|{'---|' * (HEADER.count('|') - 1)}", flush=True)
     results = []
-    for case in suite(options.cpus):
+    for case in SUITES[options.suite](options.cpus):
         result = run_isolated(case)
         results.append({"case": asdict(case), **result})
         print("\n".join(rows(case, result)), flush=True)

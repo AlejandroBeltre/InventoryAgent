@@ -47,6 +47,21 @@ jobs:
         run: |
           set -o pipefail
           python engine/benchmarks/chronos_cpu.py --output results.json | tee results.md
+      - name: More threads than CPUs
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: |
+          set -o pipefail
+          python engine/benchmarks/chronos_cpu.py --suite threads --cpus 2 | tee -a results.md
+      # A container with a CPU limit sees every processor of its host but may use only its share.
+      - name: More threads than a CPU quota of 2
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: |
+          set -o pipefail
+          sudo --preserve-env systemd-run --scope --quiet -p CPUQuota=200% --uid="$(id -u)" \
+            "$(which python)" engine/benchmarks/chronos_cpu.py --suite threads --cpus 4 \
+            | tee -a results.md
       - name: Show the table on the run's page
         if: always()
         run: if [ -f results.md ]; then cat results.md >> "$GITHUB_STEP_SUMMARY"; fi

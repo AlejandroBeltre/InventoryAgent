@@ -77,7 +77,7 @@ cd backend && python manage.py set_tenant_chronos2 --tenant <slug> --on
 - The weights (about 480 MB) go to the Hugging Face cache (`HF_HOME`). A forecast never downloads them: without them it fails.
 - The switch is per tenant, and `--off` turns it off. A tenant without it is refused the model; no other model takes its place.
 - Its tests on the real weights run in the `chronos` workflow, or with `CHRONOS2_TESTS=1 pytest -k chronos2` in `engine/`.
-- Time and memory on a CPU: `engine/benchmarks/chronos_cpu.py`, also as the `chronos-benchmark` workflow. Run it with `--suite quick` on a server before choosing its size.
+- Time and memory on a CPU: `engine/benchmarks/chronos_cpu.py`, also as the `chronos-benchmark` workflow. Run it with `--suite client` on a server before choosing its size.
 
 ## Commands
 
