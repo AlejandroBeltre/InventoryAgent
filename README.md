@@ -23,7 +23,9 @@ docker compose up --build
 | Service | URL / port | Notes |
 |---|---|---|
 | `api` | http://localhost:8000 | Runs migrations on start, then the Django dev server |
-| `worker` | none | Celery worker on the same image as `api` |
+| `worker` | none | Celery worker on the same image as `api`: emails and maintenance tasks |
+| `worker-imports` | none | A second worker with a memory limit, for file imports only |
+| `beat` | none | Sends the scheduled tasks. Run exactly one |
 | `web` | http://localhost:5173 | Vite dev server |
 | `db` | localhost:5432 | PostgreSQL 16, user/password/db `inventory` (dev only) |
 | `redis` | localhost:6379 | Celery broker and result backend |
@@ -41,7 +43,7 @@ Stop with `docker compose down` (add `-v` to delete the database volume).
 
 ### Two database roles (audit log, NFR-4)
 
-Compose runs migrations as the owner role `inventory` (the `migrate` service), applies the grants (the `db-grants` service), and runs the `api` and `worker` as the restricted role `inventory_app`, which can only SELECT and INSERT on the audit table. Details and the Railway steps: `docs/runbooks/audit-database-roles.md`.
+Compose runs migrations as the owner role `inventory` (the `migrate` service), applies the grants (the `db-grants` service), and runs the `api`, the workers and `beat` as the restricted role `inventory_app`, which can only SELECT and INSERT on the audit table. Details and the Railway steps: `docs/runbooks/audit-database-roles.md`.
 
 The app role is created only when the database volume is first initialised. If you have a volume from before this change, run `docker compose down -v` once (this deletes the local dev database) and then `docker compose up --build`. Check the roles with `make db-check`.
 
@@ -56,6 +58,8 @@ npm --prefix frontend install
 ```
 
 Without `DATABASE_URL` the backend uses SQLite. Set `DJANGO_DEBUG=1` for local runs, or provide `DJANGO_SECRET_KEY`; settings refuse to load with neither.
+
+To run background tasks without Docker, start one worker that reads both queues: `cd backend && celery -A config worker -Q celery,imports`. Without `-Q`, file imports wait for ever in their own queue. Details: `docs/runbooks/workers.md`.
 
 ## Commands
 
