@@ -4,6 +4,7 @@ its audit trail, the database trigger and the race it closes."""
 from __future__ import annotations
 
 import ast
+import re
 import threading
 from datetime import date
 from io import StringIO
@@ -594,6 +595,16 @@ def test_every_reference_to_a_soft_deletable_model_has_the_trigger(db: None) -> 
                 assert issubclass(model, TenantOwnedModel)
                 check = f"FROM {parent._meta.db_table} WHERE id = NEW.{field.column} "
                 assert check in sources.get(model._meta.db_table, ""), f"{model} {field}"
+
+
+def test_the_grants_script_lists_exactly_the_client_tables() -> None:
+    """S2-37: the app role gets no DELETE on them. CI proves the effect with
+    .github/scripts/check-client-tables-no-delete.sh."""
+    sql = (BACKEND.parent / ".github/scripts/db-grants.sql").read_text(encoding="utf-8")
+    listed = re.findall(r"^\\set no_delete_tables '([^']*)'$", sql, flags=re.MULTILINE)
+    assert len(listed) == 1
+    tables = {m._meta.db_table for m in apps.get_models() if issubclass(m, SoftDeletableModel)}
+    assert set(listed[0].split(",")) == tables
 
 
 @POSTGRES
