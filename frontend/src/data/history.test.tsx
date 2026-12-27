@@ -214,6 +214,22 @@ describe("stock", () => {
     });
   });
 
+  test("a count above 0 marked out of stock: the server's reason goes under the mark, and correcting the quantity clears it (S2-39)", async () => {
+    const reason = "A count above 0 cannot be marked as out of stock.";
+    api({ "POST /api/stock-records/": () => invalid({ is_stockout: [{ message: reason, code: "stockout_with_stock" }] }) });
+    const u = await open("/stock/counts/new");
+    await u.selectOptions(await screen.findByLabelText(/^Item/), "1");
+    setDate(control("field.as_of_date"), "2026-12-01");
+    await u.type(control("field.on_hand"), "5");
+    await u.click(control("field.is_stockout"));
+    await u.click(button("common.save"));
+    await waitFor(() => {
+      expect(control("field.is_stockout")).toHaveAccessibleDescription(expect.stringContaining(reason) as string);
+    });
+    await u.type(control("field.on_hand"), "{Backspace}0");
+    expect(control("field.is_stockout")).not.toHaveAccessibleDescription(expect.stringContaining(reason) as string);
+  });
+
   test("an adjustment needs a reason and cannot be zero", async () => {
     api();
     const u = await open("/stock/adjustments/new");

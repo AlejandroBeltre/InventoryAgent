@@ -358,6 +358,10 @@ class _Evaluator:
 
     def _build_stock(self, candidates: list[Candidate]) -> list[Any]:
         items = self._items(candidates)
+        for candidate in candidates:
+            on_hand = candidate.values.get("on_hand")
+            if candidate.values.get("is_stockout") and on_hand is not None and on_hand > 0:
+                self._reject(candidate, "is_stockout", "stockout_with_stock")
         keys = {
             c.row.number: (item.pk, c.values["as_of_date"])
             for c, item in zip(candidates, items, strict=True)

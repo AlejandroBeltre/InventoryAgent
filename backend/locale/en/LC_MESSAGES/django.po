@@ -606,6 +606,9 @@ msgstr "The row does not have the same number of values as the header. A comma i
 msgid "Net content needs both a quantity and a unit."
 msgstr "Net content needs both a quantity and a unit."
 
+msgid "A count above 0 cannot be marked as out of stock."
+msgstr "A count above 0 cannot be marked as out of stock."
+
 msgid "The received date is before the ordered date."
 msgstr "The received date is before the ordered date."
 

@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
+from history.models import STOCKOUT_WITH_STOCK
 
 ROW_MESSAGES: dict[str, Any] = {
     "required": _("A required value is missing."),
@@ -40,6 +41,7 @@ ROW_MESSAGES: dict[str, Any] = {
     ),
     "net_content_both": _("Net content needs both a quantity and a unit."),
     "received_before_ordered": _("The received date is before the ordered date."),
+    "stockout_with_stock": STOCKOUT_WITH_STOCK,
     "unknown_item": _("No item with this SKU exists."),
     "unknown_supplier": _("No supplier with this name exists."),
     "item_inactive": _("This item is inactive."),

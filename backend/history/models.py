@@ -118,8 +118,12 @@ class Purchase(SoftDeletableModel):
             )
 
 
+STOCKOUT_WITH_STOCK = _("A count above 0 cannot be marked as out of stock.")
+
+
 class StockRecord(SoftDeletableModel):
-    """An observed on-hand level (a count) at a location as of a date. Never negative."""
+    """An observed on-hand level (a count) at a location as of a date. Never negative, and zero
+    when it is flagged as a stockout (S2-39)."""
 
     class Source(models.TextChoices):
         COUNT = "count", "Count"
@@ -149,6 +153,12 @@ class StockRecord(SoftDeletableModel):
             ),
             models.CheckConstraint(
                 condition=models.Q(source__in=["count", "system"]), name="stockrecord_source_valid"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(is_stockout=False) | models.Q(on_hand=0),
+                name="stockrecord_stockout_has_no_stock",
+                violation_error_code="stockout_with_stock",
+                violation_error_message=STOCKOUT_WITH_STOCK,
             ),
         ]
         indexes = [

@@ -224,6 +224,18 @@ def test_a_bad_cell_is_rejected_with_its_reason(
     assert reasons(world, entity, good(entity, **{column: value})) == [(2, column, code)]
 
 
+def test_a_count_above_zero_marked_out_of_stock_is_rejected(world: World) -> None:
+    """S2-39. The contradiction is refused, not resolved for the user."""
+    seed_catalog(world.a.tenant)
+    rows = [
+        good("stock", as_of_date=f"2026-01-0{day}", on_hand=on_hand, is_stockout=flag)
+        for day, on_hand, flag in ((1, "5", "yes"), (2, "0", "yes"), (3, "5", "no"), (4, "0", ""))
+    ]
+    job = check_rows(world, "stock", *rows)
+    assert job["valid_rows"] == 3
+    assert errors(world.a.tenant, job["id"]) == [(2, "is_stockout", "stockout_with_stock")]
+
+
 def test_every_reason_of_a_row_is_reported(world: World) -> None:
     seed_catalog(world.a.tenant)
     found = reasons(world, "sales", good("sales", date="x", sku="NOPE", quantity="y"))

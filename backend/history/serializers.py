@@ -35,7 +35,14 @@ from django.utils.translation import gettext_lazy as _
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail
 
-from .models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
+from .models import (
+    STOCKOUT_WITH_STOCK,
+    Purchase,
+    Sale,
+    StockAdjustment,
+    StockoutPeriod,
+    StockRecord,
+)
 from .services import (
     DefaultLocationMissing,
     LocationRuleError,
@@ -356,6 +363,10 @@ class StockRecordSerializer(HistorySerializer):
         ]
         read_only_fields = ["id"]
         validators: ClassVar[list[Any]] = []
+
+    def check_rules(self, attrs: dict[str, Any]) -> None:
+        if self.merged(attrs, "is_stockout") and self.merged(attrs, "on_hand") > 0:
+            raise _fail("is_stockout", STOCKOUT_WITH_STOCK, "stockout_with_stock")
 
 
 # ---- stock adjustment ------------------------------------------------------------------------
