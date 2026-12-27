@@ -50,14 +50,14 @@ request.
 
 | Task | When | Does |
 |---|---|---|
-| `accounts.flush_login_failures` | Every 5 minutes | Writes the failed logins of each ended 15-minute window to the audit log, one event per account and network |
+| `accounts.flush_login_failures` | Every 5 minutes | Writes the failed logins of each ended 15-minute window to the audit log, one event per account, network and reason |
 | `imports.sweep` | Every hour, at minute 17 (UTC) | Fails imports whose worker went silent for 30 minutes, or that waited 2 hours for a worker. Drops uploaded files that nobody used for 24 hours. Removes the preview and the rejected values of imports that ended 30 days ago |
 
-If the import sweep fails for one tenant, the others are still swept. The task then ends as failed (`SweepFailed`), and the
-log of `worker` names the tenant.
+If the import sweep fails for one tenant, the others are still swept. The task then ends as failed
+(`SweepFailed`), and the log of `worker` names the tenant.
 
-Two `beat` processes would send every task twice. The sweep can run twice without harm, but do not rely on
-that for other tasks.
+Two `beat` processes would send every task twice. These two can run twice without harm, but do not
+rely on that for later ones.
 
 ## Limits of imports (S2-36)
 
