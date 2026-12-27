@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import weakref
 from datetime import timedelta
 from typing import Any
 
@@ -15,7 +16,7 @@ from history.services import validate_new_records
 from imports import services, tasks
 from imports.models import Entity, FileFormat, ImportFile, ImportJob, Status
 from support.services import delete_records
-from tenants.context import tenant_context
+from tenants.context import get_current_tenant, tenant_context
 from tenants.models import Tenant
 
 from tests.harness.world import World
@@ -211,6 +212,34 @@ def test_a_crash_of_the_check_fails_the_job(world: World, monkeypatch: pytest.Mo
     assert not job["can_commit"] and not has_file(world.a.tenant, job["id"])
 
 
+def test_a_crash_frees_the_file_before_the_failure_is_stored(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Out of memory, there is no room for the failure while the traceback holds the rows."""
+
+    class Rows(list[str]):
+        pass
+
+    alive: list[bool] = []
+    held: list[weakref.ref[Rows]] = []
+
+    def crash(*args: Any, **kwargs: Any) -> None:
+        rows = Rows(["row"])
+        held.append(weakref.ref(rows))
+        raise MemoryError
+
+    real_fail = services.fail
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        alive.append(held[0]() is not None)
+        real_fail(*args, **kwargs)
+
+    monkeypatch.setattr(services, "evaluate", crash)
+    monkeypatch.setattr(services, "fail", fail)
+    assert checked(client(world.a), "suppliers", SUPPLIERS)["error"]["code"] == "job_failed"
+    assert alive == [False]
+
+
 def test_a_changed_stored_file_is_never_imported(world: World) -> None:
     api = client(world.a)
     job = checked(api, "suppliers", SUPPLIERS)
@@ -286,6 +315,52 @@ def test_a_silent_job_is_shown_as_stalled_and_then_failed(world: World) -> None:
     assert not has_file(world.a.tenant, job.pk)
     # The worker wakes up: nothing happens.
     assert tasks.check_import.delay(job.pk, tenant_id=world.a.tenant.pk).get() == "failed"
+
+
+def test_one_tenant_that_cannot_be_swept_does_not_stop_the_others(
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    first, second = sorted((world.a.tenant, world.b.tenant), key=lambda tenant: tenant.pk)
+    swept: list[int] = []
+
+    def sweep() -> int:
+        tenant = get_current_tenant()
+        swept.append(tenant.pk)
+        if tenant.pk == first.pk:
+            raise RuntimeError("a customer value")
+        return 1
+
+    monkeypatch.setattr(services, "sweep", sweep)
+    result = tasks.sweep_imports.delay()
+    assert isinstance(result.result, tasks.SweepFailed)  # and the task is recorded as failed
+    assert {first.pk, second.pk} <= set(swept)
+    assert f"import sweep of tenant {first.pk} failed: RuntimeError" in caplog.text
+    assert "a customer value" not in caplog.text
+
+
+@pytest.mark.parametrize("where", ["handling", "context"])
+def test_no_memory_error_reaches_celery(
+    world: World, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """Celery would stop the whole worker, and every other import with it."""
+
+    class ProcessEnded(BaseException):
+        pass
+
+    def no_memory(*args: Any, **kwargs: Any) -> Any:
+        raise MemoryError
+
+    def leave(code: int) -> None:
+        raise ProcessEnded(code)
+
+    monkeypatch.setattr("imports.tasks.os._exit", leave)
+    if where == "handling":  # nothing is left to build the error that replaces it
+        monkeypatch.setattr(services, "run_check", no_memory)
+        monkeypatch.setattr(tasks, "ImportCrashed", no_memory)
+    else:
+        monkeypatch.setattr("tenants.tasks.tenant_context", no_memory)
+    with pytest.raises(ProcessEnded):
+        tasks.check_import(1, tenant_id=world.a.tenant.pk)
 
 
 def test_an_unused_file_expires(world: World) -> None:

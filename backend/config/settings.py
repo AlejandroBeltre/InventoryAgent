@@ -4,6 +4,7 @@ from pathlib import Path
 
 import dj_database_url
 from audit.envflag import parse_strict_bool
+from celery.schedules import crontab
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -69,6 +70,32 @@ CELERY_RESULT_BACKEND = REDIS_URL
 # Tasks run on the worker, never inside the request (S2-27: the reset email must not add the
 # mail server's latency to the request). Only the test settings run them eagerly.
 CELERY_TASK_ALWAYS_EAGER = False
+# S2-35: imports wait in a queue of their own, read by a worker of their own, so that a heavy file
+# never delays a password-reset email or the login-failure flush. Every other task, the sweep
+# included, stays in the default queue ("celery"). A worker reads only the queues it is started
+# with (-Q): docs/runbooks/workers.md.
+IMPORT_QUEUE = "imports"
+CELERY_TASK_ROUTES = {
+    "imports.check": {"queue": IMPORT_QUEUE},
+    "imports.commit": {"queue": IMPORT_QUEUE},
+}
+# Sent by the one `celery beat` process. A run that no worker picked up within the hour is dropped,
+# because the next one does the same.
+CELERY_BEAT_SCHEDULE = {
+    "imports.sweep": {
+        "task": "imports.sweep",
+        "schedule": crontab(minute="17"),
+        "options": {"expires": 55 * 60},
+    },
+}
+# Memory each worker process may allocate, in MB; 0 means no limit. The import worker does not
+# start without one, except in debug mode (config/celery.py).
+try:
+    WORKER_CHILD_MEMORY_MB = int(os.environ.get("WORKER_CHILD_MEMORY_MB", "0"))
+except ValueError as _exc:
+    raise RuntimeError("WORKER_CHILD_MEMORY_MB must be an integer") from _exc
+if WORKER_CHILD_MEMORY_MB and not 256 <= WORKER_CHILD_MEMORY_MB <= 65536:
+    raise RuntimeError("WORKER_CHILD_MEMORY_MB must be 0 (no limit) or between 256 and 65536")
 
 LOCALE_PATHS = [BASE_DIR / "locale"]
 
