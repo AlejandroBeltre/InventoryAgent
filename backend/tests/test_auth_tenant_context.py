@@ -225,11 +225,12 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
             continue  # a plain Django view (health): not part of the DRF API
         assert issubclass(view_class, TenantContextMixin), f"{route.name} lacks the tenant hook"
         assert route.name is not None
-        if route.name.startswith(("catalog:", "history:", "imports:")):
+        if route.name.startswith(("catalog:", "history:", "imports:", "forecasts:", "alerts:")):
             # S2-03: these views opt out of nothing. They name their permission (VIEW, and
             # EDIT_DATA for unsafe methods through get_permissions) and are pinned one by one in
             # tests/test_catalog_api.py::test_every_catalog_route_needs_a_role_permission (the
-            # import views in tests/test_import_api.py).
+            # import views in tests/test_import_api.py, the forecast and alert views in
+            # tests/test_forecast_runs.py).
             assert not set(view_class.permission_classes) & {AllowAny, IsAuthenticated}
             continue
         seen[route.name] = view_class.permission_classes

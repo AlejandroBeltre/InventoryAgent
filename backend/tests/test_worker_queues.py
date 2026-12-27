@@ -13,6 +13,7 @@ import yaml
 from celery import current_app
 from celery.schedules import crontab
 from django.conf import settings
+from forecasts.tasks import run_forecasts
 from imports import tasks
 
 BACKEND = Path(__file__).resolve().parent.parent
@@ -35,22 +36,24 @@ def test_only_the_work_on_a_file_goes_to_the_import_queue() -> None:
         tasks.check_import.name,
         tasks.commit_import.name,
     }
-    assert set(queues.values()) == {"celery", "imports"}
-    # The sweep too: it must run when the import worker is stuck.
+    assert {name for name, queue in queues.items() if queue == "forecasts"} == {run_forecasts.name}
+    assert set(queues.values()) == {"celery", "imports", "forecasts"}
+    # The sweeps too: they must run when the other workers are stuck.
     default = {name for name, queue in queues.items() if queue == "celery"}
     assert default >= {
         "accounts.send_password_reset_email",
         "accounts.flush_login_failures",
         "imports.sweep",
+        "forecasts.sweep",
     }
 
 
 def test_the_sweep_runs_every_hour_and_every_scheduled_task_exists() -> None:
     schedule: dict[str, Any] = settings.CELERY_BEAT_SCHEDULE
     assert {entry["task"] for entry in schedule.values()} <= project_tasks()
-    sweep = schedule["imports.sweep"]
-    assert sweep["schedule"] == crontab(minute="17")  # once an hour, every hour
-    assert sweep["options"]["expires"] < 60 * 60
+    for name, minute in (("imports.sweep", "17"), ("forecasts.sweep", "47")):
+        assert schedule[name]["schedule"] == crontab(minute=minute)  # once an hour, every hour
+        assert schedule[name]["options"]["expires"] < 60 * 60
 
 
 def test_the_failed_logins_are_summarised_every_five_minutes() -> None:
@@ -61,9 +64,9 @@ def test_the_failed_logins_are_summarised_every_five_minutes() -> None:
     assert flush["options"]["expires"] < 5 * 60
 
 
-def test_a_lost_import_task_is_not_run_again() -> None:
-    """Acknowledged late, a file that kills its worker would kill the next one too."""
-    for task in (tasks.check_import, tasks.commit_import):
+def test_a_lost_task_is_not_run_again() -> None:
+    """Acknowledged late, a file or a run that kills its worker would kill the next one too."""
+    for task in (tasks.check_import, tasks.commit_import, run_forecasts):
         assert not task.acks_late and not task.reject_on_worker_lost
 
 
@@ -82,9 +85,9 @@ def test_compose_reads_every_queue_once_and_runs_one_scheduler(services: dict[st
     commands = {name: str(service.get("command", "")).split() for name, service in services.items()}
     workers = {name: words for name, words in commands.items() if "worker" in words}
     read = [q for words in workers.values() for q in words[words.index("-Q") + 1].split(",")]
-    assert sorted(read) == ["celery", "imports"]
+    assert sorted(read) == ["celery", "forecasts", "imports"]
     assert [name for name, words in commands.items() if "beat" in words] == ["beat"]
-    for name in ("worker", "worker-imports", "beat"):  # NFR-4: never the owner role
+    for name in (*workers, "beat"):  # NFR-4: never the owner role
         assert services[name]["restart"] == "unless-stopped"
         assert services[name]["environment"]["DATABASE_URL"].startswith("postgres://inventory_app:")
 

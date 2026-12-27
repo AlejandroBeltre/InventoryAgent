@@ -749,3 +749,37 @@ msgstr "Envíe el nombre del archivo en el encabezado %(header)s."
 
 msgid "The file is empty."
 msgstr "El archivo está vacío."
+
+# S3-07: forecast runs and alerts
+msgid "Forecast run %(run)s failed. Open the run to see why."
+msgstr "El cálculo de pronósticos %(run)s falló. Ábrelo para ver el motivo."
+
+msgid "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
+msgstr "El cálculo de pronósticos %(run)s terminó con errores: fallaron %(failed)s de %(total)s artículos."
+
+msgid "There are no active items to forecast."
+msgstr "No hay artículos activos para pronosticar."
+
+msgid "No item got a forecast, and at least one failed with an error."
+msgstr "Ningún artículo obtuvo un pronóstico y al menos uno falló con un error."
+
+msgid "The forecast run stopped with an error."
+msgstr "El cálculo de pronósticos se detuvo con un error."
+
+msgid "The forecast run took too long and was stopped."
+msgstr "El cálculo de pronósticos tardó demasiado y se detuvo."
+
+msgid "The forecast run stopped responding."
+msgstr "El cálculo de pronósticos dejó de responder."
+
+msgid "The forecast run could not be started."
+msgstr "No se pudo iniciar el cálculo de pronósticos."
+
+msgid "There is not enough data to forecast this item."
+msgstr "No hay datos suficientes para pronosticar este artículo."
+
+msgid "The forecast of this item failed with an error."
+msgstr "El pronóstico de este artículo falló con un error."
+
+msgid "A forecast run is already in progress. Wait until it ends."
+msgstr "Ya hay un cálculo de pronósticos en curso. Espera a que termine."
