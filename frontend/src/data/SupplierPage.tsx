@@ -9,6 +9,7 @@ import { CheckboxField, TextField } from "../components/Field";
 import { NotFoundState } from "../shell/States";
 import { checkText, useRecordForm, type FieldErrors } from "./recordForm";
 import { CreateOnly, parseRecordId, RecordLoader, RecordScreen, useSaved } from "./RecordScreen";
+import { SupplierItems } from "./SupplierItems";
 import { useLoad } from "./useLoad";
 
 const PATH = "/suppliers";
@@ -43,7 +44,7 @@ function SupplierForm({ supplier }: { supplier: Supplier | null }): React.JSX.El
   });
   const { values, set, errorsOf, fieldId } = form;
   return (
-    <RecordScreen titleKey={supplier === null ? "suppliers.new" : "suppliers.edit_title"} form={form} onLeave={onLeave}>
+    <RecordScreen titleKey={supplier === null ? "suppliers.new" : "suppliers.edit_title"} form={form} onLeave={onLeave} section={supplier === null ? null : <SupplierItems supplier={supplier.id} />}>
       {(disabled) => (
         <>
           <TextField id={fieldId("name")} label={t("field.name")} value={values.name} onChange={(v) => { set("name", v); }} error={errorsOf("name")} required autoComplete="off" disabled={disabled} />

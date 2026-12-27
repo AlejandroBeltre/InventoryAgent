@@ -45,7 +45,31 @@ export type SupplierPatch = Schemas["PatchedSupplierRequest"];
 export type SupplierCreate = Schemas["SupplierRequest"];
 export type StockUnitCode = Schemas["StockUnitEnum"];
 export type NetContentUnitCode = Schemas["NetContentUnitEnum"];
+export type PackUnitCode = Schemas["PackUnitEnum"];
 export type Unit = Schemas["Unit"];
+export type SupplierPart = Required<Schemas["SupplierPart"]>;
+export type SupplierPartCreate = Schemas["SupplierPartRequest"];
+export type SupplierPartPatch = Schemas["PatchedSupplierPartRequest"];
+export type Location = Schemas["Location"];
+
+export type Sale = Required<Schemas["Sale"]>;
+export type SaleCreate = Schemas["SaleRequest"];
+export type SalePatch = Schemas["PatchedSaleRequest"];
+export type Purchase = Required<Schemas["Purchase"]>;
+export type PurchaseCreate = Schemas["PurchaseRequest"];
+export type PurchasePatch = Schemas["PatchedPurchaseRequest"];
+export type StockCount = Required<Schemas["StockRecord"]>;
+export type StockCountCreate = Schemas["StockRecordRequest"];
+export type StockCountPatch = Schemas["PatchedStockRecordRequest"];
+export type StockAdjustment = Required<Schemas["StockAdjustment"]>;
+export type StockAdjustmentCreate = Schemas["StockAdjustmentRequest"];
+export type StockAdjustmentPatch = Schemas["PatchedStockAdjustmentRequest"];
+export type Stockout = Required<Schemas["StockoutPeriod"]>;
+export type StockoutCreate = Schemas["StockoutPeriodRequest"];
+export type StockoutPatch = Schemas["PatchedStockoutPeriodRequest"];
+export type StockOverviewRow = Required<Schemas["StockOverview"]>;
+export type CountSource = Schemas["SourceEnum"];
+export type AdjustmentReason = Schemas["ReasonEnum"];
 
 export interface Page<T> {
   count: number;

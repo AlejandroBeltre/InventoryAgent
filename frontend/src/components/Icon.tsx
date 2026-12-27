@@ -14,6 +14,7 @@ export type IconName =
   | "local_shipping"
   | "point_of_sale"
   | "shopping_cart"
+  | "category"
   | "warehouse"
   | "upload_file"
   | "error"

@@ -18,7 +18,7 @@ import { StepUpDialog } from "../components/StepUpDialog";
 import { useFailure } from "../components/useFailure";
 import { usePageTitle } from "../components/usePageTitle";
 import { SearchField } from "../data/SearchField";
-import { useListParams } from "../data/useListParams";
+import { useListParams, type ListSpec } from "../data/useListParams";
 import { useLoad } from "../data/useLoad";
 import { formatDateTime } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
@@ -31,8 +31,8 @@ const ORDERINGS: Readonly<Record<string, Readonly<Record<SortDirection, MemberOr
   role: { asc: "role", desc: "-role" },
   two_step: { asc: "two_step", desc: "-two_step" }, // ascending shows who needs action first
 };
-const SORT_KEYS = Object.keys(ORDERINGS);
 const STATUSES = ["on", "off", "pending", "missing"] as const;
+const LIST: ListSpec = { sortKeys: Object.keys(ORDERINGS), defaultDirection: "asc", filters: [{ name: "status", values: STATUSES }] };
 /** The state filters are about people who can sign in; an inactive member has nothing to set up. */
 const STATUS_QUERY: Record<(typeof STATUSES)[number], MemberQuery> = {
   on: { two_step: "on", is_active: true },
@@ -52,8 +52,9 @@ export function TeamPage(): React.JSX.Element {
   const online = useOnline();
   usePageTitle("team.title");
 
-  const { params, update } = useListParams(SORT_KEYS, STATUSES);
-  const { search, status, sort, page, pageSize } = params;
+  const { params, update } = useListParams(LIST);
+  const { search, filters, sort, page, pageSize } = params;
+  const status = STATUSES.find((value) => value === filters["status"]) ?? "";
   const ordering = ORDERINGS[sort.key]?.[sort.direction];
   if (ordering === undefined) {
     throw new Error(`No ordering for column ${sort.key}`);
@@ -236,7 +237,7 @@ export function TeamPage(): React.JSX.Element {
             { value: "missing", label: t("team.required") },
           ]}
           onChange={(next) => {
-            update({ status: STATUSES.find((value) => value === next) ?? "" });
+            update({ filters: { status: next } });
           }}
         />
         {search !== "" || status !== "" ? (
@@ -245,7 +246,7 @@ export function TeamPage(): React.JSX.Element {
               type="button"
               className="btn"
               onClick={() => {
-                update({ search: "", status: "" });
+                update({ search: "", filters: {} });
                 setCleared((count) => count + 1);
               }}
             >
