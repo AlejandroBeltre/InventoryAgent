@@ -60,7 +60,8 @@ jobs:
         run: |
           set -o pipefail
           sudo --preserve-env systemd-run --scope --quiet -p CPUQuota=200% --uid="$(id -u)" \
-            "$(which python)" engine/benchmarks/chronos_cpu.py --suite threads --cpus 4 \
+            env "HOME=$HOME" "LD_LIBRARY_PATH=${LD_LIBRARY_PATH:-}" "$(which python)" \
+            engine/benchmarks/chronos_cpu.py --suite threads --cpus 4 \
             | tee -a results.md
       - name: Show the table on the run's page
         if: always()

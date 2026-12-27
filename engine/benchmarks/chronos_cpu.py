@@ -330,9 +330,9 @@ def rows(case: Case, result: dict[str, Any]) -> list[str]:
     if "error" in result:
         return [start + f"| FAILED: {' '.join(result['error'].split())[-300:]} |" + " |" * 6]
     return [
-        start
-        + f"| {t['series']} | {t['seconds']:.3f} | {t['slowest']:.3f} | {1000 * t['seconds'] / t['series']:.1f} "
-        f"| {t['series'] / t['seconds']:.0f} | {t['peak_mb']:.0f} | {result['load_seconds']:.1f} |"
+        start + f"| {t['series']} | {t['seconds']:.3f} | {t['slowest']:.3f} "
+        f"| {1000 * t['seconds'] / t['series']:.1f} | {t['series'] / t['seconds']:.0f} "
+        f"| {t['peak_mb']:.0f} | {result['load_seconds']:.1f} |"
         for t in result["timings"]
     ]
 
