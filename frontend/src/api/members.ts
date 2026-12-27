@@ -1,7 +1,7 @@
 // Endpoint functions for /api/members/ (S2-30, S2-26). Administrators only; the server enforces.
 // An issued link is a credential: it passes through to the dialog that shows it and is never kept here.
 
-import { withQuery, type QueryOf } from "./catalog";
+import { withQuery, type QueryOf } from "./query";
 import { apiRequest } from "./client";
 import { ApiError } from "./errors";
 import type { paths } from "./schema";

@@ -21,7 +21,7 @@ function visibleText(element: Element): string {
   return clone.textContent ?? "";
 }
 
-const ALL = ["items", "suppliers", "sales", "purchases", "stock"] as const;
+const ALL = ["items", "suppliers", "sales", "supplier_parts", "purchases", "stock"] as const;
 
 describe("role-aware navigation", () => {
   test.each<[Role, boolean]>([
@@ -29,7 +29,7 @@ describe("role-aware navigation", () => {
     ["buyer", true],
     ["approver", false],
     ["viewer", false],
-  ])("%s sees the five data destinations, Import only if %s, Team verification only as administrator", async (role, canImport) => {
+  ])("%s sees the six data destinations, Import only if %s, Team verification only as administrator", async (role, canImport) => {
     installFetch(signedInRoutes(userWithRole(role)));
     await renderApp({ route: "/items" });
     const nav = await screen.findByRole("navigation", { name: copy("en", "a11y.main_nav") });
@@ -55,13 +55,6 @@ describe("role-aware navigation", () => {
     installFetch(signedInRoutes(userWithRole(role)));
     await renderApp({ route: "/import" });
     expect(await screen.findByRole("heading", { level: 1, name: "Import" })).toBeInTheDocument();
-    expect(screen.getByTestId("coming-soon")).toBeInTheDocument();
-  });
-
-  test("destinations of later tasks render a placeholder route", async () => {
-    installFetch(signedInRoutes());
-    await renderApp({ route: "/sales" });
-    expect(await screen.findByRole("heading", { level: 1, name: "Sales" })).toBeInTheDocument();
     expect(screen.getByTestId("coming-soon")).toBeInTheDocument();
   });
 });

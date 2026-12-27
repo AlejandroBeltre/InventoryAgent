@@ -5,6 +5,13 @@ import { useAuth } from "./auth/AuthContext";
 import { canEditData, canManageUsers, navItemFor, TEAM_NAV } from "./auth/roles";
 import { ItemPage, NewItemPage } from "./data/ItemPage";
 import { ItemsPage } from "./data/ItemsPage";
+import { NewPartPage, PartPage } from "./data/PartPage";
+import { PartsPage } from "./data/PartsPage";
+import { NewPurchasePage, PurchasePage } from "./data/PurchasePage";
+import { PurchasesPage } from "./data/PurchasesPage";
+import { NewSalePage, SalePage, SalesPage } from "./data/SalePages";
+import { StockPage } from "./data/StockPage";
+import { AdjustmentPage, CountPage, NewAdjustmentPage, NewCountPage, NewStockoutPage, StockoutPage } from "./data/StockRecordPages";
 import { NewSupplierPage, SupplierPage } from "./data/SupplierPage";
 import { SuppliersPage } from "./data/SuppliersPage";
 import { AccountSecurityPage, SECURITY_PATH, SecurityReplacePage, SecuritySetupPage } from "./pages/AccountSecurityPage";
@@ -110,9 +117,8 @@ function PublicPage({ children }: { children: React.ReactNode }): React.JSX.Elem
   return <AuthLayout>{children}</AuthLayout>;
 }
 
-function Placeholder({ id }: { id: "sales" | "purchases" | "stock" | "import" }): React.JSX.Element {
-  const item = navItemFor(id);
-  return <ComingSoonState titleKey={item.labelKey} />;
+function Placeholder({ id }: { id: "import" }): React.JSX.Element {
+  return <ComingSoonState titleKey={navItemFor(id).labelKey} />;
 }
 
 /** Import is for admin and buyer. Any other role opening the URL gets Forbidden, not a hidden page. */
@@ -149,9 +155,22 @@ export function AppRoutes(): React.JSX.Element {
           <Route path="/suppliers" element={<SuppliersPage />} />
           <Route path="/suppliers/new" element={<NewSupplierPage />} />
           <Route path="/suppliers/:id" element={<SupplierPage />} />
-          <Route path="/sales" element={<Placeholder id="sales" />} />
-          <Route path="/purchases" element={<Placeholder id="purchases" />} />
-          <Route path="/stock" element={<Placeholder id="stock" />} />
+          <Route path="/supplier-parts" element={<PartsPage />} />
+          <Route path="/supplier-parts/new" element={<NewPartPage />} />
+          <Route path="/supplier-parts/:id" element={<PartPage />} />
+          <Route path="/sales" element={<SalesPage />} />
+          <Route path="/sales/new" element={<NewSalePage />} />
+          <Route path="/sales/:id" element={<SalePage />} />
+          <Route path="/purchases" element={<PurchasesPage />} />
+          <Route path="/purchases/new" element={<NewPurchasePage />} />
+          <Route path="/purchases/:id" element={<PurchasePage />} />
+          <Route path="/stock" element={<StockPage />} />
+          <Route path="/stock/counts/new" element={<NewCountPage />} />
+          <Route path="/stock/counts/:id" element={<CountPage />} />
+          <Route path="/stock/adjustments/new" element={<NewAdjustmentPage />} />
+          <Route path="/stock/adjustments/:id" element={<AdjustmentPage />} />
+          <Route path="/stock/stockouts/new" element={<NewStockoutPage />} />
+          <Route path="/stock/stockouts/:id" element={<StockoutPage />} />
           <Route path={SECURITY_PATH} element={<AccountSecurityPage />} />
           <Route path="/import" element={<ImportRoute />} />
           <Route path={TEAM_NAV.path} element={<TeamRoute />} />

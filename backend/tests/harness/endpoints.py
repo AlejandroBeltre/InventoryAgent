@@ -538,6 +538,25 @@ _register_history(
     "stockoutperiod", StockoutPeriod, _seed_stockout, lambda o: o.item.name, (Item, Location)
 )
 
+REGISTRY.register(
+    Endpoint(
+        url_name="history:stockoverview-list",
+        kind="list",
+        model=Item,
+        seed=_seed_item,
+        marker=lambda o: o.name,
+        writable=False,
+        read_only_reason=(
+            "A derived view of items and stock counts, which have their own routes for writing; "
+            "no write method is routed (405). tests/test_history_api.py checks that a count of "
+            "another tenant never reaches it."
+        ),
+        also_snapshot=(StockRecord,),
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+
 
 # S2-02: the MFA endpoints. Like the S2-01 views they read and write no tenant-owned model (the
 # credential, recovery codes and challenges belong to the user, not to a tenant), so the generic
