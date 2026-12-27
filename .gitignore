@@ -47,3 +47,7 @@ Thumbs.db
 
 # Output of generate_demo_data (docs/demo-data.md)
 backend/demo-data/
+
+# Private project documents (SOW, planning, design, security reviews, runbooks).
+# They stay on the owner's computer and in the project's shared files, never in this public repo.
+/docs/

@@ -2,6 +2,8 @@
 
 Multi-tenant web app that forecasts demand, proposes purchase orders, and lets a human approver release each one. The system never places an order itself. Project rules and the agent team are in `CLAUDE.md`; requirements are in `docs/SOW.md`.
 
+This repository is public to view, not open source: see `LICENSE`. The `docs/` folder is private and is not part of the repository.
+
 ## Layout
 
 | Path | Contents |
@@ -9,7 +11,7 @@ Multi-tenant web app that forecasts demand, proposes purchase orders, and lets a
 | `backend/` | Django, Django REST Framework, Celery |
 | `engine/` | Pure Python forecasting and policy package (no Django imports) |
 | `frontend/` | React, TypeScript, Vite |
-| `docs/` | SOW, backlog, design and runbooks |
+| `docs/` | SOW, backlog, design and runbooks (private, ignored by git) |
 
 ## Run the whole stack (Docker Compose)
 
