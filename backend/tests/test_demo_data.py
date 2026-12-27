@@ -196,6 +196,17 @@ def test_an_empty_tenant_waits_for_the_import(tmp_path: Path) -> None:
     assert "no data loaded" in text and len(list(tmp_path.iterdir())) == 6
     assert all(count(tenant, entity) == 0 for entity in HEADERS)
     assert audit_events(tenant, "demo.") == []
+    [event] = audit_events(tenant, "location.")
+    with tenant_context(tenant):
+        assert event.target_id == str(Location.objects.get().pk)
+    assert event.event_type == "location.created" and event.payload["after"]["is_default"] is True
+
+
+def test_data_is_never_loaded_into_a_tenant_that_has_some(world: World) -> None:
+    before = {entity: count(world.a.tenant, entity) for entity in HEADERS}
+    with pytest.raises(demo.DemoRefused, match="already has data"):
+        demo.load(world.a.tenant, generate().files)
+    assert {entity: count(world.a.tenant, entity) for entity in HEADERS} == before
 
 
 def test_creating_the_tenant_is_a_platform_event(

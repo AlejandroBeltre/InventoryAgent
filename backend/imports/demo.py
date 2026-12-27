@@ -20,8 +20,10 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from audit.services import record_event, record_platform_event
+from audit.services import record_created, record_event, record_platform_event
+from catalog.services import ensure_default_location
 from catalog.units import UNITS, UnitKind
+from catalog.views import AUDIT_EXCLUDE
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -344,14 +346,20 @@ def create_tenant(*, slug: str, name: str) -> Tenant:
         raise DemoRefused(" ".join(exc.messages)) from exc
     tenant.save()
     record_platform_event(event_type="tenant.created", actor=None, target=tenant)
+    with tenant_context(tenant):  # saving the tenant has already created its location
+        record_created(actor=None, obj=ensure_default_location(tenant), exclude=AUDIT_EXCLUDE)
     return tenant
 
 
 @transaction.atomic
 def load(tenant: Tenant, files: tuple[DemoFile, ...]) -> dict[Entity, int]:
-    """Store every row of the files, or nothing. Returns the number of records of each entity."""
+    """Store every row of the files, or nothing. Returns the number of records of each entity.
+
+    Only for a tenant without data: invented history must never mix with a client's own."""
     stored: dict[Entity, int] = {}
     with tenant_context(tenant):
+        if any(model.objects.exists() for model in MODELS.values()):
+            raise DemoRefused(f"The tenant {tenant.slug!r} already has data.")
         for file in files:
             result = evaluate(
                 file.entity, file.content, FileFormat.CSV, max_rows=settings.IMPORT_MAX_ROWS
