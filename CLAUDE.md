@@ -4,6 +4,8 @@ Working name for a multi-tenant web app that forecasts demand, proposes purchase
 
 Source of truth: `docs/SOW.md` (requirements FR-*, NFR-*, acceptance criteria AC-*) and `docs/backlog.csv` (sprint tasks, exported from the sprint workbook). If this file and the SOW disagree, stop and ask the human.
 
+The repository is public and `docs/` is private: git ignores it. Never commit anything from `docs/`, and never quote its business terms or open security findings in code, commits or pull requests. On the owner's computer `docs/` is in the working folder. In a cloud project thread, read and update it in `/mnt/project-files/docs/`. If `docs/` is missing, say so and stop; do not work from memory.
+
 ## Stack
 
 - Backend: Python, Django, Django REST Framework, Celery, PostgreSQL, Redis.

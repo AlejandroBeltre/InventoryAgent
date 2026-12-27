@@ -1,0 +1,27 @@
+Copyright (c) 2026 Alejandro Beltre. All rights reserved.
+
+This repository is public so that it can be viewed. It is not open source, and
+no licence to use it is granted.
+
+Without prior written permission from the copyright holder, you may not use,
+run, copy, modify, merge, publish, distribute, sublicense, sell, host, or
+create derivative works from any part of this repository, for any purpose,
+commercial or not. This covers the source code, documentation, designs, texts,
+data and configuration. It also covers use as training or evaluation data for
+machine learning models.
+
+Two limits apply to the paragraph above:
+
+1. GitHub's Terms of Service give GitHub, and users of GitHub, certain rights
+   over content in public repositories, such as viewing it and forking it
+   within GitHub. This notice does not remove those rights, and it grants
+   nothing beyond them.
+2. Third-party software that this project depends on or includes stays under
+   its own licence.
+
+Contributions are not accepted. Opening an issue or a pull request gives you no
+rights in this repository.
+
+THIS REPOSITORY IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED. TO THE EXTENT THE LAW ALLOWS, THE COPYRIGHT HOLDER IS NOT LIABLE FOR
+ANY CLAIM, DAMAGE OR OTHER LIABILITY ARISING FROM IT.
