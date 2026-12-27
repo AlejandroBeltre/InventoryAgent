@@ -2,7 +2,7 @@ import type React from "react";
 import { Navigate, Outlet, Route, Routes, useLocation } from "react-router";
 
 import { useAuth } from "./auth/AuthContext";
-import { canEditData, navItemFor } from "./auth/roles";
+import { canEditData, canManageUsers, navItemFor, TEAM_NAV } from "./auth/roles";
 import { ItemPage, NewItemPage } from "./data/ItemPage";
 import { ItemsPage } from "./data/ItemsPage";
 import { NewSupplierPage, SupplierPage } from "./data/SupplierPage";
@@ -14,6 +14,7 @@ import { LoginPage } from "./pages/LoginPage";
 import { MfaSetupPage } from "./pages/MfaSetupPage";
 import { NoOrganisationPage } from "./pages/NoOrganisationPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { TeamPage } from "./team/TeamPage";
 import { ToastProvider } from "./components/Toast";
 import { MFA_SETUP_PATH } from "./mfa/linkToken";
 import { AppShell } from "./shell/AppShell";
@@ -120,6 +121,12 @@ function ImportRoute(): React.JSX.Element {
   return canEditData(state.user?.role ?? null) ? <Placeholder id="import" /> : <ForbiddenState />;
 }
 
+/** Administrators only, like the API behind it. */
+function TeamRoute(): React.JSX.Element {
+  const { state } = useAuth();
+  return canManageUsers(state.user?.role ?? null) ? <TeamPage /> : <ForbiddenState />;
+}
+
 export function AppRoutes(): React.JSX.Element {
   return (
     <Routes>
@@ -147,6 +154,7 @@ export function AppRoutes(): React.JSX.Element {
           <Route path="/stock" element={<Placeholder id="stock" />} />
           <Route path={SECURITY_PATH} element={<AccountSecurityPage />} />
           <Route path="/import" element={<ImportRoute />} />
+          <Route path={TEAM_NAV.path} element={<TeamRoute />} />
           <Route path="*" element={<NotFoundState />} />
         </Route>
       </Route>
