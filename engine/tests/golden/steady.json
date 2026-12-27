@@ -1,0 +1,534 @@
+{
+  "made_with": {
+    "coreforecast": "0.0.20",
+    "inventory-engine": "0.1.0",
+    "numpy": "2.5.5",
+    "python": "3.12.3",
+    "scipy": "1.18.1",
+    "statsforecast": "2.1.1",
+    "statsmodels": "0.15.0"
+  },
+  "series": {
+    "status": "OK",
+    "stock_status": "OK",
+    "errors": [],
+    "warnings": ["SALES_DURING_STOCKOUT"],
+    "weeks": {
+      "2024-01-01": ["92", "unverified"],
+      "2024-01-08": ["96", "observed"],
+      "2024-01-15": ["70", "observed"],
+      "2024-01-22": ["93", "observed"],
+      "2024-01-29": ["76", "observed"],
+      "2024-02-05": ["77", "observed"],
+      "2024-02-12": ["82", "observed"],
+      "2024-02-19": ["80", "observed"],
+      "2024-02-26": ["88", "observed"],
+      "2024-03-04": ["86", "observed"],
+      "2024-03-11": ["89", "observed"],
+      "2024-03-18": ["82", "observed"],
+      "2024-03-25": ["88", "observed"],
+      "2024-04-01": ["89", "observed"],
+      "2024-04-08": ["102", "observed"],
+      "2024-04-15": ["76", "observed"],
+      "2024-04-22": ["92", "observed"],
+      "2024-04-29": ["91", "observed"],
+      "2024-05-06": ["83", "observed"],
+      "2024-05-13": ["80", "observed"],
+      "2024-05-20": ["71", "observed"],
+      "2024-05-27": ["91", "observed"],
+      "2024-06-03": ["86", "observed"],
+      "2024-06-10": ["81", "observed"],
+      "2024-06-17": ["82", "observed"],
+      "2024-06-24": ["73", "observed"],
+      "2024-07-01": ["86", "observed"],
+      "2024-07-08": ["84", "observed"],
+      "2024-07-15": ["87", "observed"],
+      "2024-07-22": ["82", "observed"],
+      "2024-07-29": ["83", "observed"],
+      "2024-08-05": ["76", "observed"],
+      "2024-08-12": ["78", "observed"],
+      "2024-08-19": ["94", "observed"],
+      "2024-08-26": ["92", "observed"],
+      "2024-09-02": ["79", "observed"],
+      "2024-09-09": ["88", "observed"],
+      "2024-09-16": ["88", "observed"],
+      "2024-09-23": ["83", "observed"],
+      "2024-09-30": ["84", "observed"],
+      "2024-10-07": ["82", "observed"],
+      "2024-10-14": ["81", "observed"],
+      "2024-10-21": ["5", "stockout"],
+      "2024-10-28": ["0", "stockout"],
+      "2024-11-04": ["0", "stockout"],
+      "2024-11-11": ["78", "stockout"],
+      "2024-11-18": ["79", "observed"],
+      "2024-11-25": ["73", "observed"],
+      "2024-12-02": ["69", "observed"],
+      "2024-12-09": ["95", "observed"],
+      "2024-12-16": ["90", "observed"],
+      "2024-12-23": ["86", "observed"],
+      "2024-12-30": ["92", "observed"],
+      "2025-01-06": ["95", "observed"],
+      "2025-01-13": ["89", "observed"],
+      "2025-01-20": ["102", "observed"],
+      "2025-01-27": ["75", "observed"],
+      "2025-02-03": ["92", "observed"],
+      "2025-02-10": ["88", "observed"],
+      "2025-02-17": ["89", "observed"],
+      "2025-02-24": ["79", "observed"],
+      "2025-03-03": ["88", "observed"],
+      "2025-03-10": ["91", "observed"],
+      "2025-03-17": ["83", "observed"],
+      "2025-03-24": ["76", "observed"],
+      "2025-03-31": ["73", "observed"],
+      "2025-04-07": ["89", "observed"],
+      "2025-04-14": ["70", "observed"],
+      "2025-04-21": ["79", "observed"],
+      "2025-04-28": ["81", "observed"],
+      "2025-05-05": ["79", "observed"],
+      "2025-05-12": ["80", "observed"],
+      "2025-05-19": ["83", "observed"],
+      "2025-05-26": ["92", "observed"],
+      "2025-06-02": ["80", "observed"],
+      "2025-06-09": ["89", "observed"],
+      "2025-06-16": ["77", "observed"],
+      "2025-06-23": ["67", "observed"],
+      "2025-06-30": ["83", "observed"],
+      "2025-07-07": ["83", "observed"],
+      "2025-07-14": ["80", "observed"],
+      "2025-07-21": ["89", "observed"],
+      "2025-07-28": ["61", "stockout"],
+      "2025-08-04": ["0", "stockout"],
+      "2025-08-11": ["39", "stockout"],
+      "2025-08-18": ["81", "observed"],
+      "2025-08-25": ["82", "observed"],
+      "2025-09-01": ["85", "observed"],
+      "2025-09-08": ["81", "observed"],
+      "2025-09-15": ["85", "observed"],
+      "2025-09-22": ["81", "observed"],
+      "2025-09-29": ["104", "observed"],
+      "2025-10-06": ["87", "observed"],
+      "2025-10-13": ["77", "observed"],
+      "2025-10-20": ["88", "observed"],
+      "2025-10-27": ["95", "observed"],
+      "2025-11-03": ["83", "observed"],
+      "2025-11-10": ["84", "observed"],
+      "2025-11-17": ["83", "observed"],
+      "2025-11-24": ["91", "observed"],
+      "2025-12-01": ["77", "observed"],
+      "2025-12-08": ["96", "observed"],
+      "2025-12-15": ["94", "observed"],
+      "2025-12-22": ["77", "observed"],
+      "2025-12-29": ["86", "observed"],
+      "2026-01-05": ["100", "observed"],
+      "2026-01-12": ["79", "observed"],
+      "2026-01-19": ["76", "observed"],
+      "2026-01-26": ["77", "observed"],
+      "2026-02-02": ["80", "observed"],
+      "2026-02-09": ["103", "observed"],
+      "2026-02-16": ["92", "observed"]
+    }
+  },
+  "tiers": {
+    "6 weeks of records, then 0 without": {
+      "tier": "MANUAL",
+      "status": "INSUFFICIENT_DATA",
+      "reasons": ["BELOW_MINIMUM"],
+      "needs": {
+        "USABLE_HISTORY_DAYS": [42, 63],
+        "WEEKS_WITH_SALES": [6, 8]
+      },
+      "demoted_from": null,
+      "last_data_date": "2024-02-11"
+    },
+    "30 weeks of records, then 0 without": {
+      "tier": "BASELINE",
+      "status": "OK",
+      "reasons": ["MEETS_BASELINE"],
+      "needs": {
+        "HISTORY_WEEKS": [30, 52],
+        "PURCHASE_HISTORY_DAYS": [200, 364],
+        "VERIFIED_STOCK_WEEKS": [29, 52]
+      },
+      "demoted_from": null,
+      "last_data_date": "2024-07-28"
+    },
+    "30 weeks of records, then 6 without": {
+      "tier": "MANUAL",
+      "status": "STALE",
+      "reasons": ["MEETS_BASELINE", "STALE_DATA"],
+      "needs": {
+        "RECENT_DATA": [null, null]
+      },
+      "demoted_from": "BASELINE",
+      "last_data_date": "2024-07-28"
+    },
+    "60 weeks of records, then 0 without": {
+      "tier": "CALIBRATED",
+      "status": "OK",
+      "reasons": ["MEETS_CALIBRATED"],
+      "needs": {
+        "HISTORY_WEEKS": [60, 104]
+      },
+      "demoted_from": null,
+      "last_data_date": "2025-02-23"
+    },
+    "60 weeks of records, then 6 without": {
+      "tier": "BASELINE",
+      "status": "STALE",
+      "reasons": ["MEETS_CALIBRATED", "STALE_DATA"],
+      "needs": {
+        "RECENT_DATA": [null, null]
+      },
+      "demoted_from": "CALIBRATED",
+      "last_data_date": "2025-02-23"
+    },
+    "112 weeks of records, then 0 without": {
+      "tier": "SEASONAL",
+      "status": "OK",
+      "reasons": ["MEETS_SEASONAL"],
+      "needs": {},
+      "demoted_from": null,
+      "last_data_date": "2026-02-22"
+    },
+    "112 weeks of records, then 6 without": {
+      "tier": "CALIBRATED",
+      "status": "STALE",
+      "reasons": ["MEETS_SEASONAL", "STALE_DATA"],
+      "needs": {
+        "RECENT_DATA": [null, null]
+      },
+      "demoted_from": "SEASONAL",
+      "last_data_date": "2026-02-22"
+    }
+  },
+  "forecasts": {
+    "adida": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52
+      },
+      "weeks": {
+        "2026-02-23": [76.407, 86.156, 96.814],
+        "2026-03-02": [76.407, 86.156, 96.814],
+        "2026-03-09": [76.407, 86.156, 96.814]
+      }
+    },
+    "auto_arima": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [74.696, 84.495, 94.294],
+        "2026-03-02": [74.696, 84.495, 94.294],
+        "2026-03-09": [74.696, 84.495, 94.294]
+      }
+    },
+    "auto_ets": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [74.555, 84.499, 94.443],
+        "2026-03-02": [74.555, 84.499, 94.443],
+        "2026-03-09": [74.555, 84.499, 94.443]
+      }
+    },
+    "croston": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52
+      },
+      "weeks": {
+        "2026-02-23": [76.85, 85.959, 96.452],
+        "2026-03-02": [76.85, 85.959, 96.452],
+        "2026-03-09": [76.85, 85.959, 96.452]
+      }
+    },
+    "imapa": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52
+      },
+      "weeks": {
+        "2026-02-23": [76.407, 86.156, 96.814],
+        "2026-03-02": [76.407, 86.156, 96.814],
+        "2026-03-09": [76.407, 86.156, 96.814]
+      }
+    },
+    "naive": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [78.273, 92.0, 105.727],
+        "2026-03-02": [72.587, 92.0, 111.413],
+        "2026-03-09": [68.224, 92.0, 115.776]
+      }
+    },
+    "naive_baseline": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [78.302, 92.0, 105.698],
+        "2026-03-02": [72.629, 92.0, 111.371],
+        "2026-03-09": [68.275, 92.0, 115.725]
+      }
+    },
+    "seasonal_naive": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [66.92, 79.0, 91.08],
+        "2026-03-02": [75.92, 88.0, 100.08],
+        "2026-03-09": [78.92, 91.0, 103.08]
+      }
+    },
+    "tsb": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52,
+        "alpha_d": 0.2,
+        "alpha_p": 0.2
+      },
+      "weeks": {
+        "2026-02-23": [77.096, 87.405, 97.209],
+        "2026-03-02": [77.096, 87.405, 97.209],
+        "2026-03-09": [77.096, 87.405, 97.209]
+      }
+    }
+  },
+  "backtest": {
+    "status": "OK",
+    "origins": ["2025-08-31", "2025-09-14", "2025-09-28", "2025-10-12", "2025-10-26", "2025-11-09", "2025-11-23", "2025-12-07", "2025-12-21", "2026-01-04", "2026-01-18", "2026-02-01"],
+    "scale": 7.766234,
+    "models": {
+      "naive_baseline": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 2.301372,
+          "pinball_median": 3.972222,
+          "pinball_high": 2.131261,
+          "pinball": 2.801618,
+          "mase": 1.022947,
+          "scaled_pinball": 0.360743
+        },
+        "relative_pinball": 1.0,
+        "missed": {}
+      },
+      "adida": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.321044,
+          "pinball_median": 3.821375,
+          "pinball_high": 1.885281,
+          "pinball": 2.342567,
+          "mase": 0.9841,
+          "scaled_pinball": 0.301635
+        },
+        "relative_pinball": 0.836148,
+        "missed": {}
+      },
+      "auto_arima": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.211958,
+          "pinball_median": 3.627611,
+          "pinball_high": 2.103986,
+          "pinball": 2.314518,
+          "mase": 0.934201,
+          "scaled_pinball": 0.298023
+        },
+        "relative_pinball": 0.826136,
+        "missed": {}
+      },
+      "auto_ets": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.228317,
+          "pinball_median": 3.627236,
+          "pinball_high": 2.075392,
+          "pinball": 2.310315,
+          "mase": 0.934104,
+          "scaled_pinball": 0.297482
+        },
+        "relative_pinball": 0.824636,
+        "missed": {}
+      },
+      "croston": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.320383,
+          "pinball_median": 3.820014,
+          "pinball_high": 2.003014,
+          "pinball": 2.381137,
+          "mase": 0.983749,
+          "scaled_pinball": 0.306601
+        },
+        "relative_pinball": 0.849915,
+        "missed": {}
+      },
+      "imapa": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.321044,
+          "pinball_median": 3.821375,
+          "pinball_high": 1.885281,
+          "pinball": 2.342567,
+          "mase": 0.9841,
+          "scaled_pinball": 0.301635
+        },
+        "relative_pinball": 0.836148,
+        "missed": {}
+      },
+      "naive": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 2.305325,
+          "pinball_median": 3.972222,
+          "pinball_high": 2.130131,
+          "pinball": 2.802559,
+          "mase": 1.022947,
+          "scaled_pinball": 0.360865
+        },
+        "relative_pinball": 1.000336,
+        "missed": {}
+      },
+      "seasonal_naive": {
+        "status": "PARTIAL",
+        "accuracy": {
+          "weeks": 27,
+          "pinball_low": 2.195689,
+          "pinball_median": 4.481481,
+          "pinball_high": 2.226207,
+          "pinball": 2.967792,
+          "mase": 1.154094,
+          "scaled_pinball": 0.38214
+        },
+        "relative_pinball": 0.971364,
+        "missed": {
+          "2025-10-12": "FAILED",
+          "2025-10-26": "FAILED",
+          "2025-11-09": "FAILED"
+        }
+      },
+      "tsb": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.338606,
+          "pinball_median": 3.857569,
+          "pinball_high": 1.938381,
+          "pinball": 2.378185,
+          "mase": 0.993421,
+          "scaled_pinball": 0.306221
+        },
+        "relative_pinball": 0.848861,
+        "missed": {}
+      }
+    }
+  },
+  "forecasts_after_30_weeks": {
+    "adida": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52
+      },
+      "weeks": {
+        "2024-07-29": [72.543, 84.511, 88.917],
+        "2024-08-05": [72.543, 84.511, 88.917],
+        "2024-08-12": [72.543, 84.511, 88.917]
+      }
+    },
+    "auto_arima": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2024-07-29": [75.006, 84.5, 93.994],
+        "2024-08-05": [75.006, 84.5, 93.994],
+        "2024-08-12": [75.006, 84.5, 93.994]
+      }
+    },
+    "auto_ets": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2024-07-29": [74.48, 84.507, 94.534],
+        "2024-08-05": [74.48, 84.507, 94.534],
+        "2024-08-12": [74.48, 84.507, 94.534]
+      }
+    },
+    "croston": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52
+      },
+      "weeks": {
+        "2024-07-29": [72.349, 84.082, 88.297],
+        "2024-08-05": [72.349, 84.082, 88.297],
+        "2024-08-12": [72.349, 84.082, 88.297]
+      }
+    },
+    "imapa": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52
+      },
+      "weeks": {
+        "2024-07-29": [72.543, 84.511, 88.917],
+        "2024-08-05": [72.543, 84.511, 88.917],
+        "2024-08-12": [72.543, 84.511, 88.917]
+      }
+    },
+    "naive": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2024-07-29": [67.528, 82.0, 96.472],
+        "2024-08-05": [61.534, 82.0, 102.466],
+        "2024-08-12": [56.934, 82.0, 107.066]
+      }
+    },
+    "naive_baseline": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2024-07-29": [67.528, 82.0, 96.472],
+        "2024-08-05": [61.534, 82.0, 102.466],
+        "2024-08-12": [56.934, 82.0, 107.066]
+      }
+    },
+    "seasonal_naive": {
+      "status": "INSUFFICIENT_DATA",
+      "parameters": {},
+      "weeks": {}
+    },
+    "tsb": {
+      "status": "OK",
+      "parameters": {
+        "error_weeks": 52,
+        "alpha_d": 0.2,
+        "alpha_p": 0.2
+      },
+      "weeks": {
+        "2024-07-29": [72.731, 84.954, 88.73],
+        "2024-08-05": [72.731, 84.954, 88.73],
+        "2024-08-12": [72.731, 84.954, 88.73]
+      }
+    }
+  },
+  "forecasts_with_covariate": {
+    "auto_arima": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [74.495, 84.316, 94.136],
+        "2026-03-02": [74.495, 84.316, 94.136],
+        "2026-03-09": [74.495, 84.316, 94.136]
+      }
+    }
+  }
+}

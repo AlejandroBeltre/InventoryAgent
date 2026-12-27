@@ -86,6 +86,8 @@ make lint    # ruff, mypy, eslint, tsc
 make up      # docker compose up --build
 ```
 
+The behaviour of the forecasting engine is pinned in `engine/tests/golden/`. When you change it on purpose, its README says how to update the files.
+
 Demo data for tests and demos: `docs/demo-data.md`.
 
 On Windows without `make`, run the commands inside the Makefile directly.
