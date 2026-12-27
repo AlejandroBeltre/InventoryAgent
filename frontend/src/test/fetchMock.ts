@@ -25,7 +25,7 @@ export function user(overrides: Partial<CurrentUser> = {}): CurrentUser {
     locale: "en",
     state: "active",
     denial_reason: null,
-    tenant: { id: 1, name: "Distribuidora Costa Norte", slug: "costa-norte" },
+    tenant: { id: 1, name: "Distribuidora Costa Norte", slug: "costa-norte", currency_code: null },
     role: "admin",
     can_approve_risky: false,
     ...overrides,

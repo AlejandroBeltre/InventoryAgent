@@ -180,8 +180,9 @@ describe("no active organisation", () => {
 describe("offline", () => {
   test("banner appears when the browser goes offline and a restored notice follows", async () => {
     installFetch(signedInRoutes());
-    await renderApp({ route: "/items" });
-    await screen.findByRole("heading", { level: 1, name: "Items" });
+    // A page that loads nothing: any answer that arrives later would mark the app online again.
+    await renderApp({ route: "/no-such-page" });
+    await screen.findByRole("heading", { level: 1, name: copy("en", "state.not_found_title") });
     act(() => setOnline(false));
     expect(await screen.findByText(copy("en", "state.offline"))).toBeInTheDocument();
     act(() => setOnline(true));
