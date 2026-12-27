@@ -556,10 +556,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description `date_from` and `date_to` filter the ORDERED date. */
+        /** @description `date_from` and `date_to` filter the ORDERED date. `received=false` lists what is pending. */
         get: operations["purchases_list"];
         put?: never;
-        /** @description `date_from` and `date_to` filter the ORDERED date. */
+        /** @description `date_from` and `date_to` filter the ORDERED date. `received=false` lists what is pending. */
         post: operations["purchases_create"];
         delete?: never;
         options?: never;
@@ -574,15 +574,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description `date_from` and `date_to` filter the ORDERED date. */
+        /** @description `date_from` and `date_to` filter the ORDERED date. `received=false` lists what is pending. */
         get: operations["purchases_retrieve"];
-        /** @description `date_from` and `date_to` filter the ORDERED date. */
+        /** @description `date_from` and `date_to` filter the ORDERED date. `received=false` lists what is pending. */
         put: operations["purchases_update"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** @description `date_from` and `date_to` filter the ORDERED date. */
+        /** @description `date_from` and `date_to` filter the ORDERED date. `received=false` lists what is pending. */
         patch: operations["purchases_partial_update"];
         trace?: never;
     };
@@ -658,6 +658,26 @@ export interface paths {
         head?: never;
         /** @description List, retrieve, create, update. No delete. */
         patch: operations["stock_adjustments_partial_update"];
+        trace?: never;
+    };
+    "/api/stock-overview/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description Active items with their latest stock count, read only. The count is the one with the latest
+         *     date (then the highest id), at any location; adjustments are not added to it.
+         */
+        get: operations["stock_overview_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/stock-records/": {
@@ -1340,6 +1360,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["StockAdjustment"][];
         };
+        PaginatedStockOverviewList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["StockOverview"][];
+        };
         PaginatedStockRecordList: {
             /** @example 123 */
             count: number;
@@ -1540,6 +1575,7 @@ export interface components {
             item: number;
             readonly item_sku: string;
             readonly item_name: string;
+            readonly item_stock_unit: string;
             supplier_part?: number | null;
             location?: number;
             readonly location_code: string;
@@ -1605,6 +1641,7 @@ export interface components {
             item: number;
             readonly item_sku: string;
             readonly item_name: string;
+            readonly item_stock_unit: string;
             location?: number;
             readonly location_code: string;
             /**
@@ -1648,6 +1685,7 @@ export interface components {
             item: number;
             readonly item_sku: string;
             readonly item_name: string;
+            readonly item_stock_unit: string;
             location?: number;
             readonly location_code: string;
             /**
@@ -1672,6 +1710,20 @@ export interface components {
             reason: components["schemas"]["ReasonEnum"];
             note?: string;
         };
+        /**
+         * @description An active item with its latest count. Both count fields are null when it was never counted:
+         *     a missing count is said, never shown as zero.
+         */
+        StockOverview: {
+            readonly id: number;
+            readonly sku: string;
+            readonly name: string;
+            readonly stock_unit: components["schemas"]["StockUnitEnum"];
+            /** Format: decimal */
+            readonly latest_on_hand: string | null;
+            /** Format: date */
+            readonly latest_count_date: string | null;
+        };
         StockRecord: {
             readonly id: number;
             /** Format: date */
@@ -1679,6 +1731,7 @@ export interface components {
             item: number;
             readonly item_sku: string;
             readonly item_name: string;
+            readonly item_stock_unit: string;
             location?: number;
             readonly location_code: string;
             /**
@@ -1710,6 +1763,7 @@ export interface components {
             item: number;
             readonly item_sku: string;
             readonly item_name: string;
+            readonly item_stock_unit: string;
             location?: number;
             readonly location_code: string;
             /** Format: date */
@@ -3315,6 +3369,7 @@ export interface operations {
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
+                received?: boolean;
                 /** @description Search terms (at most 5) over: item__sku, item__name, supplier__name, location__code */
                 search?: string;
                 supplier?: number;
@@ -3740,6 +3795,37 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    stock_overview_list: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: sku. The id is always the last key. */
+                ordering?: ("id" | "name" | "sku" | "-id" | "-name" | "-sku")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description Search terms (at most 5) over: sku, name */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedStockOverviewList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     stock_records_list: {

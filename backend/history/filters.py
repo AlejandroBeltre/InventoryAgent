@@ -11,7 +11,7 @@ from datetime import date
 from typing import Any
 
 from catalog.api_errors import api_error
-from catalog.filters import QueryFilter, parse_id_param
+from catalog.filters import QueryFilter, parse_bool_param, parse_id_param
 from django.utils.translation import gettext_lazy as _
 
 from .validation import parse_iso_date
@@ -31,6 +31,11 @@ def parse_date_param(param: str, raw: str) -> date:
             _("The filter %(param)s must be a date in the format YYYY-MM-DD.") % {"param": param},
             param=param,
         ) from None
+
+
+def parse_not_received(param: str, raw: str) -> bool:
+    """`received=true` means the received date is NOT null."""
+    return not parse_bool_param(param, raw)
 
 
 @dataclass(frozen=True)

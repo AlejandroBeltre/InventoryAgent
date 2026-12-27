@@ -719,3 +719,24 @@ def test_reversing_the_migrations_refuses_while_deleted_rows_exist(
     MigrationExecutor(connection).migrate(latest)
     with tenant_context(tenant):
         assert Sale.objects.get(pk=sale.pk).deleted_at is None
+
+
+def test_the_stock_overview_goes_back_to_the_previous_count(world: World) -> None:
+    """S2-08: the overview shows an item's latest count that still exists."""
+    tenant = world.a.tenant
+    with tenant_context(tenant):
+        at = {"location": get_default_location()}
+        item = Item.objects.create(sku="SOFT-OV", name="Rice", stock_unit="unit")
+        older = StockRecord.objects.create(as_of_date="2026-01-01", on_hand=7, item=item, **at)
+        latest = StockRecord.objects.create(as_of_date="2026-02-01", on_hand=3, item=item, **at)
+
+    def shown() -> tuple[Any, Any]:
+        viewer = World.client_for(world.a.users["viewer"])
+        (row,) = viewer.get("/api/stock-overview/", {"search": "SOFT-OV"}).json()["results"]
+        return row["latest_on_hand"], row["latest_count_date"]
+
+    assert shown() == ("3.000", "2026-02-01")
+    remove(tenant, "stockrecord", latest)
+    assert shown() == ("7.000", "2026-01-01")
+    remove(tenant, "stockrecord", older)
+    assert shown() == (None, None)

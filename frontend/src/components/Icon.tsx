@@ -14,6 +14,7 @@ export type IconName =
   | "local_shipping"
   | "point_of_sale"
   | "shopping_cart"
+  | "category"
   | "warehouse"
   | "upload_file"
   | "error"
@@ -38,6 +39,9 @@ export type IconName =
   | "download"
   | "phonelink_setup"
   | "print"
+  | "admin_panel_settings"
+  | "link"
+  | "lock_reset"
   | "shield_lock";
 
 /** Decorative glyph. The accessible name always comes from visible text or an aria-label. */

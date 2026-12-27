@@ -17,6 +17,11 @@ export function formatMoney(value: number, currency: string, language: Language)
   return formatNumber(value, language, { style: "currency", currency });
 }
 
+/** A moment (ISO 8601 with an offset), shown in the reader's own time zone. */
+export function formatDateTime(iso: string, language: Language): string {
+  return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
+}
+
 export function formatDate(iso: string, language: Language): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (match === null) {

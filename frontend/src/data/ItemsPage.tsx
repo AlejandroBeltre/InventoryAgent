@@ -10,21 +10,31 @@ import { Icon } from "../components/Icon";
 import { ALL_KINDS, netContentText, unitGroups, unitName } from "../i18n/units";
 import { useLanguage } from "../i18n/useLanguage";
 import { LoadFailedBanner } from "../shell/States";
-import { ListScreen, StatusPill, type ListQuery } from "./ListScreen";
+import { ListScreen, StatusPill, type ListDefinition } from "./ListScreen";
+import { isActiveOf, STATUS_FILTER, statusField } from "./statusFilter";
+import { useActivation } from "./useActivation";
 import { useLoad } from "./useLoad";
 
-const ORDERINGS = {
-  sku: { asc: "sku", desc: "-sku" },
-  name: { asc: "name", desc: "-name" },
-  stock_unit: { asc: "stock_unit", desc: "-stock_unit" },
-  status: { asc: "-is_active", desc: "is_active" }, // ascending shows the active ones first
-} as const satisfies Record<string, Record<"asc" | "desc", ItemOrdering>>;
-
-const load = ({ unit, ...query }: ListQuery<ItemOrdering>, signal: AbortSignal): ReturnType<typeof listItems> =>
+const LIST: ListDefinition<Item, ItemOrdering> = {
+  path: "/items",
+  orderings: {
+    sku: { asc: "sku", desc: "-sku" },
+    name: { asc: "name", desc: "-name" },
+    stock_unit: { asc: "stock_unit", desc: "-stock_unit" },
+    status: { asc: "-is_active", desc: "is_active" }, // ascending shows the active ones first
+  },
+  filters: [STATUS_FILTER, { name: "unit" }],
   // A unit code typed into the URL is the server's to refuse (400 invalid_filter), not ours to drop.
-  listItems({ ...query, stock_unit: unit as ItemQuery["stock_unit"] }, signal);
+  load: ({ filters, ...query }, signal) => listItems({ ...query, is_active: isActiveOf(filters), stock_unit: filters["unit"] as ItemQuery["stock_unit"] }, signal),
+};
 
 const setActive = (id: number, active: boolean): Promise<Item> => updateItem(id, { is_active: active });
+
+const rowName = (item: Item): string => item.name;
+
+function useItemButtons(reload: () => void): ReturnType<typeof useActivation<Item>> {
+  return useActivation<Item>({ rowName, titleKey: "items.deactivate_title", bodyKey: "items.deactivate_body", setActive, onChanged: reload });
+}
 
 export function ItemsPage(): React.JSX.Element {
   const { t } = useTranslation();
@@ -59,21 +69,21 @@ export function ItemsPage(): React.JSX.Element {
 
   return (
     <ListScreen<Item, ItemOrdering>
-      path="/items"
+      definition={LIST}
       copy={{
         title: "items.title",
         create: "items.new",
         searchPlaceholder: "items.search_placeholder",
         emptyTitle: "items.empty_title",
         emptyBody: "items.empty_body",
-        deactivateTitle: "items.deactivate_title",
-        deactivateBody: "items.deactivate_body",
       }}
       columns={columns}
-      orderings={ORDERINGS}
-      load={load}
-      setActive={setActive}
-      unitFilter={units.data === null ? undefined : { label: t("field.stock_unit"), groups: unitGroups(t, units.data, ALL_KINDS) }}
+      rowName={rowName}
+      useRowButtons={useItemButtons}
+      filterFields={{
+        status: statusField(t),
+        unit: units.data === null ? undefined : { kind: "select", label: t("field.stock_unit"), groups: unitGroups(t, units.data, ALL_KINDS) },
+      }}
       notice={units.error === null ? null : <LoadFailedBanner error={units.error} onRetry={units.reload} />}
       emptyAction={
         <Link className="btn" to="/import">
