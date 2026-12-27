@@ -1,0 +1,59 @@
+# Chronos-2 on its real weights (S3-04). Separate from `backend`, so that its download of a few
+# hundred MB never delays the normal checks. It runs only when forecasting code changes.
+name: chronos
+
+on:
+  pull_request:
+    paths: &paths
+      - engine/pyproject.toml
+      - engine/src/engine/forecasting/**
+      - engine/src/engine/weekly.py
+      - engine/tests/conftest.py
+      - engine/tests/test_chronos2.py
+      - engine/tests/test_forecaster_contract.py
+      - .github/workflows/chronos.yml
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: chronos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  chronos:
+    name: chronos-2 (real weights, CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: engine/pyproject.toml
+      - name: Install with the CPU build of torch
+        run: pip install --extra-index-url https://download.pytorch.org/whl/cpu -e "engine[dev,chronos]"
+      - name: No proprietary NVIDIA package came along
+        run: |
+          pip list --format=freeze > installed.txt
+          if grep -iE '^(nvidia|cuda)' installed.txt; then exit 1; fi
+      - name: Read the pinned revision
+        run: >
+          python -c "from engine.forecasting.models.chronos2 import *;
+          print(f'WEIGHTS={WEIGHTS_REPOSITORY}\nREVISION={WEIGHTS_REVISION}')" >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface/hub
+          key: ${{ env.WEIGHTS }}-${{ env.REVISION }}
+      - name: Download the weights
+        run: hf download "$WEIGHTS" --revision "$REVISION"
+      - name: pytest (Chronos-2)
+        working-directory: engine
+        env:
+          CHRONOS2_TESTS: "1"
+          HF_HUB_OFFLINE: "1"
+        run: pytest -k chronos2 --durations=5

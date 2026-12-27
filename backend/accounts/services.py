@@ -537,6 +537,32 @@ def set_tenant_currency(
     return found, previous
 
 
+def set_tenant_chronos2(*, tenant_ref: str, enabled: bool) -> Tenant:
+    """Entry point for the set_tenant_chronos2 management command (S3-04).
+
+    Allows or stops Chronos-2 for one tenant's forecasts. One transaction, one audit event without
+    an actor (system action). Raises BootstrapRefused, nothing written, otherwise.
+    """
+    found = _find_tenant(tenant_ref)
+    if not found.is_active:
+        raise BootstrapRefused("tenant_inactive", f"Tenant {found.slug!r} is not active")
+    before, after = {"chronos2_enabled": not enabled}, {"chronos2_enabled": enabled}
+    with transaction.atomic(), tenant_context(found):
+        # Changes a row only if it still has the other value, so two runs at once record one event.
+        other = Tenant.objects.filter(pk=found.pk, is_active=True, chronos2_enabled=not enabled)
+        if other.update(chronos2_enabled=enabled) != 1:
+            raise BootstrapRefused(
+                "no_change", f"Chronos-2 is already {'on' if enabled else 'off'}"
+            )
+        record_event(
+            event_type="tenant.chronos2_changed",
+            actor=None,
+            target=found,
+            payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
+        )
+    return found
+
+
 # ---- MFA of a member: enrolment link and reset (S2-26) -------------------------------------------
 #
 # Lock order: the membership rows (`_lock`), then the user row (`locking.lock_user`), then the

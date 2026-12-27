@@ -25,6 +25,7 @@ from history.models import Sale, StockRecord
 from support.services import SupportRefused, delete_records, restore_records
 from tenants.context import tenant_context
 from tenants.exceptions import TenantContextMissing, TenantMismatch
+from tenants.forecasters import ModelNotEnabledError
 from tenants.models import Tenant
 
 from engine.forecasting import (
@@ -163,6 +164,10 @@ def test_a_reproduction_that_differs_says_so(
         (unknown,) = save_forecasts([replace(outcome, result=replace(outcome.result, model="x"))])
         with pytest.raises(UnknownModelError):
             reproduce(unknown)
+        switched_off = replace(outcome.result, model="chronos2")
+        (refused,) = save_forecasts([replace(outcome, result=switched_off)])
+        with pytest.raises(ModelNotEnabledError):
+            reproduce(refused)
 
 
 def test_the_warnings_of_the_tier_gate_are_stored_with_the_forecast(tenant: Tenant) -> None:
