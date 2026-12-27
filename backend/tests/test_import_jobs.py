@@ -11,8 +11,10 @@ from audit.services import MAX_PAYLOAD_BYTES
 from catalog.models import Item, Supplier
 from django.db import IntegrityError
 from django.utils import timezone
+from history.services import validate_new_records
 from imports import services, tasks
 from imports.models import Entity, FileFormat, ImportFile, ImportJob, Status
+from support.services import delete_records
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -27,6 +29,7 @@ from tests.import_helpers import (
     csv_bytes,
     get_job,
     good,
+    route,
     seed_catalog,
 )
 
@@ -109,6 +112,49 @@ def test_a_clash_that_only_the_database_sees_is_a_stale_preview(
     assert committed(api, job["id"])["error"]["code"] == "stale_preview"
 
 
+def delete_item(world: World, pk: int) -> None:
+    delete_records(
+        tenant_slug=world.a.tenant.slug,
+        kind="item",
+        ids=[pk],
+        reason="created by mistake",
+        ticket="T-1",
+        operator="support@example.com",
+        apply=True,
+    )
+
+
+@pytest.mark.parametrize("when", ["before the commit", "after its validation"])
+def test_an_item_deleted_by_support_after_the_preview_stops_the_import(
+    world: World, monkeypatch: pytest.MonkeyPatch, when: str
+) -> None:
+    api = client(world.a)
+    item, _ = seed_catalog(world.a.tenant)
+    job = checked(api, "sales", csv_bytes([HEADERS["sales"], good("sales")]))
+    before = count(world.a.tenant, "sales")
+    if when == "before the commit":
+        delete_item(world, item.pk)
+    else:
+        real = validate_new_records
+
+        def then_deleted(records: Any) -> None:
+            real(records)
+            delete_item(world, item.pk)
+
+        monkeypatch.setattr(services, "validate_new_records", then_deleted)
+    done = committed(api, job["id"])
+    assert (done["status"], done["error"]["code"]) == ("failed", "stale_preview")
+    assert count(world.a.tenant, "sales") == before
+
+
+def test_a_deleted_sku_can_be_imported_again(world: World) -> None:
+    api = client(world.a)
+    item, _ = seed_catalog(world.a.tenant)
+    delete_item(world, item.pk)
+    job = checked(api, "items", csv_bytes([HEADERS["items"], good("items", sku="I-1")]))
+    assert committed(api, job["id"])["status"] == "succeeded"
+
+
 # ---- crashes ------------------------------------------------------------------------------------
 
 
@@ -135,6 +181,24 @@ def test_a_crash_halfway_imports_nothing_and_can_be_retried(
     assert failed["can_commit"] and has_file(world.a.tenant, job["id"])
     assert committed(api, job["id"])["status"] == "succeeded"
     assert count(world.a.tenant, "suppliers") == before + 1
+
+
+def test_a_retryable_failure_can_be_dropped_to_free_its_place(
+    world: World, monkeypatch: pytest.MonkeyPatch, settings: Any
+) -> None:
+    settings.IMPORT_MAX_OPEN_JOBS = 1
+    api = client(world.a)
+    job = checked(api, "suppliers", SUPPLIERS)
+    with monkeypatch.context() as patch:
+        patch.setattr(services, "_audit_batches", lambda rows: 1 / 0)
+        assert committed(api, job["id"])["can_commit"]
+    dropped = api.post(route("import-cancel", job["id"]))
+    assert dropped.status_code == 200
+    assert (dropped.json()["status"], dropped.json()["error"]) == ("cancelled", None)
+    assert not has_file(world.a.tenant, job["id"])
+    ended = checked(api, "suppliers", b"nonsense\n1\n")  # the place is free again
+    assert ended["status"] == "failed"
+    assert api.post(route("import-cancel", ended["id"])).status_code == 409  # nothing to drop
 
 
 def test_a_crash_of_the_check_fails_the_job(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

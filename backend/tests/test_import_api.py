@@ -158,7 +158,7 @@ def test_only_editors_import(world: World, role: str, allowed: bool) -> None:
         with tenant_context(world.a.tenant):
             from catalog.models import Supplier
 
-            Supplier.objects.filter(name="New supplier").delete()
+            Supplier.objects.filter(name="New supplier").update(name=f"{role} {action}")
     for path in (
         route("import-list"),
         route("import-detail", job["id"]),

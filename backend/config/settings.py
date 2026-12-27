@@ -32,6 +32,7 @@ INSTALLED_APPS = [
     "catalog",
     "history",
     "imports",
+    "support",
 ]
 
 MIDDLEWARE = [
