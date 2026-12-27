@@ -106,7 +106,15 @@ def test_a_batch_gives_each_series_its_own_result_in_order(model: Forecaster) ->
     requests.insert(1, ForecastRequest(series([]), HORIZON))
     batch = model.forecast(requests)
     assert batch[1].status is ForecastStatus.INSUFFICIENT_DATA
-    assert batch == tuple(model.forecast([r])[0] for r in requests)
+    alone = tuple(model.forecast([r])[0] for r in requests)
+    if model.batch_invariant:
+        assert batch == alone
+    for a, b in zip(batch, alone, strict=True):
+        assert replace(a, periods=()) == replace(b, periods=())
+        assert [p.week_start for p in a.periods] == [p.week_start for p in b.periods]
+        for p, q in zip(a.periods, b.periods, strict=True):
+            for x, y in ((p.low, q.low), (p.median, q.median), (p.high, q.high)):
+                assert float(x) == pytest.approx(float(y), rel=1e-5, abs=0.0011)
     assert model.forecast([]) == ()
 
 

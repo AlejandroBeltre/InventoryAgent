@@ -16,8 +16,9 @@ is not a finite number becomes a FAILED result.
   usual rearrangement of quantiles. Demand cannot be negative, so quantiles below zero are set to
   zero. All of that is part of the method.
 * Batches. Series that share a horizon and the names of their covariates are computed together. The
-  size of the batch can change the last digits of a 32-bit result, so the same series computed in
-  another batch can differ by about one in a million before it is rounded.
+  model computes with 32-bit numbers, so the same series can come out differently in its last
+  digits when the rest of the batch, or the processor, is another: a few parts in a million, which
+  can move a quantile by 0.001. The same batch on the same machine repeats exactly.
 """
 
 from __future__ import annotations
@@ -124,8 +125,9 @@ def load_pipeline(revision: str) -> Pipeline:
 class Chronos2(Forecaster):
     name = "chronos2"
     supports_covariates = True
-    # The packages whose version can change the numbers; stored with every forecast (S3-06).
-    libraries = ("chronos-forecasting", "torch", "transformers", "numpy")
+    batch_invariant = False
+    # The packages behind the numbers; their versions are stored with every forecast (S3-06).
+    libraries = ("chronos-forecasting", "torch", "transformers", "numpy", "huggingface-hub")
 
     def __init__(self, revision: str = WEIGHTS_REVISION) -> None:
         self._revision = revision

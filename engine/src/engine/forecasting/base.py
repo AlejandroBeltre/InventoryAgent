@@ -133,6 +133,9 @@ class Forecaster(ABC):
     name: ClassVar[str]  # stored with every forecast: never reuse one for another method
     supports_covariates: ClassVar[bool] = False
     min_observed_weeks: ClassVar[int] = 1
+    # False: the other series in a call can move a quantile by its last digits (see the model's
+    # documentation). Only a call with the same requests in the same order repeats exactly.
+    batch_invariant: ClassVar[bool] = True
 
     @property
     def parameters(self) -> Mapping[str, Parameter]:
