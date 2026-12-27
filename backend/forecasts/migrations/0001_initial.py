@@ -8,6 +8,7 @@ from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 
 TABLE = "forecasts_forecast"
+LIVE_PARENTS = live_parent_triggers({TABLE: [("item_id", "catalog_item")]})
 MESSAGE = f"{TABLE} rows never change"
 POSTGRES = [
     f"""
@@ -238,6 +239,6 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
-        live_parent_triggers({TABLE: [("item_id", "catalog_item")]}),
+        LIVE_PARENTS,
         migrations.RunPython(create_trigger, drop_trigger),
     ]

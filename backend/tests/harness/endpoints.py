@@ -16,9 +16,11 @@ from accounts import mfa, mfa_views
 from accounts import views as auth_views
 from accounts.models import Membership, MfaEnrolmentLink, User
 from accounts.roles import Role
+from alerts.models import Alert, Code
 from catalog import views as catalog_views
 from catalog.models import Item, Location, Supplier, SupplierPart
 from django.utils import timezone
+from forecasts.models import Forecast, ForecastRun
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from imports import views as import_views
 from imports.models import ImportFile, ImportJob, ImportRowError
@@ -801,3 +803,105 @@ _IMPORT_STATIC = (
 )
 ALLOWLIST.allow("imports:options", _IMPORT_STATIC, view=import_views.ImportOptionsView)
 ALLOWLIST.allow("imports:template", _IMPORT_STATIC, view=import_views.ImportTemplateView)
+
+
+# ---- S3-07: forecast runs and alerts -------------------------------------------------------------
+
+_RUN_ONLY = (
+    "Starting a run takes no body and changes nothing by itself: a worker does. The own-tenant "
+    "start and its tenant checks are in tests/test_forecast_runs.py."
+)
+
+
+def _seed_run(tenant: Tenant) -> ForecastRun:
+    """An ended run whose cutoff, a day of its own, is the value that must not leak."""
+    now = timezone.now()
+    run: ForecastRun = ForecastRun.objects.create(
+        status="succeeded",
+        data_cutoff=date(1900, 1, 1) + timedelta(days=uuid.uuid4().int % 36_000),
+        review_period_days=7,
+        created_by=member(
+            User.objects.create_user(f"planner-{_fresh()}@example.com", PASSWORD), tenant, "buyer"
+        ).user,
+        created_at=now,
+        heartbeat_at=now,
+        finished_at=now,
+    )
+    return run
+
+
+def _seed_forecast(tenant: Tenant) -> Forecast:
+    token = _fresh()
+    forecast: Forecast = Forecast.objects.create(
+        run=_seed_run(tenant),
+        item=Item.objects.create(sku=f"FC-{token}", name=f"forecast-{token}", stock_unit="unit"),
+        location=Location.objects.get(is_default=True),
+        data_cutoff=date(2026, 1, 4),
+        tier=0,
+        tier_status="INSUFFICIENT_DATA",
+        tier_reasons=["BELOW_MINIMUM"],
+        tier_needs=[],
+        status="INSUFFICIENT_DATA",
+    )
+    return forecast
+
+
+def _seed_alert(tenant: Tenant) -> Alert:
+    alert: Alert = Alert.objects.create(
+        code=Code.FORECAST_RUN_FAILED,
+        params={"run": uuid.uuid4().int % 10**15 + 10**15, "reason": "stalled"},
+    )
+    return alert
+
+
+REGISTRY.register(
+    Endpoint(
+        url_name="forecasts:forecastrun-list",
+        kind="list",
+        model=ForecastRun,
+        seed=_seed_run,
+        marker=lambda o: o.data_cutoff.isoformat(),
+        writable=False,
+        read_only_reason=_RUN_ONLY,
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="forecasts:forecastrun-detail",
+        kind="detail",
+        model=ForecastRun,
+        seed=_seed_run,
+        marker=lambda o: o.data_cutoff.isoformat(),
+        writable=False,
+        read_only_reason="Read only: only GET is routed.",
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="forecasts:forecast-list",
+        kind="list",
+        model=Forecast,
+        seed=_seed_forecast,
+        marker=lambda o: o.item.sku,
+        writable=False,
+        read_only_reason="Written by the forecast run only.",
+        no_foreign_keys_reason="Read only: no request body names the item of a forecast.",
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="alerts:alert-list",
+        kind="list",
+        model=Alert,
+        seed=_seed_alert,
+        marker=lambda o: str(o.params["run"]),
+        writable=False,
+        read_only_reason="Written by background work only.",
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
