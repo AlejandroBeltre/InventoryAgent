@@ -5,16 +5,18 @@ The API (S2-04) and, later, the import engine (S2-05) both go through `create_re
 checked in one place. The default location is applied ONLY here, and only when the caller asks
 for it explicitly. Nothing is defaulted or corrected silently.
 
-For bulk loads (S2-05) `bulk_create` is the supported path; it must validate each row with
-`validate_record` first. Do not use `bulk_update` on foreign-key columns (S1-05 review) and do
+For bulk loads (S2-05) `bulk_create` is the supported path; it must pass every row through
+`validate_new_records` first. Do not use `bulk_update` on foreign-key columns (S1-05 review) and do
 not write the audit event inside a transaction that may roll back after a failed audit write.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 from catalog.models import Item, Location, Supplier, SupplierPart
+from catalog.services import lock_active_rows
 from django.core.exceptions import ValidationError
 from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
@@ -150,6 +152,47 @@ def validate_record(obj: models.Model) -> None:
 
     if isinstance(obj, Purchase) and obj._state.adding:
         check_purchase_references(obj)  # a new row: every reference is new
+
+
+RELATIONS = frozenset({"tenant", "item", "supplier", "supplier_part", "location"})
+
+
+def validate_new_records(objs: Sequence[TenantOwnedModel]) -> None:
+    """`validate_record` for the NEW rows of one bulk load, without its queries per row.
+
+    `validate_record` costs three to six queries for each row, minutes for a large file. Here every
+    row gets the same field validators and `clean()`; the rest is checked for the whole set:
+
+    * inactive references, by locking the rows that new purchases and supplier parts name;
+    * foreign keys, by the tenant-scoped `bulk_create`, which refuses a row of another tenant;
+    * CheckConstraints and uniqueness, by the database on insert (each has its constraint).
+
+    Raises ValidationError; an inactive reference is `catalog.services.InactiveReference`. The
+    caller must insert the rows in the same transaction.
+    """
+    from .models import Purchase
+
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("validate_new_records needs an open transaction")
+    tenant_id = get_current_tenant().pk
+    for obj in objs:
+        if not obj._state.adding:
+            raise ValueError("validate_new_records is for new rows only")
+        if obj.tenant_id is None:
+            obj.tenant_id = tenant_id
+        obj.clean_fields(exclude=RELATIONS)
+        obj.clean()
+    checked = [obj for obj in objs if isinstance(obj, Purchase | SupplierPart)]
+    lock_active_rows(
+        SupplierPart,
+        {
+            obj.supplier_part_id
+            for obj in checked
+            if isinstance(obj, Purchase) and obj.supplier_part_id is not None
+        },
+    )
+    lock_active_rows(Item, {obj.item_id for obj in checked})
+    lock_active_rows(Supplier, {obj.supplier_id for obj in checked})
 
 
 def create_record[M: models.Model](

@@ -413,3 +413,327 @@ msgstr "Another change was made at the same time. Nothing was saved; try again."
 
 msgid "You do not have permission to perform this action."
 msgstr "You do not have permission to perform this action."
+
+msgid "Invisible characters are not allowed."
+msgstr "Invisible characters are not allowed."
+
+msgid "The data changed: a referenced record is no longer active."
+msgstr "The data changed: a referenced record is no longer active."
+
+msgid "Digits and one decimal point, up to 3 decimals, for example 12.5."
+msgstr "Digits and one decimal point, up to 3 decimals, for example 12.5."
+
+msgid "Digits and one decimal point, up to 4 decimals, for example 3.25."
+msgstr "Digits and one decimal point, up to 4 decimals, for example 3.25."
+
+msgid "A date as YYYY-MM-DD."
+msgstr "A date as YYYY-MM-DD."
+
+msgid "Yes or no."
+msgstr "Yes or no."
+
+msgid "Yes or no. Blank means yes."
+msgstr "Yes or no. Blank means yes."
+
+msgid "Instructions"
+msgstr "Instructions"
+
+msgid "SKU"
+msgstr "SKU"
+
+msgid "The item's SKU, exactly as it is stored."
+msgstr "The item's SKU, exactly as it is stored."
+
+msgid "Supplier"
+msgstr "Supplier"
+
+msgid "The supplier's name, exactly as it is stored."
+msgstr "The supplier's name, exactly as it is stored."
+
+msgid "The item's own code. It must not exist yet."
+msgstr "The item's own code. It must not exist yet."
+
+msgid "Name"
+msgstr "Name"
+
+msgid "The item's name."
+msgstr "The item's name."
+
+msgid "Stock unit"
+msgstr "Stock unit"
+
+msgid "The code of the unit in which you count and order the item."
+msgstr "The code of the unit in which you count and order the item."
+
+msgid "Net content quantity"
+msgstr "Net content quantity"
+
+msgid "What one stock unit holds, for example 5. Needs a net content unit too."
+msgstr "What one stock unit holds, for example 5. Needs a net content unit too."
+
+msgid "Net content unit"
+msgstr "Net content unit"
+
+msgid "The code of a weight or volume unit."
+msgstr "The code of a weight or volume unit."
+
+msgid "Active"
+msgstr "Active"
+
+msgid "The supplier's name. It must not exist yet."
+msgstr "The supplier's name. It must not exist yet."
+
+msgid "Minimum order"
+msgstr "Minimum order"
+
+msgid "In stock units. Up to 3 decimals. Write 1 if there is no minimum."
+msgstr "In stock units. Up to 3 decimals. Write 1 if there is no minimum."
+
+msgid "Units per pack"
+msgstr "Units per pack"
+
+msgid "How many stock units come in one pack. Up to 3 decimals."
+msgstr "How many stock units come in one pack. Up to 3 decimals."
+
+msgid "Pack unit"
+msgstr "Pack unit"
+
+msgid "The code of the packaging unit the supplier ships in."
+msgstr "The code of the packaging unit the supplier ships in."
+
+msgid "Lead time (days)"
+msgstr "Lead time (days)"
+
+msgid "Whole days from order to delivery."
+msgstr "Whole days from order to delivery."
+
+msgid "Unit cost"
+msgstr "Unit cost"
+
+msgid "Date"
+msgstr "Date"
+
+msgid "Quantity"
+msgstr "Quantity"
+
+msgid "Unit price"
+msgstr "Unit price"
+
+msgid "Ordered date"
+msgstr "Ordered date"
+
+msgid "Received date"
+msgstr "Received date"
+
+msgid "A date as YYYY-MM-DD. Blank means not received yet."
+msgstr "A date as YYYY-MM-DD. Blank means not received yet."
+
+msgid "Count date"
+msgstr "Count date"
+
+msgid "Quantity on hand"
+msgstr "Quantity on hand"
+
+msgid "Source"
+msgstr "Source"
+
+msgid "Where the number comes from. Blank means count."
+msgstr "Where the number comes from. Blank means count."
+
+msgid "Out of stock"
+msgstr "Out of stock"
+
+msgid "A required value is missing."
+msgstr "A required value is missing."
+
+msgid "Longer than %(max)s characters."
+msgstr "Longer than %(max)s characters."
+
+msgid "Starts or ends with a space."
+msgstr "Starts or ends with a space."
+
+msgid "Contains a line break or another control character."
+msgstr "Contains a line break or another control character."
+
+msgid "Contains an invisible character. Type the value again."
+msgstr "Contains an invisible character. Type the value again."
+
+msgid "Excel holds this as a number, a date or true/false. Format the cell as text and type the value again."
+msgstr "Excel holds this as a number, a date or true/false. Format the cell as text and type the value again."
+
+msgid "Not a valid number. Use digits and one decimal point, for example 12.5."
+msgstr "Not a valid number. Use digits and one decimal point, for example 12.5."
+
+msgid "More than %(max)s decimals."
+msgstr "More than %(max)s decimals."
+
+msgid "Above the maximum of %(max)s."
+msgstr "Above the maximum of %(max)s."
+
+msgid "Must be greater than 0."
+msgstr "Must be greater than 0."
+
+msgid "Negative values are not allowed."
+msgstr "Negative values are not allowed."
+
+msgid "Not a whole number."
+msgstr "Not a whole number."
+
+msgid "Not a valid date. Use YYYY-MM-DD."
+msgstr "Not a valid date. Use YYYY-MM-DD."
+
+msgid "The date must be between %(min)s and %(max)s."
+msgstr "The date must be between %(min)s and %(max)s."
+
+msgid "Write yes or no."
+msgstr "Write yes or no."
+
+msgid "Not an allowed unit. Allowed codes: %(allowed)s."
+msgstr "Not an allowed unit. Allowed codes: %(allowed)s."
+
+msgid "Not an allowed value. Allowed values: %(allowed)s."
+msgstr "Not an allowed value. Allowed values: %(allowed)s."
+
+msgid "The cell holds a formula. Paste its value instead."
+msgstr "The cell holds a formula. Paste its value instead."
+
+msgid "The cell holds an Excel error."
+msgstr "The cell holds an Excel error."
+
+msgid "The row does not have the same number of values as the header. A comma inside a value may have split it."
+msgstr "The row does not have the same number of values as the header. A comma inside a value may have split it."
+
+msgid "Net content needs both a quantity and a unit."
+msgstr "Net content needs both a quantity and a unit."
+
+msgid "The received date is before the ordered date."
+msgstr "The received date is before the ordered date."
+
+msgid "No item with this SKU exists."
+msgstr "No item with this SKU exists."
+
+msgid "No supplier with this name exists."
+msgstr "No supplier with this name exists."
+
+msgid "This item is inactive."
+msgstr "This item is inactive."
+
+msgid "This supplier is inactive."
+msgstr "This supplier is inactive."
+
+msgid "This supplier's part for this item is inactive."
+msgstr "This supplier's part for this item is inactive."
+
+msgid "Repeats the key of row %(other)s. Keep only one of them."
+msgstr "Repeats the key of row %(other)s. Keep only one of them."
+
+msgid "A record with this key already exists."
+msgstr "A record with this key already exists."
+
+msgid "The file could not be read. Check that it is a valid CSV or Excel file."
+msgstr "The file could not be read. Check that it is a valid CSV or Excel file."
+
+msgid "The file is not in UTF-8. In Excel, save it as CSV UTF-8 or as an .xlsx workbook."
+msgstr "The file is not in UTF-8. In Excel, save it as CSV UTF-8 or as an .xlsx workbook."
+
+msgid "The workbook holds too much content to read safely. Copy the data into the template."
+msgstr "The workbook holds too much content to read safely. Copy the data into the template."
+
+msgid "More than one sheet holds data: %(sheets)s. Keep only the sheet to import."
+msgstr "More than one sheet holds data: %(sheets)s. Keep only the sheet to import."
+
+msgid "The file has no data rows."
+msgstr "The file has no data rows."
+
+msgid "The first row must hold the column names of the template."
+msgstr "The first row must hold the column names of the template."
+
+msgid "The file has more than %(max)s rows. Split it and upload the parts."
+msgstr "The file has more than %(max)s rows. Split it and upload the parts."
+
+msgid "Required columns are missing: %(columns)s."
+msgstr "Required columns are missing: %(columns)s."
+
+msgid "These columns are not part of the template: %(columns)s."
+msgstr "These columns are not part of the template: %(columns)s."
+
+msgid "These columns appear more than once: %(columns)s."
+msgstr "These columns appear more than once: %(columns)s."
+
+msgid "This preview is out of date because the data changed. No rows were imported. Upload the file again."
+msgstr "This preview is out of date because the data changed. No rows were imported. Upload the file again."
+
+msgid "The import stopped with an error. No rows were imported."
+msgstr "The import stopped with an error. No rows were imported."
+
+msgid "The import stopped responding. No rows were imported."
+msgstr "The import stopped responding. No rows were imported."
+
+msgid "The import could not be started. No rows were imported."
+msgstr "The import could not be started. No rows were imported."
+
+msgid "This same file was already imported (import %(import_id)s)."
+msgstr "This same file was already imported (import %(import_id)s)."
+
+msgid "%(count)s rows differ from another record only in upper and lower case. First rows: %(rows)s."
+msgstr "%(count)s rows differ from another record only in upper and lower case. First rows: %(rows)s."
+
+msgid "The file is too large."
+msgstr "The file is too large."
+
+msgid "The upload was interrupted."
+msgstr "The upload was interrupted."
+
+msgid "Row"
+msgstr "Row"
+
+msgid "Column"
+msgstr "Column"
+
+msgid "Value"
+msgstr "Value"
+
+msgid "Reason"
+msgstr "Reason"
+
+msgid "Data"
+msgstr "Data"
+
+msgid "Required"
+msgstr "Required"
+
+msgid "How to fill it in"
+msgstr "How to fill it in"
+
+msgid "Allowed codes"
+msgstr "Allowed codes"
+
+msgid "Yes"
+msgstr "Yes"
+
+msgid "No"
+msgstr "No"
+
+msgid "Too many imports are open. Finish or cancel one before you upload another file."
+msgstr "Too many imports are open. Finish or cancel one before you upload another file."
+
+msgid "This import cannot be started in its current state."
+msgstr "This import cannot be started in its current state."
+
+msgid "The file has no valid rows to import."
+msgstr "The file has no valid rows to import."
+
+msgid "This import can no longer be cancelled."
+msgstr "This import can no longer be cancelled."
+
+msgid "Only .csv and .xlsx files are accepted."
+msgstr "Only .csv and .xlsx files are accepted."
+
+msgid "The parameter %(param)s must be one of: %(allowed)s."
+msgstr "The parameter %(param)s must be one of: %(allowed)s."
+
+msgid "Send the file name in the %(header)s header."
+msgstr "Send the file name in the %(header)s header."
+
+msgid "The file is empty."
+msgstr "The file is empty."

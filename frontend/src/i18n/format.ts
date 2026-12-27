@@ -25,3 +25,13 @@ export function formatDate(iso: string, language: Language): string {
   const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeZone: "UTC" }).format(date);
 }
+
+const KILOBYTE = 1024;
+const MEGABYTE = KILOBYTE * 1024;
+
+/** "184 kB", "9.4 MB". A file is never shown as 0 kB. */
+export function formatFileSize(bytes: number, language: Language): string {
+  return bytes >= MEGABYTE
+    ? formatNumber(bytes / MEGABYTE, language, { style: "unit", unit: "megabyte", maximumFractionDigits: 1 })
+    : formatNumber(Math.ceil(bytes / KILOBYTE), language, { style: "unit", unit: "kilobyte" });
+}

@@ -4,9 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { useAuth } from "../auth/AuthContext";
-import type { NavItem } from "../auth/roles";
 import { Banner, ErrorBanner, ErrorCodeLine } from "../components/Banner";
-import { Icon } from "../components/Icon";
 import { usePageTitle } from "../components/usePageTitle";
 import { describeError, type ErrorText } from "../i18n/errorText";
 import { isApiError } from "../api/errors";
@@ -112,20 +110,6 @@ export function LoadFailedBanner({ error, onRetry }: { error: unknown; onRetry: 
         </button>
       </p>
     </Banner>
-  );
-}
-
-/** Destination that belongs to a later task. Not a fake screen: the heading only, clearly marked. */
-export function ComingSoonState({ titleKey }: { titleKey: NavItem["labelKey"] }): React.JSX.Element {
-  const { t } = useTranslation();
-  usePageTitle(titleKey);
-  return (
-    <>
-      <h1>{t(titleKey)}</h1>
-      <div className="empty coming" data-testid="coming-soon">
-        <Icon name="construction" />
-      </div>
-    </>
   );
 }
 
