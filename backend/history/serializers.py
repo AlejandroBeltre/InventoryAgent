@@ -272,7 +272,9 @@ class PurchaseSerializer(HistorySerializer):
     supplier_part = ExactRelatedField(model=SupplierPart, allow_null=True, required=False)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     ordered_date = StrictDateField()
-    received_date = StrictDateField(allow_null=True, required=False)
+    received_date = StrictDateField(
+        days_ahead=PAST_EVENT_FUTURE_DAYS, allow_null=True, required=False
+    )
     quantity = _quantity()
     unit_cost = _money()
 
@@ -411,7 +413,7 @@ class StockAdjustmentSerializer(HistorySerializer):
 
 
 class StockoutPeriodSerializer(HistorySerializer):
-    start_date = StrictDateField()
+    start_date = StrictDateField(days_ahead=PAST_EVENT_FUTURE_DAYS)
     end_date = StrictDateField(allow_null=True, required=False)
 
     unique_fields = ("item", "location", "start_date")

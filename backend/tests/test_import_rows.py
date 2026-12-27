@@ -228,18 +228,23 @@ def test_a_bad_cell_is_rejected_with_its_reason(
 
 @pytest.mark.parametrize(
     ("entity", "column", "ahead"),
-    [("sales", "date", 1), ("stock", "as_of_date", 1), ("purchases", "ordered_date", 365)],
+    [
+        ("sales", "date", 1),
+        ("stock", "as_of_date", 1),
+        ("purchases", "received_date", 1),
+        ("purchases", "ordered_date", 365),
+    ],
 )
 def test_the_last_date_of_each_file_is_the_last_date_of_its_form(
     world: World, entity: str, column: str, ahead: int
 ) -> None:
-    """Sales and counts: tomorrow at the latest (S2-38)."""
+    """What already happened: tomorrow at the latest (S2-38)."""
     seed_catalog(world.a.tenant)
-    blank = {"received_date": ""} if entity == "purchases" else {}
+    blank = {"received_date": ""} if column == "ordered_date" else {}
     last, after = (
         (timezone.localdate() + timedelta(days=days)).isoformat() for days in (ahead, ahead + 1)
     )
-    rows = [good(entity, **blank, **{column: value}) for value in (last, after)]
+    rows = [good(entity, **{**blank, column: value}) for value in (last, after)]
     job = check_rows(world, entity, *rows)
     assert job["valid_rows"] == 1
     assert errors(world.a.tenant, job["id"]) == [(3, column, "date_out_of_range")]

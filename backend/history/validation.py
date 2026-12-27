@@ -4,9 +4,10 @@ Dates are ISO `YYYY-MM-DD` and nothing else: no time, no whitespace, no other se
 compact form. A history date must also be plausible: not before 1900-01-01 and not too far ahead
 (a typo such as year 2205 is refused instead of being stored). How far ahead depends on the date:
 
-* sales, stock counts and stock adjustments already happened, so tomorrow is the last date (S2-38).
-  Today is the server's date in UTC: the extra day keeps a user ahead of UTC from being refused.
-* purchases and stockout periods: today plus 365 days.
+* sales, stock counts, stock adjustments, the received date of a purchase and the start of a
+  stockout record what already happened, so tomorrow is the last date (S2-38). Today is the server's
+  date in UTC: the extra day keeps a user ahead of UTC from being refused.
+* the ordered date of a purchase and the end of a stockout: today plus 365 days.
 """
 
 from __future__ import annotations

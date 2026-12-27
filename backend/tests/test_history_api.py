@@ -463,7 +463,7 @@ def test_dates_outside_the_plausible_range_are_refused_and_the_edges_accepted(
 ) -> None:
     field = DATE_FIELD[kind]
     # What already happened may be dated tomorrow at the latest (S2-38).
-    ahead = 1 if kind in ("sale", "stockrecord", "stockadjustment") else 365
+    ahead = 365 if kind == "purchase" else 1
     for bad in ("1899-12-31", day(-ahead - 1), "9999-12-31"):
         sent = good(kind, world.a, **{field: bad})
         if kind == "purchase":
@@ -486,6 +486,21 @@ def test_dates_outside_the_plausible_range_are_refused_and_the_edges_accepted(
     )
     assert errors_of(moved)[field][0]["code"] == "out_of_range"
     assert day(-ahead) in errors_of(moved)[field][0]["message"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "field", "ahead"),
+    [("purchase", "received_date", 1), ("stockoutperiod", "end_date", 365)],
+)
+def test_the_last_received_date_and_the_last_stockout_end(
+    world: World, kind: str, field: str, ahead: int
+) -> None:
+    """Goods are received tomorrow at the latest (S2-38); an expected end may lie ahead."""
+    late = client(world.a).post(
+        url(kind), good(kind, world.a, **{field: day(-ahead - 1)}), format="json"
+    )
+    assert errors_of(late)[field][0]["code"] == "out_of_range"
+    assert create(kind, world.a, **{field: day(-ahead)})[field] == day(-ahead)
 
 
 def test_a_record_stored_with_a_later_date_can_still_be_corrected(world: World) -> None:
