@@ -40,7 +40,7 @@ For Chronos-2 on a computer with the weights: `python tests/goldens.py chronos2 
 
 Statuses, tiers, dates, stockout weeks and quantities sold are compared exactly. Forecasts and error measures may differ by 0.002 units or by 0.01%, whichever is larger.
 
-The tolerance was measured, not guessed. The files were made again with Python 3.12 and 3.13, with old and new releases of numpy and scipy, with the instructions of older processors switched off, and with 26 sets of random changes of the size of a rounding error in the sales. The largest difference was 0.001 in a forecast, which is its last digit, and 0.005% in an error measure.
+The tolerance was measured, not guessed. The files were made again with Python 3.12 and 3.13, with old and new releases of numpy and scipy, with the instructions of older processors switched off, and with 26 sets of random changes of the size of a rounding error in the sales. The largest difference was 0.001 in a forecast, which is its last digit, and 0.005% in an error measure. This was done without Chronos-2, whose rounding differences between processors are described in its module.
 
 ## What is not pinned
 
