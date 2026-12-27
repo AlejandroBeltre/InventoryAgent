@@ -17,8 +17,9 @@ from __future__ import annotations
 from typing import Any
 
 from catalog.filters import QueryFilter, parse_bool_param, parse_id_param
+from catalog.models import Item
 from catalog.views import CreateMixin, ListMixin, RetrieveMixin, UpdateMixin
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 
 from .filters import (
     DATE_FROM,
@@ -28,6 +29,7 @@ from .filters import (
     date_range_filters,
     item_location_filters,
     parse_date_param,
+    parse_not_received,
 )
 from .models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from .serializers import (
@@ -35,6 +37,7 @@ from .serializers import (
     SaleSerializer,
     StockAdjustmentSerializer,
     StockoutPeriodSerializer,
+    StockOverviewSerializer,
     StockRecordSerializer,
 )
 
@@ -67,7 +70,7 @@ class SaleViewSet(HistoryViewSet):
 
 
 class PurchaseViewSet(HistoryViewSet):
-    """`date_from` and `date_to` filter the ORDERED date."""
+    """`date_from` and `date_to` filter the ORDERED date. `received=false` lists what is pending."""
 
     serializer_class = PurchaseSerializer
     search_fields = ["item__sku", "item__name", "supplier__name", "location__code"]
@@ -85,6 +88,7 @@ class PurchaseViewSet(HistoryViewSet):
     query_filters = {
         **item_location_filters(),
         "supplier": QueryFilter("supplier_id", parse_id_param),
+        "received": QueryFilter("received_date__isnull", parse_not_received),
         **date_range_filters("ordered_date"),
     }
 
@@ -170,3 +174,20 @@ class StockoutPeriodViewSet(HistoryViewSet):
 
     def get_queryset(self) -> Any:
         return StockoutPeriod.objects.select_related("item", "location")
+
+
+class StockOverviewViewSet(ListMixin):
+    """Active items with their latest stock count, read only. The count is the one with the latest
+    date (then the highest id), at any location; adjustments are not added to it."""
+
+    serializer_class = StockOverviewSerializer
+    search_fields = ["sku", "name"]
+    ordering_map = {"id": "id", "sku": "sku", "name": "name"}
+    default_ordering = ["sku"]
+
+    def get_queryset(self) -> Any:
+        latest = StockRecord.objects.filter(item=OuterRef("pk")).order_by("-as_of_date", "-id")
+        return Item.objects.filter(is_active=True).annotate(
+            latest_on_hand=Subquery(latest.values("on_hand")[:1]),
+            latest_count_date=Subquery(latest.values("as_of_date")[:1]),
+        )

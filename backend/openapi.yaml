@@ -1589,7 +1589,8 @@ paths:
   /api/purchases/:
     get:
       operationId: purchases_list
-      description: '`date_from` and `date_to` filter the ORDERED date.'
+      description: '`date_from` and `date_to` filter the ORDERED date. `received=false`
+        lists what is pending.'
       parameters:
       - in: query
         name: date_from
@@ -1657,6 +1658,10 @@ paths:
           maximum: 100
         description: Rows per page (default 25, at most 100).
       - in: query
+        name: received
+        schema:
+          type: boolean
+      - in: query
         name: search
         schema:
           type: string
@@ -1688,7 +1693,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       operationId: purchases_create
-      description: '`date_from` and `date_to` filter the ORDERED date.'
+      description: '`date_from` and `date_to` filter the ORDERED date. `received=false`
+        lists what is pending.'
       tags:
       - purchases
       requestBody:
@@ -1715,7 +1721,8 @@ paths:
   /api/purchases/{id}/:
     get:
       operationId: purchases_retrieve
-      description: '`date_from` and `date_to` filter the ORDERED date.'
+      description: '`date_from` and `date_to` filter the ORDERED date. `received=false`
+        lists what is pending.'
       parameters:
       - in: path
         name: id
@@ -1743,7 +1750,8 @@ paths:
           $ref: '#/components/responses/NotFound'
     put:
       operationId: purchases_update
-      description: '`date_from` and `date_to` filter the ORDERED date.'
+      description: '`date_from` and `date_to` filter the ORDERED date. `received=false`
+        lists what is pending.'
       parameters:
       - in: path
         name: id
@@ -1779,7 +1787,8 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: purchases_partial_update
-      description: '`date_from` and `date_to` filter the ORDERED date.'
+      description: '`date_from` and `date_to` filter the ORDERED date. `received=false`
+        lists what is pending.'
       parameters:
       - in: path
         name: id
@@ -2253,6 +2262,69 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/stock-overview/:
+    get:
+      operationId: stock_overview_list
+      description: |-
+        Active items with their latest stock count, read only. The count is the one with the latest
+        date (then the highest id), at any location; adjustments are not added to it.
+      parameters:
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - id
+            - name
+            - sku
+            - -id
+            - -name
+            - -sku
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: sku. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: sku, name'
+      tags:
+      - stock-overview
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedStockOverviewList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/stock-records/:
     get:
       operationId: stock_records_list
@@ -4227,6 +4299,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/StockAdjustment'
+    PaginatedStockOverviewList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/StockOverview'
     PaginatedStockRecordList:
       type: object
       required:
@@ -4612,6 +4707,9 @@ components:
         item_name:
           type: string
           readOnly: true
+        item_stock_unit:
+          type: string
+          readOnly: true
         supplier_part:
           type: integer
           minimum: 1
@@ -4643,6 +4741,7 @@ components:
       - item
       - item_name
       - item_sku
+      - item_stock_unit
       - location_code
       - ordered_date
       - quantity
@@ -4746,6 +4845,9 @@ components:
         item_name:
           type: string
           readOnly: true
+        item_stock_unit:
+          type: string
+          readOnly: true
         location:
           type: integer
           minimum: 1
@@ -4768,6 +4870,7 @@ components:
       - item
       - item_name
       - item_sku
+      - item_stock_unit
       - location_code
       - quantity
     SaleRequest:
@@ -4833,6 +4936,9 @@ components:
         item_name:
           type: string
           readOnly: true
+        item_stock_unit:
+          type: string
+          readOnly: true
         location:
           type: integer
           minimum: 1
@@ -4856,6 +4962,7 @@ components:
       - item
       - item_name
       - item_sku
+      - item_stock_unit
       - location_code
       - reason
     StockAdjustmentRequest:
@@ -4888,6 +4995,43 @@ components:
       - delta
       - item
       - reason
+    StockOverview:
+      type: object
+      description: |-
+        An active item with its latest count. Both count fields are null when it was never counted:
+        a missing count is said, never shown as zero.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        sku:
+          type: string
+          readOnly: true
+        name:
+          type: string
+          readOnly: true
+        stock_unit:
+          allOf:
+          - $ref: '#/components/schemas/StockUnitEnum'
+          readOnly: true
+        latest_on_hand:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+          nullable: true
+        latest_count_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+      required:
+      - id
+      - latest_count_date
+      - latest_on_hand
+      - name
+      - sku
+      - stock_unit
     StockRecord:
       type: object
       properties:
@@ -4904,6 +5048,9 @@ components:
           type: string
           readOnly: true
         item_name:
+          type: string
+          readOnly: true
+        item_stock_unit:
           type: string
           readOnly: true
         location:
@@ -4927,6 +5074,7 @@ components:
       - item
       - item_name
       - item_sku
+      - item_stock_unit
       - location_code
       - on_hand
     StockRecordRequest:
@@ -4994,6 +5142,9 @@ components:
         item_name:
           type: string
           readOnly: true
+        item_stock_unit:
+          type: string
+          readOnly: true
         location:
           type: integer
           minimum: 1
@@ -5012,6 +5163,7 @@ components:
       - item
       - item_name
       - item_sku
+      - item_stock_unit
       - location_code
       - start_date
     StockoutPeriodRequest:

@@ -10,5 +10,6 @@ router.register("purchases", views.PurchaseViewSet, basename="purchase")
 router.register("stock-records", views.StockRecordViewSet, basename="stockrecord")
 router.register("stock-adjustments", views.StockAdjustmentViewSet, basename="stockadjustment")
 router.register("stockout-periods", views.StockoutPeriodViewSet, basename="stockoutperiod")
+router.register("stock-overview", views.StockOverviewViewSet, basename="stockoverview")
 
 urlpatterns = router.urls
