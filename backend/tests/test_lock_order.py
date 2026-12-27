@@ -107,7 +107,9 @@ ALLOWED_ROW_LOCKS = {
     "history/services.py": 3,
     # S2-21: a new or reactivated supplier part locks item, then supplier, FOR NO KEY UPDATE. A
     # part update already holds its own part row first, so the order is part, item, supplier.
-    "catalog/services.py": 2,
+    # S2-05: `lock_active_rows` takes the same locks for a bulk load, whole sets in pk order: all
+    # supplier parts, then all items, then all suppliers. Race test: tests/test_import_races.py.
+    "catalog/services.py": 3,
     # S2-22: the records support deletes or restores, one model, in pk order. FOR UPDATE on
     # purpose: it must wait for (and block) the FOR KEY SHARE of a racing child insert. It then
     # only reads children, inserts audit rows and, on a restore, takes KEY SHARE on the parents

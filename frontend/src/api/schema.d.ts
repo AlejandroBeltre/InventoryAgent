@@ -301,6 +301,143 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/import-errors/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Why rows were rejected, one entry per reason. Filter by `job`. */
+        get: operations["import_errors_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Import jobs. */
+        get: operations["imports_list"];
+        put?: never;
+        /** @description Upload a CSV or XLSX file as the raw request body and start its check. Problems found while reading the file end the job in `failed`. */
+        post: operations["imports_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Import jobs. */
+        get: operations["imports_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/{id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Drop an import that was not committed, or a failed one that could be retried. */
+        post: operations["imports_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/{id}/commit/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Import the valid rows of a checked file, all or none, in the background. */
+        post: operations["imports_commit_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/{id}/error-report/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The rejected rows as a CSV file, in the caller's language. */
+        get: operations["imports_error_report_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/options/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The upload limits and the template columns, in the request language. */
+        get: operations["imports_options_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/imports/templates/{entity}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Download the template of one entity. */
+        get: operations["imports_templates_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/items/": {
         parameters: {
             query?: never;
@@ -737,6 +874,12 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * @description * `same_file_imported` - same_file_imported
+         *     * `similar_key` - similar_key
+         * @enum {string}
+         */
+        CodeEnum: "same_file_imported" | "similar_key";
         /** @description The caller, read from the database (never from the token). */
         CurrentUser: {
             id: number;
@@ -757,6 +900,16 @@ export interface components {
          * @enum {string}
          */
         DenialReasonEnum: "user_inactive" | "no_membership" | "membership_inactive" | "tenant_inactive";
+        /**
+         * @description * `items` - items
+         *     * `suppliers` - suppliers
+         *     * `supplier_parts` - supplier_parts
+         *     * `sales` - sales
+         *     * `purchases` - purchases
+         *     * `stock` - stock
+         * @enum {string}
+         */
+        EntityEnum: "items" | "suppliers" | "supplier_parts" | "sales" | "purchases" | "stock";
         /** @description Every failure of the API. Clients branch on `code` (stable, machine-readable); people read `detail` (localised to the caller's language). Other keys appear only for the codes that use them. */
         Error: {
             /** @description Stable error code, for example invalid_request, not_found, token_expired, rate_limited, step_up_required. */
@@ -781,6 +934,128 @@ export interface components {
         ErrorItem: {
             code: string;
             message: string;
+        };
+        ImportColumn: {
+            key: string;
+            label: string;
+            required: boolean;
+            hint: string;
+        };
+        ImportJob: {
+            readonly id: number;
+            entity: components["schemas"]["EntityEnum"];
+            readonly file_name: string;
+            file_format: string;
+            readonly file_size: number;
+            status: components["schemas"]["ImportStatusEnum"];
+            readonly total_rows: number | null;
+            readonly rows_checked: number;
+            readonly blank_rows: number;
+            readonly valid_rows: number | null;
+            readonly invalid_rows: number | null;
+            readonly imported_rows: number;
+            readonly error: components["schemas"]["ImportProblem"] | null;
+            readonly warnings: components["schemas"]["ImportWarning"][];
+            /** @description The commit is allowed now: checked with valid rows, or failed and retryable. */
+            readonly can_commit: boolean;
+            /** @description No sign of life from the worker for too long; the job will be marked failed. */
+            readonly is_stalled: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly checked_at: string | null;
+            /** Format: date-time */
+            readonly commit_requested_at: string | null;
+            /** Format: date-time */
+            readonly finished_at: string | null;
+        };
+        ImportJobDetail: {
+            readonly id: number;
+            entity: components["schemas"]["EntityEnum"];
+            readonly file_name: string;
+            file_format: string;
+            readonly file_size: number;
+            status: components["schemas"]["ImportStatusEnum"];
+            readonly total_rows: number | null;
+            readonly rows_checked: number;
+            readonly blank_rows: number;
+            readonly valid_rows: number | null;
+            readonly invalid_rows: number | null;
+            readonly imported_rows: number;
+            readonly error: components["schemas"]["ImportProblem"] | null;
+            readonly warnings: components["schemas"]["ImportWarning"][];
+            /** @description The commit is allowed now: checked with valid rows, or failed and retryable. */
+            readonly can_commit: boolean;
+            /** @description No sign of life from the worker for too long; the job will be marked failed. */
+            readonly is_stalled: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly checked_at: string | null;
+            /** Format: date-time */
+            readonly commit_requested_at: string | null;
+            /** Format: date-time */
+            readonly finished_at: string | null;
+            readonly preview: components["schemas"]["ImportPreviewRow"][];
+        };
+        ImportOptions: {
+            max_file_bytes: number;
+            max_rows: number;
+            templates: components["schemas"]["ImportTemplate"][];
+        };
+        ImportPreviewRow: {
+            /** @description As the spreadsheet numbers it: the header is row 1. */
+            row: number;
+            /** @description The record as it will be stored. */
+            values: {
+                [key: string]: unknown;
+            };
+        };
+        ImportProblem: {
+            code: string;
+            message: string;
+            params: {
+                [key: string]: unknown;
+            };
+            /** @description For support: the same reference is in the worker log. Often empty. */
+            reference: string;
+        };
+        ImportRowError: {
+            readonly id: number;
+            job: number;
+            readonly row: number;
+            readonly column: string;
+            /** @description The column as the template names it; empty when the whole row is refused. */
+            readonly column_label: string;
+            readonly value: string;
+            readonly code: string;
+            readonly params: unknown;
+            readonly message: string;
+        };
+        /**
+         * @description * `check_queued` - check_queued
+         *     * `checking` - checking
+         *     * `ready` - ready
+         *     * `queued` - queued
+         *     * `running` - running
+         *     * `succeeded` - succeeded
+         *     * `completed_with_rejections` - completed_with_rejections
+         *     * `failed` - failed
+         *     * `cancelled` - cancelled
+         *     * `expired` - expired
+         * @enum {string}
+         */
+        ImportStatusEnum: "check_queued" | "checking" | "ready" | "queued" | "running" | "succeeded" | "completed_with_rejections" | "failed" | "cancelled" | "expired";
+        ImportTemplate: {
+            entity: components["schemas"]["EntityEnum"];
+            columns: components["schemas"]["ImportColumn"][];
+        };
+        ImportWarning: {
+            code: components["schemas"]["CodeEnum"];
+            message: string;
+            params: {
+                [key: string]: unknown;
+            };
         };
         Item: {
             readonly id: number;
@@ -965,6 +1240,36 @@ export interface components {
         NullEnum: null;
         /** @enum {string} */
         PackUnitEnum: "bag" | "sack" | "box" | "bottle" | "can" | "pack" | "bar" | "jar" | "pallet";
+        PaginatedImportJobList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ImportJob"][];
+        };
+        PaginatedImportRowErrorList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ImportRowError"][];
+        };
         PaginatedItemList: {
             /** @example 123 */
             count: number;
@@ -2397,6 +2702,306 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    import_errors_list: {
+        parameters: {
+            query?: {
+                job?: number;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: id. The id is always the last key. */
+                ordering?: ("code" | "column" | "id" | "row" | "-code" | "-column" | "-id" | "-row")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description Search terms (at most 5) over: value, code */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedImportRowErrorList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    imports_list: {
+        parameters: {
+            query?: {
+                entity?: "items" | "suppliers" | "supplier_parts" | "sales" | "purchases" | "stock";
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
+                ordering?: ("created_at" | "entity" | "file_name" | "id" | "status" | "-created_at" | "-entity" | "-file_name" | "-id" | "-status")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description Search terms (at most 5) over: file_name */
+                search?: string;
+                status?: "check_queued" | "checking" | "ready" | "queued" | "running" | "succeeded" | "completed_with_rejections" | "failed" | "cancelled" | "expired";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedImportJobList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    imports_create: {
+        parameters: {
+            query: {
+                entity: "items" | "purchases" | "sales" | "stock" | "supplier_parts" | "suppliers";
+            };
+            header: {
+                /** @description The file name with its extension, percent-encoded as UTF-8. */
+                "X-File-Name": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/octet-stream": string;
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJobDetail"];
+                };
+            };
+            /** @description wrong_type, empty_file, upload_failed, invalid_file_name or a parameter. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description too_many_open_imports. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description file_too_large. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description queue_unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    imports_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJobDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    imports_cancel_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJobDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description import_not_cancellable. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    imports_commit_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportJobDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description import_not_ready or no_valid_rows. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    imports_error_report_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    imports_options_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOptions"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    imports_templates_retrieve: {
+        parameters: {
+            query?: {
+                /** @description Language of the headers. Default: the caller's. */
+                language?: "en" | "es";
+                type?: "csv" | "xlsx";
+            };
+            header?: never;
+            path: {
+                entity: "items" | "purchases" | "sales" | "stock" | "supplier_parts" | "suppliers";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     items_list: {
