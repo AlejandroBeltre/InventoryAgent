@@ -46,6 +46,10 @@ A bulk load (S2-05, `catalog.services.lock_active_rows`) takes the same locks fo
 same order: every supplier part, then every item, then every supplier, each set in pk order. It
 updates its own import job row last, so cancelling a job never waits for catalog rows.
 
+IMPORT LIMITS (S2-36): an upload and a commit request lock the tenant row, FOR NO KEY UPDATE, before
+they count the tenant's import jobs, and then touch only their own job row. They hold no other lock
+when they ask for it. The worker never locks the tenant row.
+
 SUPPORT DELETION (S2-22, `support.services`) takes plain FOR UPDATE on catalog and history rows,
 of ONE model and in id order: it has to exclude the FOR KEY SHARE of a racing child insert. While
 it holds them it only reads child rows, inserts audit events and, for a restore, lets the

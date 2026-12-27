@@ -110,6 +110,9 @@ ALLOWED_ROW_LOCKS = {
     # S2-05: `lock_active_rows` takes the same locks for a bulk load, whole sets in pk order: all
     # supplier parts, then all items, then all suppliers. Race test: tests/test_import_races.py.
     "catalog/services.py": 3,
+    # S2-36: the tenant row, FOR NO KEY UPDATE, before an import job is created or queued. Nothing
+    # else is locked before it. Race test: tests/test_import_races.py.
+    "imports/services.py": 1,
     # S2-22: the records support deletes or restores, one model, in pk order. FOR UPDATE on
     # purpose: it must wait for (and block) the FOR KEY SHARE of a racing child insert. It then
     # only reads children, inserts audit rows and, on a restore, takes KEY SHARE on the parents

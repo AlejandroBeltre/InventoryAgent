@@ -15,10 +15,11 @@ Action.EDIT_DATA, another tenant's id is a 404 like one that does not exist.
 
 from __future__ import annotations
 
+import math
 from typing import Any
 from urllib.parse import unquote
 
-from catalog.api_errors import api_error
+from catalog.api_errors import ApiError, api_error
 from catalog.filters import QueryFilter, parse_id_param
 from catalog.serializers import StrictCharField
 from catalog.views import CAN_VIEW, ListMixin, RetrieveMixin
@@ -59,6 +60,9 @@ ZIP_MAGIC = b"PK\x03\x04"
 REFUSALS = {
     "too_many_open_imports": _(
         "Too many imports are open. Finish or cancel one before you upload another file."
+    ),
+    "too_many_working_imports": _(
+        "Too many imports are being processed. Wait until one ends, then try again."
     ),
     "import_not_ready": _("This import cannot be started in its current state."),
     "no_valid_rows": _("The file has no valid rows to import."),
@@ -143,6 +147,33 @@ def _refusal(exc: services.NotAllowedNow) -> Exception:
     return api_error(exc.code, REFUSALS[exc.code], status_code=status.HTTP_409_CONFLICT)
 
 
+def _too_many_uploads(exc: services.TooManyUploads) -> Exception:
+    return ApiError(
+        "too_many_uploads",
+        _(
+            "Your organisation uploaded %(limit)s files in one hour, which is the maximum. "
+            "Try again in %(minutes)s min."
+        )
+        % {
+            "limit": settings.IMPORT_MAX_UPLOADS_PER_HOUR,
+            "minutes": math.ceil(exc.retry_after / 60),
+        },
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        extra={"retry_after": exc.retry_after},
+        headers={"Retry-After": str(exc.retry_after)},
+    )
+
+
+def _refuse_removed(job: ImportJob) -> None:
+    if job.errors_removed:
+        raise api_error(
+            "import_details_removed",
+            _("The rejected rows of this import were removed. They are kept for %(days)s days.")
+            % {"days": settings.IMPORT_DETAILS_RETENTION_DAYS},
+            status_code=status.HTTP_410_GONE,
+        )
+
+
 class ImportViewSet(ListMixin, RetrieveMixin):
     """Import jobs."""
 
@@ -200,8 +231,9 @@ class ImportViewSet(ListMixin, RetrieveMixin):
         responses={
             201: ImportJobDetailSerializer,
             400: error("wrong_type, empty_file, upload_failed, invalid_file_name or a parameter."),
-            409: error("too_many_open_imports."),
+            409: error("too_many_open_imports or too_many_working_imports."),
             413: error("file_too_large."),
+            429: error("too_many_uploads; see retry_after."),
             503: error("queue_unavailable."),
         },
         description=(
@@ -227,6 +259,8 @@ class ImportViewSet(ListMixin, RetrieveMixin):
             )
         except services.NotAllowedNow as exc:
             raise _refusal(exc) from None
+        except services.TooManyUploads as exc:
+            raise _too_many_uploads(exc) from None
         self._start(tasks.check_import, job)
         return self._job_response(job, status.HTTP_201_CREATED)
 
@@ -234,7 +268,7 @@ class ImportViewSet(ListMixin, RetrieveMixin):
         request=None,
         responses={
             202: ImportJobDetailSerializer,
-            409: error("import_not_ready or no_valid_rows."),
+            409: error("import_not_ready, no_valid_rows or too_many_working_imports."),
         },
     )
     @action(detail=True, methods=["post"])
@@ -265,7 +299,12 @@ class ImportViewSet(ListMixin, RetrieveMixin):
             raise _refusal(exc) from None
         return self._job_response(job, status.HTTP_200_OK)
 
-    @extend_schema(responses={(200, CSV_TYPE): OpenApiTypes.BINARY})
+    @extend_schema(
+        responses={
+            (200, CSV_TYPE): OpenApiTypes.BINARY,
+            410: error("import_details_removed."),
+        }
+    )
     @action(
         detail=True,
         methods=["get"],
@@ -275,6 +314,7 @@ class ImportViewSet(ListMixin, RetrieveMixin):
     def error_report(self, request: Request, pk: str = "") -> HttpResponse:
         """The rejected rows as a CSV file, in the caller's language."""
         job = self.get_object()
+        _refuse_removed(job)
         return _file_response(error_report(job), CSV_TYPE, f"import-{job.pk}-errors.csv")
 
 
@@ -289,6 +329,20 @@ class ImportErrorViewSet(ListMixin):
 
     def get_queryset(self) -> Any:
         return ImportRowError.objects.select_related("job")
+
+    @extend_schema(
+        responses={
+            200: ImportRowErrorSerializer(many=True),
+            410: error("import_details_removed, when `job` names such an import."),
+        }
+    )
+    def list(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        response = super().list(request, *args, **kwargs)
+        if "job" in request.query_params:  # valid: the list was filtered by it
+            job = ImportJob.objects.filter(pk=request.query_params["job"]).first()
+            if job is not None:
+                _refuse_removed(job)
+        return response
 
 
 class ImportOptionsView(TenantAPIView):
