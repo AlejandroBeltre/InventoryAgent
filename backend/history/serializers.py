@@ -44,7 +44,14 @@ from .services import (
     resolve_location,
     validate_record,
 )
-from .validation import MIN_HISTORY_DATE, in_history_range, max_history_date, parse_iso_date
+from .validation import (
+    MAX_FUTURE_DAYS,
+    MIN_HISTORY_DATE,
+    PAST_EVENT_FUTURE_DAYS,
+    in_history_range,
+    max_history_date,
+    parse_iso_date,
+)
 
 UNIT_MAX_DIGITS = 14
 UNIT_DECIMAL_PLACES = 4
@@ -63,12 +70,18 @@ def _fail(field: str, message: Any, code: str) -> serializers.ValidationError:
 
 
 class StrictDateField(serializers.Field):  # type: ignore[type-arg]
-    """An ISO date `YYYY-MM-DD` as a JSON string, within the plausible history range."""
+    """An ISO date `YYYY-MM-DD` as a JSON string, within the plausible history range.
+
+    `days_ahead` is how far after today the date may be (see history.validation)."""
 
     default_error_messages = {
         "invalid": _("Use a date in the format YYYY-MM-DD."),
         "out_of_range": _("The date must be between {min_date} and {max_date}."),
     }
+
+    def __init__(self, *, days_ahead: int = MAX_FUTURE_DAYS, **kwargs: Any) -> None:
+        super().__init__(**kwargs)
+        self.days_ahead = days_ahead
 
     def to_internal_value(self, data: Any) -> date:
         if not isinstance(data, str):
@@ -77,11 +90,11 @@ class StrictDateField(serializers.Field):  # type: ignore[type-arg]
             value = parse_iso_date(data)
         except ValueError:
             self.fail("invalid")
-        if not in_history_range(value):
+        if not in_history_range(value, self.days_ahead):
             self.fail(
                 "out_of_range",
                 min_date=MIN_HISTORY_DATE.isoformat(),
-                max_date=max_history_date().isoformat(),
+                max_date=max_history_date(self.days_ahead).isoformat(),
             )
         return value
 
@@ -226,7 +239,7 @@ def _money(**kwargs: Any) -> ExactDecimalField:
 
 
 class SaleSerializer(HistorySerializer):
-    date = StrictDateField()
+    date = StrictDateField(days_ahead=PAST_EVENT_FUTURE_DAYS)
     quantity = _quantity()
     unit_price = _money(allow_null=True, required=False)
 
@@ -259,7 +272,9 @@ class PurchaseSerializer(HistorySerializer):
     supplier_part = ExactRelatedField(model=SupplierPart, allow_null=True, required=False)
     supplier_name = serializers.CharField(source="supplier.name", read_only=True)
     ordered_date = StrictDateField()
-    received_date = StrictDateField(allow_null=True, required=False)
+    received_date = StrictDateField(
+        days_ahead=PAST_EVENT_FUTURE_DAYS, allow_null=True, required=False
+    )
     quantity = _quantity()
     unit_cost = _money()
 
@@ -328,7 +343,7 @@ class PurchaseSerializer(HistorySerializer):
 
 
 class StockRecordSerializer(HistorySerializer):
-    as_of_date = StrictDateField()
+    as_of_date = StrictDateField(days_ahead=PAST_EVENT_FUTURE_DAYS)
     on_hand = StrictQuantityField(min_value=Decimal("0"), help_text="Zero or more, in stock units.")
     source = StrictChoiceField(choices=StockRecord.Source.choices, required=False)  # type: ignore[assignment]
     is_stockout = StrictBooleanField(required=False)
@@ -362,7 +377,7 @@ class StockRecordSerializer(HistorySerializer):
 
 
 class StockAdjustmentSerializer(HistorySerializer):
-    date = StrictDateField()
+    date = StrictDateField(days_ahead=PAST_EVENT_FUTURE_DAYS)
     delta = StrictQuantityField(min_value=None, help_text="Signed and never zero, in stock units.")
     reason = StrictChoiceField(choices=StockAdjustment.Reason.choices)
     note = StrictCharField(max_length=NOTE_MAX_LENGTH, allow_blank=True, required=False)
@@ -398,7 +413,7 @@ class StockAdjustmentSerializer(HistorySerializer):
 
 
 class StockoutPeriodSerializer(HistorySerializer):
-    start_date = StrictDateField()
+    start_date = StrictDateField(days_ahead=PAST_EVENT_FUTURE_DAYS)
     end_date = StrictDateField(allow_null=True, required=False)
 
     unique_fields = ("item", "location", "start_date")
