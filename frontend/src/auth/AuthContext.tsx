@@ -3,7 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useReducer,
 
 /** Signals from other tabs are coalesced for this long, so a burst causes at most one check. */
 export const SIGNAL_DEBOUNCE_MS = 300;
-import { useTranslation } from "react-i18next";
+import { I18nContext } from "react-i18next";
 
 import * as authApi from "../api/auth";
 import { confirmEnrolment, type EnrolmentAuth } from "../api/mfa";
@@ -105,7 +105,13 @@ export function useAuth(): AuthContextValue {
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const { i18n } = useTranslation();
+  // The instance itself. useTranslation wraps it anew on every language change, which would run the
+  // client effect below again: its cleanup resets the client to Spanish just as the screens ask the
+  // server for their texts in the new language (S2-40).
+  const i18n = useContext(I18nContext)?.i18n;
+  if (i18n === undefined) {
+    throw new Error("AuthProvider must be used inside <I18nextProvider>");
+  }
   const [state, dispatch] = useReducer(authReducer, initialState);
   const bootStarted = useRef(false);
 

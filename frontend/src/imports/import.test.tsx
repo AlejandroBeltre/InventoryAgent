@@ -114,6 +114,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("language", () => {
+  test.each<[Language, Language]>([
+    ["es", "en"],
+    ["en", "es"],
+  ])("from %s to %s on an open import: the server's texts follow without a reload (S2-40)", async (from, to) => {
+    const texts = {
+      en: { column: "Pack unit", reason: "Not an allowed unit.", warning: "Imported before." },
+      es: { column: "Unidad de empaque", reason: "Unidad no permitida.", warning: "Ya importado." },
+    };
+    // Answers in the language of the request, like the API.
+    const words = (call: Parameters<Handler>[0]): (typeof texts)["en"] => texts[call.headers.get("Accept-Language") as Language];
+    api({
+      "GET /api/imports/options/": (call) => json(200, { ...OPTIONS, templates: [{ entity: "supplier_parts", columns: [column("pack_unit", words(call).column)] }] }),
+      "GET /api/imports/12/": (call) => json(200, { ...READY, warnings: [{ code: "same_file_imported", params: {}, message: words(call).warning }] }),
+      "GET /api/import-errors/": (call) => page([{ ...rowError(2, "invalid_unit", " cajon"), column_label: words(call).column, message: words(call).reason }]),
+    });
+    const u = await open("/import?job=12", from);
+    expect(await screen.findByText(texts[from].reason)).toBeInTheDocument();
+    expect(await screen.findByRole("columnheader", { name: texts[from].column })).toBeInTheDocument();
+    await u.click(screen.getByRole("button", { name: copy(to, `lang.${to}`) }));
+    expect(await screen.findByText(texts[to].reason)).toBeInTheDocument();
+    expect(await screen.findByRole("columnheader", { name: texts[to].column })).toBeInTheDocument();
+    expect(await screen.findByText(texts[to].warning)).toBeInTheDocument();
+    for (const old of Object.values(texts[from])) {
+      expect(screen.queryByText(old)).not.toBeInTheDocument();
+    }
+  });
+});
+
 describe("the whole way", () => {
   test("choose, upload, check, review, import: nothing is imported before the button", async () => {
     const { calls, count } = api({
