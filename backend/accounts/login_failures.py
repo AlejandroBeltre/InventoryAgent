@@ -13,7 +13,7 @@ prune (random unknown emails, many addresses). Instead:
   row is deleted, in one transaction (`flush`). So the audit log grows with the number of
   (account, network) pairs per window, not with the number of attempts.
 * `flush` runs at the end of every `record` (a small batch) and from the Celery task
-  `accounts.flush_login_failures` (to be scheduled by infra, see the PR), so a quiet system
+  `accounts.flush_login_failures`, every 5 minutes (CELERY_BEAT_SCHEDULE), so a quiet system
   still summarises its last windows when the task runs.
 * Lock order (accounts/locking.py): counter rows are rank 3. `flush` locks them (row locks
   that skip rows already locked, so two sweeps never wait for each other or summarise a
