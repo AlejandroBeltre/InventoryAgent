@@ -51,7 +51,9 @@ from .readers import FileProblem
 logger = logging.getLogger(__name__)
 
 BATCH = 1000
-TEXT_FROM_FILE = ("unknown_columns",)  # job errors that quote the file
+# The job errors whose parameters are our own words and numbers. Those of any other error may quote
+# the file, so `remove_details` clears them.
+OWN_PARAMS = ("missing_columns", "duplicate_columns", "too_many_rows")
 UNIQUE_VIOLATION = "23505"
 FOREIGN_KEY_VIOLATION = "23503"
 
@@ -85,13 +87,20 @@ def _event(job: ImportJob, verb: str, actor: AbstractBaseUser | None, **payload:
         record_event(event_type=f"import.{verb}", actor=actor, target=job, payload=payload)
 
 
-def _move(job: ImportJob, allowed: tuple[Status, ...], to: Status, **changes: Any) -> bool:
+def _move(
+    job: ImportJob,
+    allowed: tuple[Status, ...],
+    to: Status,
+    *,
+    needs_file: bool = False,
+    **changes: Any,
+) -> bool:
     """Change the status if it is one of `allowed`. False when it is not (any more)."""
     now = timezone.now()
-    moved = ImportJob.objects.filter(pk=job.pk, status__in=allowed).update(
-        status=to, heartbeat_at=now, **changes
-    )
-    return bool(moved)
+    jobs = ImportJob.objects.filter(pk=job.pk, status__in=allowed)
+    if needs_file:
+        jobs = jobs.filter(has_file=True)
+    return bool(jobs.update(status=to, heartbeat_at=now, **changes))
 
 
 # ---- upload -------------------------------------------------------------------------------------
@@ -280,15 +289,19 @@ def can_commit(job: ImportJob) -> bool:
 
 def request_commit(job: ImportJob, user: Any) -> None:
     """ready (or a retryable failure) -> queued. The caller starts the commit afterwards."""
-    if not can_commit(job):
-        raise NotAllowedNow("no_valid_rows" if job.status == Status.READY else "import_not_ready")
+    sweep()  # an import that lost its worker must not hold a place
     with transaction.atomic():
         _lock_tenant()
+        job.refresh_from_db()
+        if not can_commit(job):
+            ready = job.status == Status.READY
+            raise NotAllowedNow("no_valid_rows" if ready else "import_not_ready")
         _check_working()
         moved = _move(
             job,
             (Status(job.status),),
             Status.QUEUED,
+            needs_file=True,  # the sweep may drop it at any moment
             committed_by=user,
             commit_requested_at=timezone.now(),
             finished_at=None,
@@ -486,8 +499,8 @@ def is_stalled(job: ImportJob) -> bool:
 
 def remove_details() -> int:
     """For the current tenant: remove the preview and the rejected values of the imports that ended
-    IMPORT_DETAILS_RETENTION_DAYS ago. The job and its counts stay, and the audit log records what
-    was removed. Returns how many jobs it changed. Only the scheduled task runs it."""
+    IMPORT_DETAILS_RETENTION_DAYS ago. The job, its counts and its file name stay, and the audit
+    log records what was removed. Returns how many jobs it changed. The scheduled task runs it."""
     now = timezone.now()
     old = now - timedelta(days=settings.IMPORT_DETAILS_RETENTION_DAYS)
     ended = ImportJob.objects.filter(
@@ -496,8 +509,11 @@ def remove_details() -> int:
     changed = 0
     for job in ended.order_by("pk"):
         changes: dict[str, Any] = {"preview": [], "details_removed_at": now}
-        if job.error_code in TEXT_FROM_FILE:  # a first record, if the file had no header
-            changes["error_params"] = {**job.error_params, "columns": ["…"]}
+        if job.error_code not in OWN_PARAMS:
+            changes["error_params"] = {
+                key: ["…"] if isinstance(value, list) else "…"
+                for key, value in job.error_params.items()
+            }
         with transaction.atomic():
             if ended.filter(pk=job.pk).update(**changes):
                 removed, _ = ImportRowError.objects.filter(job=job).delete()

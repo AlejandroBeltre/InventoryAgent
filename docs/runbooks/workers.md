@@ -67,7 +67,8 @@ waiting or running, 30 uploads in an hour.
 
 `IMPORT_DETAILS_RETENTION_DAYS` (default 30) can also be set as a variable, on the API and on `worker`,
 with the same value. A shorter time removes more at the next sweep, and nothing brings it back. The import
-itself, its counts and its audit events stay. So do the imported rows in the audit log.
+itself stays, with its counts and the name, size and hash of the file. The audit log keeps the same, and
+the imported rows.
 
 ## Railway (the human does this, in S3-10)
 
