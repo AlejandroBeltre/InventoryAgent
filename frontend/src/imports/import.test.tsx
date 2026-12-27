@@ -42,6 +42,7 @@ const JOB: ImportJobDetail = {
   checked_at: null,
   commit_requested_at: null,
   finished_at: null,
+  details_removed_at: null,
   preview: [],
 };
 const CHECKING: ImportJobDetail = { ...JOB, status: "checking", total_rows: 48_000, rows_checked: 12_000 };

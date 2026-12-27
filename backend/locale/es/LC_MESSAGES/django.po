@@ -717,6 +717,15 @@ msgstr "No"
 msgid "Too many imports are open. Finish or cancel one before you upload another file."
 msgstr "Hay demasiadas importaciones abiertas. Termine o cancele una antes de subir otro archivo."
 
+msgid "Too many imports are being processed. Wait until one ends, then try again."
+msgstr "Hay demasiadas importaciones en proceso. Espere a que termine una e inténtelo de nuevo."
+
+msgid "Your organisation uploaded %(limit)s files in one hour, which is the maximum. Try again in %(minutes)s min."
+msgstr "Su organización subió %(limit)s archivos en una hora, que es el máximo. Inténtelo de nuevo en %(minutes)s min."
+
+msgid "The rejected rows of this import were removed. They are kept for %(days)s days."
+msgstr "Las filas rechazadas de esta importación se eliminaron. Se conservan durante %(days)s días."
+
 msgid "This import cannot be started in its current state."
 msgstr "Esta importación no se puede iniciar en su estado actual."
 

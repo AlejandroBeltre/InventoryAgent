@@ -138,3 +138,94 @@ def test_a_job_given_up_during_its_commit_imports_nothing(
     with tenant_context(tenant):
         assert ImportJob.objects.get().error_code == "stalled"
         assert not Supplier.objects.exists()
+
+
+def test_parallel_uploads_cannot_pass_the_limit_of_open_imports(
+    transactional_audit_db: None, settings: Any
+) -> None:
+    settings.IMPORT_MAX_OPEN_JOBS = 3
+    settings.IMPORT_MAX_WORKING_JOBS = 100
+    assert parallel_uploads(8) == ["stored"] * 3 + ["too_many_open_imports"] * 5
+
+
+def test_parallel_uploads_cannot_pass_the_limits_of_working_imports_and_of_uploads(
+    transactional_audit_db: None, settings: Any
+) -> None:
+    settings.IMPORT_MAX_WORKING_JOBS = 2
+    assert parallel_uploads(6) == ["stored"] * 2 + ["too_many_working_imports"] * 4
+    settings.IMPORT_MAX_UPLOADS_PER_HOUR = 1
+    assert parallel_uploads(6, slug="other") == ["stored"] + ["too_many_uploads"] * 5
+
+
+def parallel_uploads(threads: int, slug: str = "race") -> list[str]:
+    """Upload from many threads at the same moment. How each one ended, sorted."""
+    tenant = Tenant.objects.create(name=slug, slug=slug)
+    user = User.objects.create_user(f"{slug}@example.com", "a-long-passphrase-1")
+    member(user, tenant, "buyer")
+    together = threading.Barrier(threads)
+    outcome: list[str] = []
+
+    def run() -> None:
+        try:
+            with tenant_context(tenant):
+                together.wait(20)
+                services.create_job(
+                    user=user,
+                    entity=Entity.SUPPLIERS,
+                    file_name="a.csv",
+                    file_format=FileFormat.CSV,
+                    content=b"x" * 200_000,
+                )
+            outcome.append("stored")
+        except services.NotAllowedNow as exc:
+            outcome.append(exc.code)
+        except services.TooManyUploads:
+            outcome.append("too_many_uploads")
+        finally:
+            connection.close()
+
+    workers = [threading.Thread(target=run) for _ in range(threads)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join(30)
+    with tenant_context(tenant):
+        assert ImportJob.objects.count() == outcome.count("stored")
+    return sorted(outcome)
+
+
+def test_a_commit_request_waits_for_the_uploads_of_its_tenant_only(
+    transactional_audit_db: None,
+) -> None:
+    tenant = Tenant.objects.create(name="Race", slug="race")
+    job, user = ready_job(tenant, Entity.SUPPLIERS)
+    with tenant_context(tenant):
+        ImportJob.objects.filter(pk=job.pk).update(status="ready")
+        job.refresh_from_db()
+    outcome: list[str] = []
+
+    def request() -> None:
+        try:
+            with tenant_context(tenant), transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '500ms'")
+                services.request_commit(job, user)
+            outcome.append("queued")
+        except DatabaseError:
+            outcome.append("waited")
+        finally:
+            connection.close()
+
+    def attempt() -> None:
+        thread = threading.Thread(target=request)
+        thread.start()
+        thread.join(20)
+
+    other = Tenant.objects.create(name="Other", slug="other")
+    with transaction.atomic(), tenant_context(tenant):
+        services._lock_tenant()
+        attempt()
+    with transaction.atomic(), tenant_context(other):
+        services._lock_tenant()
+        attempt()
+    assert outcome == ["waited", "queued"]

@@ -167,6 +167,20 @@ IMPORT_MAX_OPEN_JOBS = 10  # uploaded files kept at once per tenant, which bound
 # A job without a sign of life for this long has lost its worker. It must be longer than the hard
 # time limit of the import tasks (imports/tasks.py).
 IMPORT_STALLED_MINUTES = 30
+# A job that no worker has started yet waits for the imports before it, so its limit is longer.
+IMPORT_WAITING_MINUTES = 120
+# S2-36: at most this many imports of one tenant wait for a worker or run, so that one tenant cannot
+# hold the import worker for long while the others wait.
+IMPORT_MAX_WORKING_JOBS = 3
+IMPORT_MAX_UPLOADS_PER_HOUR = 30  # per tenant
+# S2-36: how long the rejected values and the preview of an ended import are kept. The owner has not
+# confirmed the 30 days yet.
+try:
+    IMPORT_DETAILS_RETENTION_DAYS = int(os.environ.get("IMPORT_DETAILS_RETENTION_DAYS", "30"))
+except ValueError as _exc:
+    raise RuntimeError("IMPORT_DETAILS_RETENTION_DAYS must be an integer") from _exc
+if not 1 <= IMPORT_DETAILS_RETENTION_DAYS <= 3650:
+    raise RuntimeError("IMPORT_DETAILS_RETENTION_DAYS must be between 1 and 3650")
 
 # ---- JWT (S2-01). Every value is a proposed default, not a decision: see the PR. ----------
 JWT_ACCESS_SECONDS = 10 * 60

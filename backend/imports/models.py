@@ -12,6 +12,9 @@ The life of a job, always in an explicit status:
 The uploaded bytes live in `ImportFile`, a separate table so that listing jobs never loads them.
 They are in the database because the API writes them and the worker, another service, reads them.
 They are deleted when the job ends, or after the retention time.
+
+The preview and the rejected values are customer data too. They are removed some time after the job
+ended (`services.remove_details`); the job itself, with its counts, stays.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ class Status(models.TextChoices):
 
 # A worker should be acting on these, so silence for too long means it died.
 WORKING = (Status.CHECK_QUEUED, Status.CHECKING, Status.QUEUED, Status.RUNNING)
+WAITING = (Status.CHECK_QUEUED, Status.QUEUED)  # no worker has started them yet
 CANCELLABLE = (Status.CHECK_QUEUED, Status.CHECKING, Status.READY)
 
 
@@ -89,6 +93,8 @@ class ImportJob(TenantOwnedModel):
     commit_requested_at = models.DateTimeField(null=True)
     finished_at = models.DateTimeField(null=True)
     heartbeat_at = models.DateTimeField()  # the last sign of progress
+    # When the preview and the rejected values were removed (IMPORT_DETAILS_RETENTION_DAYS).
+    details_removed_at = models.DateTimeField(null=True)
 
     class Meta(TenantOwnedModel.Meta):
         constraints = [
@@ -109,6 +115,11 @@ class ImportJob(TenantOwnedModel):
         ]
         indexes = [models.Index(fields=["tenant", "-created_at"], name="importjob_recent_idx")]
         ordering = ["-id"]
+
+    @property
+    def errors_removed(self) -> bool:
+        """There were rejected rows, and their reasons are gone: an empty list would be a lie."""
+        return self.details_removed_at is not None and bool(self.invalid_rows)
 
     def __str__(self) -> str:
         return f"{self.entity} import {self.pk}"
