@@ -1,16 +1,41 @@
 # S2-35 security review: import worker, memory limit and sweep schedule
 
-PR #64, branch `claude/project-thread-w6lzep`, reviewed at 9904d64, diff `origin/main...9904d64`. Reviewer: security agent.
+PR #64, branch `claude/project-thread-w6lzep`, first reviewed at 9904d64 (diff `origin/main...9904d64`), re-reviewed at 5b1933d (diff `9904d64..5b1933d`). Reviewer: security agent.
 
 **Method.** Code reading, plus real Celery workers on a copy of 9904d64 with a private Redis, SQLite and PostgreSQL 16 (Python 3.13, `DJANGO_DEBUG=1`). Docker containers and Railway were not run. I did not rerun the test suite: "2989 passed" is author-reported. CI must be green before merge.
 
-## Verdict: BLOCKED
+## Final verdict: APPROVED (not blocked) at 5b1933d
 
-Finding 1 blocks: a `MemoryError` can stop the whole import worker, for every tenant, and nothing restarts it. Findings 2 to 4 are small and required in this PR. Finding 5 goes to S2-36. Finding 6 is information.
+First review at 9904d64: blocked on finding 1, with 2 to 4 also required. All four are closed at 5b1933d, each with a test or a runbook change. No finding is open in this PR.
 
-The main goal is met: imports are separated from emails and maintenance, and I found no route for an import task into the default queue.
+Conditions on the human merge:
+- CI is green. I ran only `test_worker_queues.py` and `test_import_jobs.py` (42 passed on PostgreSQL).
+- The S2-36 row in `docs/backlog.csv` gets the two limits of finding 5. The author says they will be built there, but the row does not name them at 5b1933d.
 
-## Findings
+## Re-review of 5b1933d
+
+| Finding | Status | Evidence |
+|---|---|---|
+| 1. MemoryError stops the worker | Closed | `ImportTask.__call__` wraps all of `TenantTask.__call__` and ends only the child process. Both import tasks use it. `_crash` clears the frames first. Restart policy on all three services in Compose and in the runbook. Repeated run below |
+| 2. Missing limit | Closed | With production settings, real workers exit with code 1 and a clear message for `-Q imports` and `-Q celery,imports` without the variable, and for `-P threads` with it. With the limit set, the import worker starts. The default worker starts without one. In debug mode it only logs, which is acceptable |
+| 3. Sweep stops at one tenant | Closed | Each tenant is isolated, the log has the tenant id and error class only, and the task ends in `SweepFailed`. Test with two tenants |
+| 4. Role check in the runbook | Closed | The Railway start command runs `check --deploy --fail-level ERROR` first, and `OWNER_DATABASE_URL` is named as forbidden |
+| 5. One tenant delays the others | Follow-up | S2-36, see the condition above |
+| 6. Info | Handled | Redis is bound to 127.0.0.1 in Compose, and the runbook forbids a public address. The alert for `beat` stays with NFR-9 |
+
+**Repeated run.** I repeated the small-dictionary run with the documented worker command on PostgreSQL: 6 runs at 640 MB and 2 at 300 MB, 6 jobs each. The main process survived all 8 runs and worked through every job. On 9904d64 it died in every run.
+
+The changes were also checked for new problems. Ending the process rolls back an open transaction, so no partial import is possible. The message was already acknowledged, so the task does not run again.
+
+### 7. Info, no change required
+
+- In 7 of the 8 runs, some jobs stayed in `checking`, because there was no memory left to store the failure. They wait for the sweep, which marks them `stalled`. That is an explicit status, up to about 90 minutes later. It took an artificial load to get there.
+- For some of those jobs the log shows `ImportCrashed('MemoryError')` without a reference, not `WorkerLostError` as the runbook says. Add this to the runbook when it is next changed.
+- With `-P solo` there is no child process, so a leftover `MemoryError` ends the whole worker. The restart policy covers it. The runbook uses `prefork`.
+
+## Findings of the first review (9904d64)
+
+The text below describes 9904d64. The current status is in the table above.
 
 ### 1. Medium, blocking: a MemoryError that leaves the task stops the whole import worker
 
@@ -85,14 +110,14 @@ This needs slow files, and S2-05 limits those. It does not affect emails.
 - `beat` needs Redis, not the database. It gets the restricted role, which is acceptable.
 - If `beat` stops, nobody is told. The runbook says so. An alert belongs with the job-health view (NFR-9).
 
-## The questions asked
+## The questions asked (answers at 9904d64)
 
 | Question | Answer |
 |---|---|
 | Can an import starve or crash the default worker? | No. Separate process, queue and memory. They share only Redis and Postgres |
 | Can an import task reach the default queue? | No. Both are routed by name in settings, the only caller uses `.delay`, and no code sets a queue. The router gave `imports` for both and `celery` for the sweep and the flush |
 | Can imports exhaust Redis? | Not in practice. Messages hold ids only, files are in the database, results expire after one day. See finding 5 for the missing rate limit |
-| Does the memory limit fail closed? | Yes when it is set and cannot be applied. No when it is missing (finding 2) |
+| Does the memory limit fail closed? | Yes when it is set and cannot be applied. No when it is missing (finding 2, closed at 5b1933d) |
 | Do killed tasks loop? | No. Tasks are acknowledged before they run, and a repeated message changes nothing because every status change is conditional. Messages that had not started are delivered again, which is right |
 | Database role of the new services | `inventory_app` in Compose for both, with `AUDIT_REQUIRE_RESTRICTED_ROLE=1`. No owner credential. See finding 4 for Railway |
 | Does `_crash` leak or hide anything? | No leak: type, places and reference only, as before. `clear_frames` runs after the log entry, and the error is still raised. Its order is part of finding 1 |
@@ -103,7 +128,3 @@ This needs slow files, and S2-05 limits those. It does not affect emails.
 | Dependencies | None new. The tests import PyYAML (MIT), which already comes with drf-spectacular |
 
 `accounts.flush_login_failures` is not scheduled here. The runbook and S3-10 both say so. It stays required before the first deploy.
-
-## For the re-review
-
-Fix findings 1 to 4, each with a test where one is named, and add finding 5 to S2-36. I will repeat the small-dictionary run against the fix.

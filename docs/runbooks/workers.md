@@ -25,7 +25,8 @@ Three limits, from the inside out:
 1. `WORKER_CHILD_MEMORY_MB=640`: what one worker process may allocate. Past it the import ends as
    `job_failed` with a reference, and no rows are imported. This is the limit that normally acts. If there
    is not even memory to store that failure, the process ends and Celery starts another one: the log shows
-   `WorkerLostError`, and the sweep marks the import failed (`stalled`). Other imports go on in both cases.
+   `WorkerLostError`, or `ImportCrashed('MemoryError')` with no reference, and the sweep marks the import
+   failed (`stalled`), up to 90 minutes later. Other imports go on in both cases.
    A worker that reads the `imports` queue refuses to start without this variable, or with a pool other
    than Celery's default (`prefork`), which would ignore it. In debug mode it logs the problem and starts.
 2. `--max-memory-per-child=400000` (KB): a process that is still larger than this after a task is
