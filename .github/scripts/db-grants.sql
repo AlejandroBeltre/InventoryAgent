@@ -12,10 +12,17 @@
 --
 -- APPEND-ONLY TABLES: tables the app role may only SELECT and INSERT on. To protect a new
 -- audit table (S2-17 adds the PlatformAuditEvent table), add its table name to the list
--- below, nothing else. Every other table gets full DML.
+-- below, nothing else.
 --
--- FAIL CLOSED: the script aborts (non-zero exit) if any table in schema public whose name
--- contains 'audit' is not in the list, so a new audit table can never silently get full DML.
+-- NO-DELETE TABLES (S2-37): the client records that only support may mark deleted (S2-22). The
+-- app role keeps SELECT, INSERT and UPDATE, so the soft delete works, but it cannot erase a row.
+-- A new model based on SoftDeletableModel needs its table in that list.
+--
+-- Every other table gets full DML.
+--
+-- FAIL CLOSED: the script aborts (non-zero exit) if a table in schema public is not in its list:
+-- any table whose name contains 'audit', and any table with a `deleted_at` column. So a new
+-- audit or client table can never silently get full DML.
 -- The whole script runs in ONE transaction: on any error nothing is applied.
 \set ON_ERROR_STOP on
 \if :{?app_role}
@@ -24,13 +31,15 @@
   \quit 1
 \endif
 
--- Edit this list (comma separated, no spaces). Tables that do not exist yet are skipped.
+-- Edit these lists (comma separated, no spaces). Tables that do not exist yet are skipped.
 \set append_only_tables 'audit_auditevent,audit_platformauditevent'
+\set no_delete_tables 'catalog_item,catalog_supplier,catalog_supplierpart,history_sale,history_purchase,history_stockrecord,history_stockadjustment,history_stockoutperiod'
 
 BEGIN;
 
--- 0. Fail closed on unlisted audit tables.
+-- 0. Fail closed on unlisted audit and soft-deletable tables.
 SELECT set_config('grants.append_only', :'append_only_tables', true);
+SELECT set_config('grants.no_delete', :'no_delete_tables', true);
 DO $$
 DECLARE
   unlisted text;
@@ -44,6 +53,19 @@ BEGIN
      AND c.relname <> ALL (string_to_array(current_setting('grants.append_only'), ','));
   IF unlisted IS NOT NULL THEN
     RAISE EXCEPTION 'audit table(s) not in append_only_tables: %. Add them to the list in db-grants.sql.', unlisted;
+  END IF;
+
+  SELECT string_agg(c.relname, ', ') INTO unlisted
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_attribute a ON a.attrelid = c.oid
+   WHERE n.nspname = 'public'
+     AND c.relkind IN ('r', 'p')
+     AND a.attname = 'deleted_at'
+     AND NOT a.attisdropped
+     AND c.relname <> ALL (string_to_array(current_setting('grants.no_delete'), ','));
+  IF unlisted IS NOT NULL THEN
+    RAISE EXCEPTION 'table(s) with deleted_at not in no_delete_tables: %. Add them to the list in db-grants.sql.', unlisted;
   END IF;
 END
 $$;
@@ -76,6 +98,12 @@ SELECT format('GRANT USAGE ON SEQUENCE %s TO %I', pg_get_serial_sequence('public
   FROM unnest(string_to_array(:'append_only_tables', ',')) AS t
  WHERE to_regclass('public.' || t) IS NOT NULL
    AND pg_get_serial_sequence('public.' || t, 'id') IS NOT NULL
+\gexec
+
+-- 4. No-delete tables: the app role keeps SELECT, INSERT and UPDATE. Same transaction as step 2.
+SELECT format('REVOKE DELETE, TRUNCATE ON TABLE public.%I FROM %I', t, :'app_role')
+  FROM unnest(string_to_array(:'no_delete_tables', ',')) AS t
+ WHERE to_regclass('public.' || t) IS NOT NULL
 \gexec
 
 COMMIT;

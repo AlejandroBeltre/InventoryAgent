@@ -61,6 +61,8 @@ A database deadlock error also means nothing was written: run the command again.
 
 ## Limits to know
 
+- The app's database role cannot erase these records (S2-37, `audit-database-roles.md`), so this command
+  is the only way to remove one, and it only hides it.
 - A deleted SKU, supplier name or count date is free again: the client can create a new record with it.
 - **Do not redeploy an image older than S2-22 while deleted records exist.** The old code does not know
   the marker, so every deleted record becomes visible and editable again. Fix forward instead. If an old

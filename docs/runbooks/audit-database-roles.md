@@ -9,7 +9,8 @@ The app role must not hold UPDATE, DELETE or TRUNCATE on the audit table. Two ro
 
 - OWNER: owns the tables, runs `migrate` and the grants script.
 - APP: used by api and worker. SELECT and INSERT only on append-only audit tables (plus
-  USAGE on their sequence); full DML on all other tables.
+  USAGE on their sequence); SELECT, INSERT and UPDATE, but not DELETE, on the eight client tables
+  that support can mark deleted (S2-37); full DML on all other tables.
 
 `python manage.py check --deploy` raises `audit.E001` when the connected role can UPDATE,
 DELETE or TRUNCATE the audit table (details: `backend/audit/README.md`).
@@ -31,6 +32,8 @@ app role only.
   Railway create the role yourself, see below).
 - `.github/scripts/db-grants.sql`: idempotent, transactional grants. Run as OWNER after
   every migrate. Takes `-v app_role=<role name>`.
+- `.github/scripts/check-client-tables-no-delete.sh`: the CI proof for the client tables. It writes
+  test data, so never run it against Railway.
 
 ## Adding another append-only table (S2-17 PlatformAuditEvent)
 
@@ -43,6 +46,14 @@ app role only.
 3. `backend/audit/checks.py` currently verifies only `audit_auditevent`: S2-17 (backend-dev)
    must extend it to the new table.
 4. Run the grants again after the migration that creates the table.
+
+## Adding a client table that support can mark deleted (S2-37)
+
+Add the table of every new `SoftDeletableModel` to the `no_delete_tables` list in
+`.github/scripts/db-grants.sql`. The script aborts if a table with a `deleted_at` column is missing
+from it, and a test compares the list with the models. This makes "client records are never erased" a
+database rule. It does not stop the OWNER role. Erasing data on a legal request would need the OWNER
+and a procedure of its own, which does not exist yet.
 
 ## Railway steps (at deploy time)
 
@@ -101,5 +112,7 @@ app role only.
   passes as app and fails as owner.
 - CI (`backend.yml`): same sequence, plus negative controls: the check fails as owner with
   `audit.E001`; the app role gets `permission denied` on UPDATE, DELETE and TRUNCATE; the
-  grants script aborts when an unlisted `*audit*` table exists.
+  grants script aborts when an unlisted `*audit*` table exists. For the client tables,
+  `check-client-tables-no-delete.sh` proves that the app role cannot DELETE or TRUNCATE them and that
+  the support deletion and restore still work.
 - Changing the app role name means changing it in compose, CI and the script call.
