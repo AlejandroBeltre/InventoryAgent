@@ -77,6 +77,7 @@ def test_compose_reads_every_queue_once_and_runs_one_scheduler(services: dict[st
     assert sorted(read) == ["celery", "imports"]
     assert [name for name, words in commands.items() if "beat" in words] == ["beat"]
     for name in ("worker", "worker-imports", "beat"):  # NFR-4: never the owner role
+        assert services[name]["restart"] == "unless-stopped"
         assert services[name]["environment"]["DATABASE_URL"].startswith("postgres://inventory_app:")
 
 
@@ -93,9 +94,9 @@ def test_compose_gives_the_import_worker_room_for_its_processes(services: dict[s
 # ---- the limit of one process -------------------------------------------------------------------
 
 
-def run(code: str, **env: str) -> subprocess.CompletedProcess[str]:
+def run(code: str, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603
-        [sys.executable, "-c", code],
+        [sys.executable, "-c", code, *args],
         cwd=BACKEND,
         env={**os.environ, "DJANGO_DEBUG": "1", **env},
         capture_output=True,
@@ -140,3 +141,34 @@ def test_a_worker_process_without_its_limit_does_not_start() -> None:
         WORKER_CHILD_MEMORY_MB="640",
     )
     assert result.returncode == 1 and "went on" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("words", "limit", "debug", "problem"),
+    [
+        ("-Q imports", "0", "0", "WORKER_CHILD_MEMORY_MB is not set"),
+        ("-Q celery,imports", "0", "0", "WORKER_CHILD_MEMORY_MB is not set"),
+        ("-Q imports -P threads", "640", "0", "only the prefork pool"),
+        ("-Q imports", "640", "0", ""),
+        ("-Q celery", "0", "0", ""),
+        ("-Q imports", "0", "1", ""),  # development: a message, and it goes on
+    ],
+)
+def test_an_import_worker_without_a_working_limit_refuses_to_start(
+    words: str, limit: str, debug: str, problem: str
+) -> None:
+    result = run(
+        "import sys\n"
+        "from config.celery import app\n"
+        "from django.conf import settings\n"
+        "settings.DEBUG = sys.argv[3] == '1'\n"
+        "app.Worker(queues=sys.argv[1], pool=sys.argv[2], concurrency=1).on_start()\n"
+        "sys.__stdout__.write('starts')\n",
+        words.split()[1],
+        "threads" if "threads" in words else "prefork",
+        debug,
+        WORKER_CHILD_MEMORY_MB=limit,
+    )
+    assert (result.returncode, "starts" in result.stdout) == ((1, False) if problem else (0, True))
+    assert problem in result.stderr
+    assert ("without a memory limit" in result.stderr) == bool(problem or debug == "1")
