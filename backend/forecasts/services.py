@@ -15,6 +15,8 @@ from typing import Any
 from audit.services import record_event
 from django.contrib.auth.models import AbstractBaseUser
 from django.db import transaction
+from tenants.context import get_current_tenant
+from tenants.forecasters import create_forecaster
 
 from engine.forecasting import (
     ForecastRequest,
@@ -25,7 +27,6 @@ from engine.forecasting import (
     dump_result,
     load_periods,
     load_request,
-    registry,
 )
 from engine.stockouts import SeriesKey
 from engine.tiers import TierResult
@@ -150,8 +151,9 @@ def stored_result(forecast: Forecast) -> ForecastResult:
 def reproduce(forecast: Forecast) -> Reproduction:
     """Make a stored forecast again from what is stored with it. Writes nothing.
 
-    Raises ValueError at tier 0, and UnknownModelError if the model no longer exists. Numbers that
-    differ are reported in `matches`, never hidden; `changed_libraries` can explain them.
+    Raises ValueError at tier 0, UnknownModelError if the model no longer exists, and
+    ModelNotEnabledError if it is switched off for the tenant now. Numbers that differ are reported
+    in `matches`, never hidden; `changed_libraries` can explain them.
 
     The series runs alone here. A neural model can give slightly other numbers in another batch or
     on another processor, about 0.001, so read `largest_difference` before calling that a mismatch.
@@ -164,7 +166,8 @@ def reproduce(forecast: Forecast) -> Reproduction:
         horizon_weeks=forecast.horizon_weeks or 0,  # never null here; the database checks it
         levels=stored.levels,
     )
-    (result,) = registry.create(forecast.model_name, **stored.parameters).forecast([request])
+    model = create_forecaster(get_current_tenant(), forecast.model_name, **stored.parameters)
+    (result,) = model.forecast([request])
     difference = None
     if result.status is stored.status and [p.week_start for p in result.periods] == [
         p.week_start for p in stored.periods

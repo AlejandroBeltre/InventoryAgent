@@ -63,6 +63,21 @@ Without `DATABASE_URL` the backend uses SQLite. Set `DJANGO_DEBUG=1` for local r
 
 To run background tasks without Docker, start one worker that reads both queues: `cd backend && celery -A config worker -Q celery,imports`. Without `-Q`, file imports wait for ever in their own queue. Details: `docs/runbooks/workers.md`.
 
+## Chronos-2 (optional)
+
+The pretrained forecasting model is off by default and in no default install or image. To use it on a machine that runs forecasts:
+
+```
+pip install --extra-index-url https://download.pytorch.org/whl/cpu -e "engine[chronos]"
+hf download amazon/chronos-2 --revision 29ec3766d36d6f73f0696f85560a422f50e8498c
+cd backend && python manage.py set_tenant_chronos2 --tenant <slug> --on
+```
+
+- Keep the extra index: on Linux the default build of torch brings several GB of proprietary NVIDIA libraries.
+- The weights (about 480 MB) go to the Hugging Face cache (`HF_HOME`). A forecast never downloads them: without them it fails.
+- The switch is per tenant, and `--off` turns it off. A tenant without it is refused the model; no other model takes its place.
+- Its tests on the real weights run in the `chronos` workflow, or with `CHRONOS2_TESTS=1 pytest -k chronos2` in `engine/`.
+
 ## Commands
 
 ```
