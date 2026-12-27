@@ -33,7 +33,7 @@
 
 -- Edit these lists (comma separated, no spaces). Tables that do not exist yet are skipped.
 \set append_only_tables 'audit_auditevent,audit_platformauditevent'
-\set no_delete_tables 'catalog_item,catalog_supplier,catalog_supplierpart,history_sale,history_purchase,history_stockrecord,history_stockadjustment,history_stockoutperiod,forecasts_forecast'
+\set no_delete_tables 'catalog_item,catalog_supplier,catalog_supplierpart,history_sale,history_purchase,history_stockrecord,history_stockadjustment,history_stockoutperiod,forecasts_forecast,forecasts_backtest'
 
 BEGIN;
 
