@@ -12,11 +12,6 @@ export function formatNumber(value: number, language: Language, options?: Intl.N
   return new Intl.NumberFormat(intlLocale(language), options).format(value);
 }
 
-/** `currency` is an ISO 4217 code from the tenant settings (api-needs N2; not available yet). */
-export function formatMoney(value: number, currency: string, language: Language): string {
-  return formatNumber(value, language, { style: "currency", currency });
-}
-
 /** A moment (ISO 8601 with an offset), shown in the reader's own time zone. */
 export function formatDateTime(iso: string, language: Language): string {
   return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
@@ -29,4 +24,14 @@ export function formatDate(iso: string, language: Language): string {
   }
   const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
   return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeZone: "UTC" }).format(date);
+}
+
+const KILOBYTE = 1024;
+const MEGABYTE = KILOBYTE * 1024;
+
+/** "184 kB", "9.4 MB". A file is never shown as 0 kB. */
+export function formatFileSize(bytes: number, language: Language): string {
+  return bytes >= MEGABYTE
+    ? formatNumber(bytes / MEGABYTE, language, { style: "unit", unit: "megabyte", maximumFractionDigits: 1 })
+    : formatNumber(Math.ceil(bytes / KILOBYTE), language, { style: "unit", unit: "kilobyte" });
 }

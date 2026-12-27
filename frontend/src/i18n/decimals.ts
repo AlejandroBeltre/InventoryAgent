@@ -4,6 +4,7 @@
 
 import type { TFunction } from "i18next";
 
+import type { CurrencyCode } from "../api/types";
 import { intlLocale } from "./format";
 import type { Language } from "./language";
 import { unitWord } from "./units";
@@ -33,17 +34,25 @@ export function packText(t: TFunction, language: Language, size: string, stockUn
   return t("pack.label", { qty: formatDecimal(size, language), stockUnit: unitWord(t, stockUnit, size), packUnit: unitWord(t, packUnit, "1") });
 }
 
-/**
- * A cost or price with all the decimals it has (up to 4) and at least 2. Without a currency: the
- * tenant has none yet (docs/design/open-questions.md Q8).
- */
-export function amountText(value: string, language: Language): string {
-  return formatDecimal(value, language, { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+/** The money sign alone ("$"): the code is always shown beside the amount, and says whose it is. */
+function money(currency: CurrencyCode | null): Intl.NumberFormatOptions {
+  return currency === null ? {} : { style: "currency", currency, currencyDisplay: "narrowSymbol" };
+}
+
+/** A cost or price with all the decimals it has (up to 4) and at least 2. */
+export function amountText(value: string, language: Language, currency: CurrencyCode | null): string {
+  return formatDecimal(value, language, { ...money(currency), minimumFractionDigits: 2, maximumFractionDigits: 4 });
 }
 
 /** quantity x unit cost, exact; rounded only for display. */
-export function totalText(quantity: string, unitCost: string, language: Language): string {
-  return formatDecimal(multiply(quantity, unitCost), language, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export function totalText(quantity: string, unitCost: string, language: Language, currency: CurrencyCode | null): string {
+  return formatDecimal(multiply(quantity, unitCost), language, { ...money(currency), minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+/** "$" or "€", for the edge of an amount field. */
+export function moneySign(currency: CurrencyCode, language: Language): string {
+  const parts = new Intl.NumberFormat(intlLocale(language), money(currency)).formatToParts(0);
+  return parts.find(({ type }) => type === "currency")?.value ?? currency;
 }
 
 export function multiply(a: string, b: string): string {

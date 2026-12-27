@@ -7,6 +7,7 @@ import { CheckboxField, SelectField, TextField } from "../components/Field";
 import { packText } from "../i18n/decimals";
 import { PACK_KINDS, unitGroups } from "../i18n/units";
 import { useLanguage } from "../i18n/useLanguage";
+import { AmountField } from "./AmountField";
 import { checkQuantity, QUANTITY_DECIMALS } from "./checks";
 import { chosen, itemOptions, namedOptions, type ItemChoice, type NamedChoice } from "./choices";
 import { newPart, partCreateBody, partPatchBody, partValues, validatePart, type PartValues } from "./partValues";
@@ -93,7 +94,7 @@ export function PartFields({ form, items, suppliers, units, disabled, supplierFi
         disabled={disabled}
       />
       <TextField id={fieldId("lead_time_days")} label={t("field.lead_time")} hint={t("hint.lead_time")} value={values.lead_time_days} onChange={(v) => { set("lead_time_days", v); }} error={errorsOf("lead_time_days")} required inputMode="numeric" autoComplete="off" disabled={disabled} />
-      <TextField id={fieldId("unit_cost")} label={t("field.unit_cost")} hint={t("hint.unit_cost")} value={values.unit_cost} onChange={(v) => { set("unit_cost", v); }} error={errorsOf("unit_cost")} required inputMode="decimal" autoComplete="off" disabled={disabled} />
+      <AmountField id={fieldId("unit_cost")} label={t("field.unit_cost")} hint={t("hint.unit_cost")} value={values.unit_cost} onChange={(v) => { set("unit_cost", v); }} error={errorsOf("unit_cost")} required disabled={disabled} />
       <CheckboxField id={fieldId("is_active")} label={t("field.is_active")} checked={values.is_active} onChange={(v) => { set("is_active", v); }} error={errorsOf("is_active")} disabled={disabled} />
       <p className="banner banner-info" aria-live="polite">
         {pack}

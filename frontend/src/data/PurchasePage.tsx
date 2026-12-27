@@ -7,10 +7,11 @@ import { purchases } from "../api/history";
 import type { Item, Purchase, Supplier, SupplierPart } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { canEditData } from "../auth/roles";
-import { DateField, SelectField, TextField } from "../components/Field";
+import { DateField, SelectField } from "../components/Field";
 import { packText } from "../i18n/decimals";
 import { useLanguage } from "../i18n/useLanguage";
 import { LoadFailedBanner } from "../shell/States";
+import { AmountField } from "./AmountField";
 import { changedOnly, QUANTITY_DECIMALS } from "./checks";
 import { chosen, itemOf, namedOptions, withCurrent, type ItemChoice, type NamedChoice } from "./choices";
 import { HistoryNotes } from "./HistoryNotes";
@@ -104,7 +105,7 @@ function PurchaseForm({ row, part, items, suppliers }: PurchaseFormProps): React
             error={errorsOf("quantity")}
             disabled={disabled}
           />
-          <TextField id={fieldId("unit_cost")} label={t("field.unit_cost")} hint={t("hint.unit_cost")} value={values.unit_cost} onChange={(v) => { set("unit_cost", v); }} error={errorsOf("unit_cost")} required inputMode="decimal" autoComplete="off" disabled={disabled} />
+          <AmountField id={fieldId("unit_cost")} label={t("field.unit_cost")} hint={t("hint.unit_cost")} value={values.unit_cost} onChange={(v) => { set("unit_cost", v); }} error={errorsOf("unit_cost")} required disabled={disabled} />
         </>
       )}
     </RecordScreen>

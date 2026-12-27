@@ -880,6 +880,13 @@ export interface components {
          * @enum {string}
          */
         CodeEnum: "same_file_imported" | "similar_key";
+        /**
+         * @description * `DOP` - DOP
+         *     * `USD` - USD
+         *     * `EUR` - EUR
+         * @enum {string}
+         */
+        CurrencyCodeEnum: "DOP" | "USD" | "EUR";
         /** @description The caller, read from the database (never from the token). */
         CurrentUser: {
             id: number;
@@ -1837,6 +1844,14 @@ export interface components {
             id: number;
             name: string;
             slug: string;
+            /**
+             * @description ISO 4217 code of every cost and price; null until the tenant has chosen one.
+             *
+             *     * `DOP` - DOP
+             *     * `USD` - USD
+             *     * `EUR` - EUR
+             */
+            currency_code: (components["schemas"]["CurrencyCodeEnum"] | components["schemas"]["NullEnum"]) | null;
         };
         /**
          * @description A new access token. The refresh token is set in the HttpOnly cookie `refresh_token`
