@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 from audit.services import record_event
@@ -69,7 +70,9 @@ class ForecastOutcome:
 @dataclass(frozen=True)
 class Reproduction:
     result: ForecastResult
-    matches: bool  # the same status and the same quantiles
+    matches: bool  # the same status and exactly the same quantiles
+    # Between two quantiles, in stock units. None if the status or the weeks differ.
+    largest_difference: Decimal | None
     changed_libraries: tuple[str, ...]  # their version is not the stored one
 
 
@@ -149,6 +152,9 @@ def reproduce(forecast: Forecast) -> Reproduction:
 
     Raises ValueError at tier 0, and UnknownModelError if the model no longer exists. Numbers that
     differ are reported in `matches`, never hidden; `changed_libraries` can explain them.
+
+    The series runs alone here. A neural model can give slightly other numbers in another batch or
+    on another processor, about 0.001, so read `largest_difference` before calling that a mismatch.
     """
     stored = stored_result(forecast)
     request = load_request(
@@ -159,10 +165,23 @@ def reproduce(forecast: Forecast) -> Reproduction:
         levels=stored.levels,
     )
     (result,) = registry.create(forecast.model_name, **stored.parameters).forecast([request])
+    difference = None
+    if result.status is stored.status and [p.week_start for p in result.periods] == [
+        p.week_start for p in stored.periods
+    ]:
+        pairs = zip(result.periods, stored.periods, strict=True)
+        difference = max(
+            (
+                max(abs(a.low - b.low), abs(a.median - b.median), abs(a.high - b.high))
+                for a, b in pairs
+            ),
+            default=Decimal(0),
+        )
     names = {*stored.library_versions, *result.library_versions}
     return Reproduction(
         result=result,
         matches=(result.status, result.periods) == (stored.status, stored.periods),
+        largest_difference=difference,
         changed_libraries=tuple(
             sorted(
                 name

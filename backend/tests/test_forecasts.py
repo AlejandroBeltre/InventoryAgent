@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -126,6 +127,7 @@ def test_the_same_cutoff_gives_the_same_forecast_and_survives_corrected_records(
 
         remade = reproduce(reloaded(first))
         assert remade.matches and remade.changed_libraries == ()
+        assert remade.largest_difference == 0
         assert remade.result == stored_result(first)
 
 
@@ -149,7 +151,14 @@ def test_a_reproduction_that_differs_says_so(
         monkeypatch.setattr(registry, "create", lambda name, **parameters: Broken())
         remade = reproduce(row)
         assert not remade.matches and remade.result.status is ForecastStatus.FAILED
+        assert remade.largest_difference is None
         monkeypatch.undo()
+
+        first, *others = outcome.result.periods
+        moved = (replace(first, high=first.high + Decimal("0.001")), *others)
+        (close,) = save_forecasts([replace(outcome, result=replace(outcome.result, periods=moved))])
+        assert not reproduce(close).matches
+        assert reproduce(close).largest_difference == Decimal("0.001")
 
         (unknown,) = save_forecasts([replace(outcome, result=replace(outcome.result, model="x"))])
         with pytest.raises(UnknownModelError):
