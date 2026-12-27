@@ -12,6 +12,7 @@ import pytest
 from accounts.parsers import BodyTooLarge, JsonTooDeep, StrictJSONParser, check_depth
 from django.conf import settings
 from django.urls import URLPattern, URLResolver, get_resolver, reverse
+from imports.parsers import ImportFileParser
 from rest_framework.exceptions import ParseError
 from rest_framework.test import APIClient
 from rest_framework.views import APIView
@@ -312,6 +313,11 @@ def test_good_limits_and_django_cap_consistency() -> None:
 NON_DRF_ALLOWED = {"health"}  # GET only, reads no body
 
 
+# S2-05 (S2-19 review, L1): the one view that takes a file instead of JSON, by name, with the one
+# parser it may use. Its limits are tested in tests/test_import_api.py.
+NAMED_PARSERS: dict[str, list[Any]] = {"imports.views.ImportViewSet": [ImportFileParser]}
+
+
 def parser_violations(patterns: list[Any], prefix: str = "") -> tuple[list[str], list[str]]:
     """(listed views, violations). Looks past the class: initkwargs, actions, get_parsers."""
     listed: list[str] = []
@@ -330,9 +336,10 @@ def parser_violations(patterns: list[Any], prefix: str = "") -> tuple[list[str],
                 bad.append(f"{route}: not a DRF view")
             continue
         listed.append(route)
-        if cls.parser_classes != [StrictJSONParser]:
+        named = NAMED_PARSERS.get(f"{cls.__module__}.{cls.__qualname__}")
+        if cls.parser_classes != (named or [StrictJSONParser]):
             bad.append(f"{route}: parser_classes differ")
-        if "parser_classes" in vars(cls):
+        if "parser_classes" in vars(cls) and named is None:
             bad.append(f"{route}: class overrides parser_classes")
         if getattr(p.callback, "initkwargs", {}).get("parser_classes"):
             bad.append(f"{route}: as_view/initkwargs parser_classes")

@@ -42,6 +42,10 @@ when it asks for item and supplier, a new part has no row to lock, and item or s
 deactivation holds one row, so no cycle forms. These locks are taken after any user or token
 lock (a catalog request holds neither).
 
+A bulk load (S2-05, `catalog.services.lock_active_rows`) takes the same locks for whole sets, in the
+same order: every supplier part, then every item, then every supplier, each set in pk order. It
+updates its own import job row last, so cancelling a job never waits for catalog rows.
+
 SUPPORT DELETION (S2-22, `support.services`) takes plain FOR UPDATE on catalog and history rows,
 of ONE model and in id order: it has to exclude the FOR KEY SHARE of a racing child insert. While
 it holds them it only reads child rows, inserts audit events and, for a restore, lets the

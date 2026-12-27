@@ -5,10 +5,13 @@ import { Link } from "react-router";
 
 import { listItems, listUnits, updateItem, type ItemOrdering, type ItemQuery } from "../api/catalog";
 import type { Item } from "../api/types";
+import { useAuth } from "../auth/AuthContext";
+import { canEditData } from "../auth/roles";
 import type { Column } from "../components/DataTable";
 import { Icon } from "../components/Icon";
 import { ALL_KINDS, netContentText, unitGroups, unitName } from "../i18n/units";
 import { useLanguage } from "../i18n/useLanguage";
+import { LastImportNotice } from "../imports/FailedImportBanner";
 import { LoadFailedBanner } from "../shell/States";
 import { ListScreen, StatusPill, type ListDefinition } from "./ListScreen";
 import { isActiveOf, STATUS_FILTER, statusField } from "./statusFilter";
@@ -39,6 +42,7 @@ function useItemButtons(reload: () => void): ReturnType<typeof useActivation<Ite
 export function ItemsPage(): React.JSX.Element {
   const { t } = useTranslation();
   const { language } = useLanguage();
+  const { state } = useAuth();
   const units = useLoad(useCallback((signal: AbortSignal) => listUnits(signal), []));
 
   const columns = useMemo<Column<Item>[]>(
@@ -84,7 +88,12 @@ export function ItemsPage(): React.JSX.Element {
         status: statusField(t),
         unit: units.data === null ? undefined : { kind: "select", label: t("field.stock_unit"), groups: unitGroups(t, units.data, ALL_KINDS) },
       }}
-      notice={units.error === null ? null : <LoadFailedBanner error={units.error} onRetry={units.reload} />}
+      notice={
+        <>
+          {canEditData(state.user?.role ?? null) ? <LastImportNotice /> : null}
+          {units.error === null ? null : <LoadFailedBanner error={units.error} onRetry={units.reload} />}
+        </>
+      }
       emptyAction={
         <Link className="btn" to="/import">
           <Icon name="upload_file" />

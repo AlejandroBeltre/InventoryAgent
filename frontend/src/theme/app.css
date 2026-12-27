@@ -204,7 +204,6 @@ a.btn:hover { text-decoration: none; }
 .banner ul { margin: var(--sp-2) 0 0; padding-left: var(--sp-5); }
 .center-text { text-align: center; }
 .pwwrap .btn-icon { flex: none; }
-.coming { max-width: 520px; }
 .theme-icon { margin-right: var(--sp-1); }
 .app-offline { position: sticky; top: 0; z-index: 10; }
 .check label { margin: 0; line-height: 24px; }
@@ -220,6 +219,13 @@ form > .hint { margin-bottom: var(--sp-4); }
 .money { white-space: nowrap; }
 .money small, .affix small { color: var(--text-muted); font-size: var(--fs-xs); }
 .affix { display: flex; align-items: center; gap: var(--sp-2); }
+.block { margin-top: var(--sp-5); }
+.choices { border: 0; padding: 0; margin: 0 0 var(--sp-4); display: grid; gap: var(--sp-2); }
+.asfound { white-space: pre; }
+.nowrap { white-space: nowrap; }
+.badge.wrap { white-space: normal; border-radius: var(--radius-md); margin: var(--sp-1) 0; }
+#import-step:focus { outline: none; } /* focused by the wizard on a new step, like h1 */
+
 /* two-step verification (login-mfa.html, security.html) */
 .digits { display: flex; gap: var(--sp-2); justify-content: center; margin: var(--sp-4) 0; }
 .digit { flex: 0 1 44px; width: 44px; min-width: 0; padding: 0; text-align: center; font-size: var(--fs-lg); font-variant-numeric: tabular-nums; }

@@ -18,7 +18,10 @@ from accounts.models import Membership, MfaEnrolmentLink, User
 from accounts.roles import Role
 from catalog import views as catalog_views
 from catalog.models import Item, Location, Supplier, SupplierPart
+from django.utils import timezone
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
+from imports import views as import_views
+from imports.models import ImportFile, ImportJob, ImportRowError
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -675,3 +678,126 @@ REGISTRY.register(
         reader_roles=frozenset({Role.ADMIN}),
     )
 )
+
+
+# ---- S2-05: CSV and Excel import ---------------------------------------------------------------
+
+_UPLOAD_ONLY = (
+    "A job is created by uploading a file (application/octet-stream), not a JSON body, and changes "
+    "only through its commit and cancel actions. The upload, its own-tenant success and its "
+    "tenant checks are in tests/test_import_api.py."
+)
+_IMPORT_ACTION = (
+    "An action, not a resource: only POST is routed. The own-tenant success, and POST answering a "
+    "foreign id exactly like a missing one, are in tests/test_import_api.py."
+)
+
+
+def _seed_import(tenant: Tenant) -> ImportJob:
+    """A checked job with a file and one rejected row, ready to be committed or cancelled."""
+    token = _fresh()
+    now = timezone.now()
+    job: ImportJob = ImportJob.objects.create(
+        entity="suppliers",
+        file_name=f"secret-file-{tenant.slug}-{token}.csv",
+        file_format="csv",
+        file_size=5,
+        file_sha256="0" * 64,
+        status="ready",
+        total_rows=2,
+        valid_rows=1,
+        invalid_rows=1,
+        result_digest="0" * 64,
+        created_by=member(
+            User.objects.create_user(f"importer-{token}@example.com", PASSWORD), tenant, "buyer"
+        ).user,
+        created_at=now,
+        heartbeat_at=now,
+    )
+    ImportFile.objects.create(job=job, content=b"bytes")
+    ImportRowError.objects.create(
+        job=job,
+        row=2,
+        column="name",
+        value=f"secret-value-{job.file_name}",
+        code="too_long",
+        params={"max": 200},
+    )
+    return job
+
+
+def _seed_import_error(tenant: Tenant) -> ImportRowError:
+    error: ImportRowError = ImportRowError.objects.get(job=_seed_import(tenant))
+    return error
+
+
+REGISTRY.register(
+    Endpoint(
+        url_name="imports:import-list",
+        kind="list",
+        model=ImportJob,
+        seed=_seed_import,
+        marker=lambda o: o.file_name,
+        writable=False,
+        read_only_reason=_UPLOAD_ONLY,
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="imports:import-detail",
+        kind="detail",
+        model=ImportJob,
+        seed=_seed_import,
+        marker=lambda o: o.file_name,
+        writable=False,
+        read_only_reason=_UPLOAD_ONLY,
+    )
+)
+for _name in ("imports:import-commit", "imports:import-cancel"):
+    REGISTRY.register(
+        Endpoint(
+            url_name=_name,
+            kind="detail",
+            model=ImportJob,
+            seed=_seed_import,
+            marker=lambda o: o.file_name,
+            also_snapshot=(ImportFile, Supplier),
+            readable=False,
+            writable=False,
+            read_only_reason=_IMPORT_ACTION,
+        )
+    )
+REGISTRY.register(
+    Endpoint(
+        url_name="imports:import-error-report",
+        kind="detail",
+        model=ImportJob,
+        seed=_seed_import,
+        marker=lambda o: f"secret-value-{o.file_name}",
+        writable=False,
+        read_only_reason="A download: only GET is routed.",
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="imports:importerror-list",
+        kind="list",
+        model=ImportRowError,
+        seed=_seed_import_error,
+        marker=lambda o: o.value,
+        writable=False,
+        read_only_reason="Written by the import check only.",
+        no_foreign_keys_reason="Read only: no request body names the job of an error.",
+        page_size_param="page_size",
+        max_page_size=100,
+    )
+)
+_IMPORT_STATIC = (
+    "Static: the import limits and templates come from code and settings and are the same for "
+    "every tenant; no tenant-owned model is read. Needs a member with Action.VIEW "
+    "(tests/test_import_api.py)."
+)
+ALLOWLIST.allow("imports:options", _IMPORT_STATIC, view=import_views.ImportOptionsView)
+ALLOWLIST.allow("imports:template", _IMPORT_STATIC, view=import_views.ImportTemplateView)
