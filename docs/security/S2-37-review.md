@@ -86,3 +86,28 @@ On PostgreSQL 16: the check script fails with the grants from `main` ("the app r
 | 4 | Info | infra | Optional |
 
 As a Security-critical task, the PR still needs the human's line-by-line review.
+
+## Re-review (commit 12de909, PR #63)
+
+Scope: `git show 12de909`. The sections above describe 3d6c8ec, and line numbers have moved. Again by reading and git only.
+
+**Final verdict: APPROVED (not blocked). Merge only with green CI on this commit.** All four findings are closed. I found no new problem that needs work in this PR; there is one Info note below.
+
+| Finding | Status | Why |
+|---|---|---|
+| 1. No check in production | Closed | Step 5 of `db-grants.sql` runs in the same transaction, after the revokes and before `COMMIT`. It fails if the app role has DELETE or TRUNCATE on any listed table, inherited rights included, and the error rolls everything back. A table that does not exist yet is skipped. Railway step 5 has a query over every table with `deleted_at`, and says that `audit.E001` does not cover them |
+| 2. Rollback | Closed | The rollback section names the client tables, asks for the current grants script, and covers a `migrate` service older than S2-37 |
+| 3. Wording | Closed | Both runbooks say that the row is protected and the contents are not |
+| 4. Loose match | Closed | `grep -qw` no longer accepts `catalog_supplierpart` for `catalog_supplier` |
+
+**New CI case.** It grants `pg_write_all_data` to the app role and expects the script to abort with the new message, so another error does not count as a pass. The probe table is dropped first, so the older check cannot cause the abort. The grant is taken back on exit, also after a failure.
+
+### Note (Info, no change needed to merge)
+
+Step 5 sees rights that the app role holds or inherits. It does not see a membership granted without inheritance, which the role could still use through `SET ROLE`. The membership query in Railway step 5 ("APP must be a member of no role") covers that case, so the human must not skip it.
+
+### Results reported by the coordinator, not by the reviewer
+
+On PostgreSQL 16: the check script passes with the new case, and the app role has no memberships afterwards. This is run 2 from the list above. The grants script also passes on an empty database. The new runbook query, run as the app role, lists the eight tables, each false.
+
+Run 1, the full CI on the PR, is still a condition of this approval. The PR also still needs the human's line-by-line review, as a Security-critical task.
