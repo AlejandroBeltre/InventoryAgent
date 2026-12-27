@@ -57,3 +57,10 @@ jobs:
           CHRONOS2_TESTS: "1"
           HF_HUB_OFFLINE: "1"
         run: pytest -k chronos2 --durations=5
+      - name: Temporary diagnosis of the covariate effect
+        if: always()
+        working-directory: engine
+        env:
+          HF_HUB_OFFLINE: "1"
+          PYTHONPATH: tests
+        run: python tests/diag_tmp.py

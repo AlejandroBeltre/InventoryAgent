@@ -6,6 +6,7 @@ The tests marked `chronos2_weights`, and the contract tests of every model, run 
 from __future__ import annotations
 
 import math
+import random
 import sys
 from collections.abc import Sequence
 from datetime import date, timedelta
@@ -203,11 +204,40 @@ def test_the_real_model_follows_a_plain_pattern() -> None:
     assert max(medians) == medians[3] > 2 * max(medians[:3])
 
 
+# Weeks with a promotion sell 40 instead of 10, without a rhythm that the history alone would show.
+PROMOTION = tuple(float(random.Random(week).random() < 0.25) for week in range(156))  # noqa: S311
+PROMOTED_DEMAND = [40 if promoted else 10 for promoted in PROMOTION]
+
+
+@pytest.mark.chronos2_weights
+def test_covariates_arrive_as_the_library_documents_them() -> None:
+    """The same data through the library's own table interface gives the same numbers."""
+    import pandas as pd
+
+    covariates = (
+        Covariate("promotion", PROMOTION, (0.0, 1.0, 1.0, 0.0)),
+        Covariate("price", tuple(9.0 - p for p in PROMOTION), (9.0, 8.0, 8.0, 9.0)),
+    )
+    pipeline = chronos2.load_pipeline(WEIGHTS_REVISION)
+    assert isinstance(pipeline, chronos2._LibraryPipeline)
+    model_input = chronos2._model_input(request(PROMOTED_DEMAND, 4, covariates))
+    (ours,) = pipeline.predict([model_input], 4)
+    dates = pd.date_range(MONDAY, periods=160, freq="7D")
+    past = {c.name: c.past for c in covariates}
+    future = {c.name: c.future for c in covariates}
+    table = pipeline._pipeline.predict_df(
+        pd.DataFrame({"item_id": "a", "timestamp": dates[:156], "target": PROMOTED_DEMAND, **past}),
+        future_df=pd.DataFrame({"item_id": "a", "timestamp": dates[156:], **future}),
+        prediction_length=4,
+        quantile_levels=list(pipeline.levels),
+    )
+    for index, level in enumerate(pipeline.levels):
+        assert [week[index] for week in ours] == pytest.approx(list(table[str(level)]), rel=1e-4)
+
+
 @pytest.mark.chronos2_weights
 def test_the_real_model_uses_a_covariate() -> None:
-    demand = [10, 10, 10, 40, 10, 10, 40, 10, 10, 10, 10, 40] * 5
-    past = tuple(float(v == 40) for v in demand)
-    quiet, promotion = Chronos2().forecast(
-        [request(demand, 1, (Covariate("promotion", past, (future,)),)) for future in (0.0, 1.0)]
-    )
-    assert promotion.periods[0].median > 2 * quiet.periods[0].median
+    promotion = Covariate("promotion", PROMOTION, (0.0, 1.0, 0.0, 1.0))
+    (result,) = Chronos2().forecast([request(PROMOTED_DEMAND, 4, (promotion,))])
+    quiet, promoted, quiet_again, promoted_again = (p.median for p in result.periods)
+    assert min(promoted, promoted_again) > 2 * max(quiet, quiet_again)
