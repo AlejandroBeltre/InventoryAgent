@@ -74,9 +74,10 @@ CELERY_TASK_ALWAYS_EAGER = False
 # never delays a password-reset email or the login-failure flush. Every other task, the sweep
 # included, stays in the default queue ("celery"). A worker reads only the queues it is started
 # with (-Q): docs/runbooks/workers.md.
+IMPORT_QUEUE = "imports"
 CELERY_TASK_ROUTES = {
-    "imports.check": {"queue": "imports"},
-    "imports.commit": {"queue": "imports"},
+    "imports.check": {"queue": IMPORT_QUEUE},
+    "imports.commit": {"queue": IMPORT_QUEUE},
 }
 # Sent by the one `celery beat` process. A run that no worker picked up within the hour is dropped,
 # because the next one does the same.
@@ -87,7 +88,8 @@ CELERY_BEAT_SCHEDULE = {
         "options": {"expires": 55 * 60},
     },
 }
-# Memory each worker process may allocate, in MB; 0 means no limit. Set on the import worker.
+# Memory each worker process may allocate, in MB; 0 means no limit. The import worker does not
+# start without one, except in debug mode (config/celery.py).
 try:
     WORKER_CHILD_MEMORY_MB = int(os.environ.get("WORKER_CHILD_MEMORY_MB", "0"))
 except ValueError as _exc:

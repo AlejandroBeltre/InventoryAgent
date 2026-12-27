@@ -398,6 +398,9 @@ def fail(
 def _crash(job: ImportJob, exc: Exception) -> None:
     """An unexpected error. The log gets the type and the place, never the message: a database
     error quotes the row. The reference in the job finds the log entry."""
+    # First, because the traceback keeps the whole file in memory: after a MemoryError, that can
+    # leave no room to log or store the failure.
+    traceback.clear_frames(exc.__traceback__)
     reference = uuid.uuid4().hex[:12]
     logger.error(
         "import job %s failed, reference %s: %s\n%s",
@@ -406,9 +409,6 @@ def _crash(job: ImportJob, exc: Exception) -> None:
         type(exc).__name__,
         "".join(traceback.format_tb(exc.__traceback__)),
     )
-    # The traceback keeps the whole file in memory. After a MemoryError, that can leave no room to
-    # store the failure.
-    traceback.clear_frames(exc.__traceback__)
     fail(job, "job_failed", reference=reference)
 
 

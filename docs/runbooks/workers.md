@@ -12,6 +12,8 @@ Why two workers: reading a 10 MB file can take minutes and hundreds of MB, and a
 all it is given. With its own worker, a bad file can only delay or stop other imports. Password-reset
 emails and the login-failure flush keep running.
 
+All three restart when they stop (`restart: unless-stopped` in Compose, a restart policy on Railway).
+
 The queue of each task is in `CELERY_TASK_ROUTES` (`backend/config/settings.py`). A worker reads only the
 queues after `-Q`. An import with no worker on the `imports` queue stays queued, and the sweep marks it
 failed (`stalled`) after 30 minutes.
@@ -21,8 +23,11 @@ failed (`stalled`) after 30 minutes.
 Three limits, from the inside out:
 
 1. `WORKER_CHILD_MEMORY_MB=640`: what one worker process may allocate. Past it the import ends as
-   `job_failed` with a reference, no rows are imported, and the worker goes on. This is the limit that
-   normally acts.
+   `job_failed` with a reference, and no rows are imported. This is the limit that normally acts. If there
+   is not even memory to store that failure, the process ends and Celery starts another one: the log shows
+   `WorkerLostError`, and the sweep marks the import failed (`stalled`). Other imports go on in both cases.
+   A worker that reads the `imports` queue refuses to start without this variable, or with a pool other
+   than Celery's default (`prefork`), which would ignore it. In debug mode it logs the problem and starts.
 2. `--max-memory-per-child=400000` (KB): a process that is still larger than this after a task is
    replaced. Celery looks only between tasks, so this alone would not stop a heavy file.
 3. The memory of the container or service: 1.5 GB. That fits two processes of 640 MB and their parent. If
@@ -30,7 +35,9 @@ Three limits, from the inside out:
    marks it failed (`stalled`). A lost task is not run again, so one file cannot kill the worker in a
    loop.
 
-Measured on 2026-12-26: a file of 50,000 rows, the most that is accepted, peaked at about 240 MB.
+Measured on 2026-12-26: an ordinary file of 50,000 rows, the most that is accepted, peaked at about
+240 MB. That is not the worst case. A file of that size with a long, wrong value in every row can need
+more than 640 MB, and then it fails as described above.
 
 To allow more parallel imports, raise `--concurrency` and the service memory together:
 concurrency x 640 MB, plus 256 MB.
@@ -44,6 +51,9 @@ request.
 |---|---|---|
 | `imports.sweep` | Every hour, at minute 17 (UTC) | Fails imports whose worker went silent, and drops uploaded files that nobody used for 24 hours |
 
+If one tenant cannot be swept, the others still are. The task then ends as failed (`SweepFailed`), and the
+log of `worker` names the tenant.
+
 `accounts.flush_login_failures` still has to be added here before the first deploy (S3-10).
 
 Two `beat` processes would send every task twice. The sweep can run twice without harm, but do not rely on
@@ -53,13 +63,19 @@ that for other tasks.
 
 Create three services from the same repository and `backend/Dockerfile` as the API. For each one:
 
-1. Set the start command from the table above.
-2. Copy the variables of the API. Use the restricted database role, never the owner role
-   (`audit-database-roles.md`).
-3. Do not add a domain or a health check path: these processes answer no HTTP.
+1. Set the start command: the one from the table above, behind the database role check that
+   `audit-database-roles.md` requires. The shell is needed for `&&`. For example, for `worker`:
+
+       /bin/sh -c "python manage.py check --deploy --fail-level ERROR && exec celery -A config worker -Q celery --loglevel=info"
+
+2. Copy the variables of the API, with the restricted database role in `DATABASE_URL`. `OWNER_DATABASE_URL`
+   must never be on these services.
+3. Under Settings > Deploy, set the restart policy to Always. The default gives up after 10 restarts.
+4. Do not add a domain or a health check path: these processes answer no HTTP.
 
 Then:
 
+- Redis must have no public address: whoever reaches it can start tasks.
 - On `worker-imports`, set `WORKER_CHILD_MEMORY_MB` to `640`. Under Settings > Deploy > Replica Limits, set
   the memory to 1.5 GB, or the nearest value offered.
 - On `beat`, keep one replica. If `beat` stops, nothing is swept and nobody is told, so check it after
