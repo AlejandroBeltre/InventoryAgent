@@ -540,6 +540,7 @@ def test_me_reports_tenant_role_and_locale(world: World) -> None:
         "id": world.a.tenant.pk,
         "name": world.a.tenant.name,
         "slug": "a",
+        "currency_code": None,
     }
     assert body["state"] == "active" and body["denial_reason"] is None
 

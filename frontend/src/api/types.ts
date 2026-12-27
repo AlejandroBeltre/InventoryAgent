@@ -10,6 +10,7 @@ export type Role = Schemas["RoleEnum"];
 export type DenialReason = Schemas["DenialReasonEnum"];
 export type Locale = Schemas["LocaleEnum"];
 export type TenantSummary = Schemas["TenantSummary"];
+export type CurrencyCode = NonNullable<TenantSummary["currency_code"]>;
 
 /** GET /api/auth/me/ and the `user` member of a login or refresh response. */
 export type CurrentUser = Schemas["CurrentUser"];
@@ -70,6 +71,15 @@ export type StockoutPatch = Schemas["PatchedStockoutPeriodRequest"];
 export type StockOverviewRow = Required<Schemas["StockOverview"]>;
 export type CountSource = Schemas["SourceEnum"];
 export type AdjustmentReason = Schemas["ReasonEnum"];
+
+export type ImportEntity = Schemas["EntityEnum"];
+export type ImportStatus = Schemas["ImportStatusEnum"];
+export type ImportJob = Schemas["ImportJob"];
+export type ImportJobDetail = Schemas["ImportJobDetail"];
+export type ImportRowError = Schemas["ImportRowError"];
+export type ImportOptions = Schemas["ImportOptions"];
+export type ImportColumn = Schemas["ImportColumn"];
+export type ImportPreviewRow = Schemas["ImportPreviewRow"];
 
 export interface Page<T> {
   count: number;

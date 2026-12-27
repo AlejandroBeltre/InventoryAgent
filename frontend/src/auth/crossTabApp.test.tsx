@@ -166,7 +166,7 @@ describe.skipIf(!available)("tabs of one browser (S2-07 review F1)", () => {
 
 describe.skipIf(!available)("a login that answers late, while another tab signed in (S2-08 review F5, F6)", () => {
   const a = user({ id: 7 });
-  const b = user({ id: 8, email: "other@example.com", tenant: { id: 2, name: "Otra", slug: "otra" } });
+  const b = user({ id: 8, email: "other@example.com", tenant: { id: 2, name: "Otra", slug: "otra", currency_code: null } });
   const deferred = (): { promise: Promise<Response>; release: (response: Response) => void } => {
     let release: (response: Response) => void = () => undefined;
     const promise = new Promise<Response>((resolve) => { release = resolve; });

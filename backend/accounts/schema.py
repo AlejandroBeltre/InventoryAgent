@@ -12,6 +12,7 @@ from typing import Any
 
 from drf_spectacular.utils import OpenApiParameter, OpenApiResponse
 from rest_framework import serializers
+from tenants.models import Currency
 
 from .models import DenialReason
 from .roles import Role
@@ -32,6 +33,11 @@ class TenantSummarySerializer(serializers.Serializer[Any]):
     id = serializers.IntegerField(min_value=1)
     name = serializers.CharField()
     slug = serializers.CharField()
+    currency_code = _choice(
+        list(Currency.values),
+        allow_null=True,
+        help_text="ISO 4217 code of every cost and price; null until the tenant has chosen one.",
+    )
 
 
 class CurrentUserSerializer(serializers.Serializer[Any]):

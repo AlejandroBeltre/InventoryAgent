@@ -6,11 +6,12 @@ import { allItems } from "../api/catalog";
 import { sales, type OrderingOf, type SaleQuery } from "../api/history";
 import type { Item, Sale, SaleCreate } from "../api/types";
 import type { Column } from "../components/DataTable";
-import { DateField, TextField } from "../components/Field";
-import { amountText, plainDecimal } from "../i18n/decimals";
+import { DateField } from "../components/Field";
+import { plainDecimal } from "../i18n/decimals";
 import { formatDate } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
-import { DateCell, ItemCell, NOTHING, QuantityCell } from "./cells";
+import { AmountField } from "./AmountField";
+import { AmountCell, DateCell, ItemCell, NOTHING, QuantityCell } from "./cells";
 import { changedOnly, checkChosen, checkCost, checkQuantity, problems, QUANTITY_DECIMALS } from "./checks";
 import { chosen, itemOf, withCurrent, type ItemChoice } from "./choices";
 import { DATE_FILTERS, dateFields } from "./dateFilter";
@@ -45,9 +46,9 @@ export function SalesPage(): React.JSX.Element {
       { key: "date", label: "field.date", sortable: true, cell: (sale) => <DateCell value={sale.date} /> },
       { key: "item", label: "field.item", sortable: true, cell: (sale) => <ItemCell sku={sale.item_sku} name={sale.item_name} /> },
       { key: "quantity", label: "field.quantity", sortable: true, numeric: true, cell: (sale) => <QuantityCell value={sale.quantity} unit={sale.item_stock_unit} /> },
-      { key: "unit_price", label: "field.unit_price", sortable: true, numeric: true, cell: (sale) => (sale.unit_price === null ? NOTHING : amountText(sale.unit_price, language)) },
+      { key: "unit_price", label: "field.unit_price", sortable: true, numeric: true, cell: (sale) => (sale.unit_price === null ? NOTHING : <AmountCell value={sale.unit_price} />) },
     ],
-    [language],
+    [],
   );
   return (
     <ListScreen<Sale, OrderingOf<SaleQuery>>
@@ -110,7 +111,7 @@ function SaleForm({ sale, items }: { sale: Sale | null; items: ItemChoice[] }): 
             error={errorsOf("quantity")}
             disabled={disabled}
           />
-          <TextField id={fieldId("unit_price")} label={t("field.unit_price")} hint={t("hint.unit_price")} value={values.unit_price} onChange={(v) => { set("unit_price", v); }} error={errorsOf("unit_price")} inputMode="decimal" autoComplete="off" disabled={disabled} />
+          <AmountField id={fieldId("unit_price")} label={t("field.unit_price")} hint={t("hint.unit_price")} value={values.unit_price} onChange={(v) => { set("unit_price", v); }} error={errorsOf("unit_price")} disabled={disabled} />
         </>
       )}
     </RecordScreen>

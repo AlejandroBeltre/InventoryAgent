@@ -20,12 +20,16 @@ export interface FieldProps {
   autoFocus?: boolean;
   /** Live line under the input that reads the value back; "" while there is nothing to say. */
   reads?: string;
+  /** Around the input: the money sign and the name of the currency. */
+  affix?: { before: string; after: string };
 }
 
 function describedBy(id: string, hint: string | null | undefined, error: string | string[] | null | undefined): string | undefined {
   const ids = [hint ? `${id}-hint` : null, hasError(error) ? `${id}-error` : null].filter((x): x is string => x !== null);
   return ids.length > 0 ? ids.join(" ") : undefined;
 }
+
+const affixId = (id: string): string => `${id}-affix`;
 
 function hasError(error: string | string[] | null | undefined): boolean {
   return Array.isArray(error) ? error.length > 0 : Boolean(error);
@@ -72,31 +76,43 @@ function Messages({ id, hint, error }: { id: string; hint?: string | null; error
 
 /** Text input with its label, hint and error wired together (components.md: text input). */
 export const TextField = forwardRef<HTMLInputElement, FieldProps>(function TextField(props, ref) {
-  const { id, label, value, onChange, error, hint, required, autoComplete, inputMode, readOnly, disabled, maxLength, autoFocus, reads } = props;
+  const { id, label, value, onChange, error, hint, required, autoComplete, inputMode, readOnly, disabled, maxLength, autoFocus, reads, affix } = props;
+  const described = [affix === undefined ? undefined : affixId(id), describedBy(id, hint, error)].filter((part) => part !== undefined).join(" ");
+  const input = (
+    <input
+      ref={ref}
+      id={id}
+      className="input"
+      type="text"
+      value={value}
+      onChange={(event) => {
+        onChange(event.target.value);
+      }}
+      aria-invalid={hasError(error) ? true : undefined}
+      aria-required={required === true ? true : undefined}
+      aria-describedby={described === "" ? undefined : described}
+      autoComplete={autoComplete}
+      inputMode={inputMode}
+      readOnly={readOnly}
+      disabled={disabled}
+      maxLength={maxLength}
+      autoFocus={autoFocus}
+      autoCapitalize="none"
+      spellCheck={false}
+    />
+  );
   return (
     <div className="field">
       <Label id={id} label={label} required={required} />
-      <input
-        ref={ref}
-        id={id}
-        className="input"
-        type="text"
-        value={value}
-        onChange={(event) => {
-          onChange(event.target.value);
-        }}
-        aria-invalid={hasError(error) ? true : undefined}
-        aria-required={required === true ? true : undefined}
-        aria-describedby={describedBy(id, hint, error)}
-        autoComplete={autoComplete}
-        inputMode={inputMode}
-        readOnly={readOnly}
-        disabled={disabled}
-        maxLength={maxLength}
-        autoFocus={autoFocus}
-        autoCapitalize="none"
-        spellCheck={false}
-      />
+      {affix === undefined ? (
+        input
+      ) : (
+        <div className="affix">
+          <span aria-hidden="true">{affix.before}</span>
+          {input}
+          <small id={affixId(id)}>{affix.after}</small>
+        </div>
+      )}
       {reads === undefined ? null : (
         <p className="reads" aria-live="polite">
           {reads}
