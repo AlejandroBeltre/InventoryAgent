@@ -314,8 +314,10 @@ class ImportViewSet(ListMixin, RetrieveMixin):
     def error_report(self, request: Request, pk: str = "") -> HttpResponse:
         """The rejected rows as a CSV file, in the caller's language."""
         job = self.get_object()
+        report = error_report(job)
+        job.refresh_from_db()  # after the rows were read: they may have been removed meanwhile
         _refuse_removed(job)
-        return _file_response(error_report(job), CSV_TYPE, f"import-{job.pk}-errors.csv")
+        return _file_response(report, CSV_TYPE, f"import-{job.pk}-errors.csv")
 
 
 class ImportErrorViewSet(ListMixin):
