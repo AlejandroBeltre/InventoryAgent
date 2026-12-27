@@ -5,58 +5,10 @@ update that changes anything but the support deletion mark, whoever runs it.
 import django.db.models.deletion
 from catalog.migrations._soft_delete import live_parent_triggers
 from django.db import migrations, models
-from django.db.backends.base.schema import BaseDatabaseSchemaEditor
+
+from forecasts.migrations._never_changes import never_changes_trigger
 
 TABLE = "forecasts_forecast"
-LIVE_PARENTS = live_parent_triggers({TABLE: [("item_id", "catalog_item")]})
-MESSAGE = f"{TABLE} rows never change"
-POSTGRES = [
-    f"""
-    CREATE FUNCTION {TABLE}_no_change() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-        IF to_jsonb(NEW) - 'deleted_at' IS DISTINCT FROM to_jsonb(OLD) - 'deleted_at' THEN
-            RAISE EXCEPTION '{MESSAGE}' USING ERRCODE = 'restrict_violation';
-        END IF;
-        RETURN NEW;
-    END;
-    $$
-    """,
-    f"""
-    CREATE TRIGGER {TABLE}_no_change BEFORE UPDATE ON {TABLE}
-    FOR EACH ROW EXECUTE FUNCTION {TABLE}_no_change()
-    """,
-]
-
-
-def create_trigger(apps: object, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    connection = schema_editor.connection
-    if connection.vendor == "postgresql":
-        statements = POSTGRES
-    elif connection.vendor == "sqlite":  # local tests only
-        with connection.cursor() as cursor:
-            columns = [
-                c.name for c in connection.introspection.get_table_description(cursor, TABLE)
-            ]
-        columns.remove("deleted_at")
-        statements = [
-            f"""
-            CREATE TRIGGER {TABLE}_no_change BEFORE UPDATE OF {", ".join(columns)} ON {TABLE}
-            BEGIN SELECT RAISE(ABORT, '{MESSAGE}'); END
-            """
-        ]
-    else:
-        raise NotImplementedError(f"No trigger for database vendor {connection.vendor!r}.")
-    for statement in statements:
-        schema_editor.execute(statement)
-
-
-def drop_trigger(apps: object, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    schema_editor.execute(
-        f"DROP TRIGGER {TABLE}_no_change"
-        + (f" ON {TABLE}" if schema_editor.connection.vendor == "postgresql" else "")
-    )
-    if schema_editor.connection.vendor == "postgresql":
-        schema_editor.execute(f"DROP FUNCTION {TABLE}_no_change()")
 
 
 class Migration(migrations.Migration):
@@ -239,6 +191,6 @@ class Migration(migrations.Migration):
                 ],
             },
         ),
-        LIVE_PARENTS,
-        migrations.RunPython(create_trigger, drop_trigger),
+        live_parent_triggers({TABLE: [("item_id", "catalog_item")]}),
+        never_changes_trigger(TABLE),
     ]

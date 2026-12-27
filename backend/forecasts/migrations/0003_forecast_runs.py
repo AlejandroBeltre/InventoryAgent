@@ -4,27 +4,32 @@ SQLite (local tests only) rebuilds the forecasts table here, which drops its tri
 again at the end, and with one more column that never changes.
 """
 
-from importlib import import_module
+from typing import Any
 
 import django.db.models.deletion
+from catalog.migrations._soft_delete import live_parent_triggers
 from django.conf import settings
 from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 
-initial = import_module("forecasts.migrations.0001_initial")
+from forecasts.migrations._never_changes import never_changes_trigger
+
+TABLE = "forecasts_forecast"
 
 
-def restore_sqlite_triggers(apps: object, schema_editor: BaseDatabaseSchemaEditor) -> None:
-    if schema_editor.connection.vendor != "sqlite":
-        return
-    initial.LIVE_PARENTS.code(apps, schema_editor)
-    initial.create_trigger(apps, schema_editor)
+def restore_sqlite_triggers(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    if schema_editor.connection.vendor == "sqlite":
+        for triggers in (
+            live_parent_triggers({TABLE: [("item_id", "catalog_item")]}),
+            never_changes_trigger(TABLE),
+        ):
+            triggers.code(apps, schema_editor)
 
 
 class Migration(migrations.Migration):
     dependencies = [
         ("catalog", "0006_soft_delete"),
-        ("forecasts", "0001_initial"),
+        ("forecasts", "0002_backtest"),
         ("tenants", "0004_chronos2"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

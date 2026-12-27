@@ -31,11 +31,14 @@ from django.db.models import Q
 from tenants.models import TenantOwnedModel
 from tenants.soft_delete import SoftDeletableModel
 
+from engine.backtest import BacktestStatus
 from engine.forecasting import ForecastStatus
 from engine.tiers import Tier, TierStatus
 
 STATUSES = [status.value for status in ForecastStatus]
 TIER_STATUSES = [status.value for status in TierStatus]
+# PARTIAL and FAILED are statuses of one model inside a backtest, not of the backtest.
+BACKTEST_STATUSES = [BacktestStatus.OK.value, BacktestStatus.INSUFFICIENT_DATA.value]
 
 
 class RunStatus(models.TextChoices):
@@ -200,3 +203,53 @@ class Forecast(SoftDeletableModel):
 
     def __str__(self) -> str:
         return f"forecast {self.pk} of item {self.item_id}"
+
+
+class Backtest(SoftDeletableModel):
+    """How well each model would have forecast one item at one location in the past (FR-C3, AC-6).
+
+    One row per item, location and run, with every model that was tried, next to the naive baseline.
+    `engine.backtest` explains the measures. Like a forecast, a row never changes: testing again
+    adds one. `config` and `inputs` are enough to run it again. Write with
+    `backtests.save_backtests` and read with `backtests.stored_backtest`.
+    """
+
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="backtests")
+    location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="backtests")
+    data_cutoff = models.DateField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    status = models.CharField(max_length=30, choices=[(s, s) for s in BACKTEST_STATUSES])
+    message = models.TextField(blank=True)  # why it is not OK; for logs, not for the interface
+    horizon_weeks = models.PositiveSmallIntegerField()
+    low_level = models.FloatField()
+    high_level = models.FloatField()
+    config = models.JSONField()  # engine.backtest.BacktestConfig
+    origins = models.JSONField(default=list)  # [date]: the last day the models saw, oldest first
+    # What the scaled measures are divided by. Null when there is no scale.
+    scale = models.DecimalField(max_digits=24, decimal_places=6, null=True)
+    results = models.JSONField(default=list)  # one object per model, the baseline first
+    inputs = models.JSONField()  # the series and covariates (engine.forecasting.snapshot)
+
+    class Meta(SoftDeletableModel.Meta):
+        constraints = [
+            models.CheckConstraint(
+                condition=(Q(status=BacktestStatus.OK.value) & ~Q(results=[]) & ~Q(origins=[]))
+                | Q(
+                    status=BacktestStatus.INSUFFICIENT_DATA.value,
+                    results=[],
+                    origins=[],
+                    scale__isnull=True,
+                ),
+                name="backtest_numbers_only_when_ok",
+            ),
+        ]
+        indexes = [
+            models.Index(
+                fields=["tenant", "item", "location", "-created_at"], name="backtest_latest_idx"
+            )
+        ]
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self) -> str:
+        return f"backtest {self.pk} of item {self.item_id}"
