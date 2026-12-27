@@ -106,4 +106,22 @@ SELECT format('REVOKE DELETE, TRUNCATE ON TABLE public.%I FROM %I', t, :'app_rol
  WHERE to_regclass('public.' || t) IS NOT NULL
 \gexec
 
+-- 5. Verify the effect, inherited rights included. An error here rolls everything back.
+SELECT set_config('grants.app_role', :'app_role', true);
+DO $$
+DECLARE
+  open_tables text;
+BEGIN
+  SELECT string_agg(t, ', ') INTO open_tables
+    FROM unnest(string_to_array(current_setting('grants.no_delete'), ',')) AS t
+   -- a table that does not exist yet gives NULL and is skipped
+   WHERE has_table_privilege(
+           current_setting('grants.app_role'), to_regclass('public.' || t), 'DELETE, TRUNCATE');
+  IF open_tables IS NOT NULL THEN
+    RAISE EXCEPTION 'role % can still DELETE or TRUNCATE: %. Remove its inherited rights.',
+      current_setting('grants.app_role'), open_tables;
+  END IF;
+END
+$$;
+
 COMMIT;
