@@ -606,6 +606,9 @@ msgstr "La fila no tiene la misma cantidad de valores que el encabezado. Puede q
 msgid "Net content needs both a quantity and a unit."
 msgstr "El contenido neto necesita cantidad y unidad."
 
+msgid "A count above 0 cannot be marked as out of stock."
+msgstr "Un conteo mayor que 0 no puede marcarse como sin existencias."
+
 msgid "The received date is before the ordered date."
 msgstr "La fecha de recepción es anterior a la fecha de pedido."
 

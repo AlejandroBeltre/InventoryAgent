@@ -19,7 +19,7 @@ from accounts.roles import Role
 from audit.models import AuditEvent
 from catalog.models import Item, Location, SupplierPart
 from catalog.views import CatalogViewSet
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
@@ -1004,6 +1004,37 @@ def test_edits_keep_working_when_the_supplier_became_inactive_but_a_new_supplier
     assert item_pk is not None
 
 
+# ---- a count flagged as a stockout ------------------------------------------------------------
+
+
+def test_a_count_above_zero_cannot_be_marked_out_of_stock(world: World) -> None:
+    """S2-39, on create and on a PATCH of either field alone."""
+
+    def refused(response: Any) -> str:
+        (error,) = errors_of(response)["is_stockout"]
+        assert error["code"] == "stockout_with_stock"
+        return str(error["message"])
+
+    c, path = client(world.a), url("stockrecord")
+    contradiction = good("stockrecord", world.a, on_hand="0.001", is_stockout=True)
+    english = refused(c.post(path, contradiction, format="json"))
+    assert english == "A count above 0 cannot be marked as out of stock."
+    spanish = refused(c.post(path, contradiction, format="json", **ES))
+    assert spanish == "Un conteo mayor que 0 no puede marcarse como sin existencias."
+
+    empty = create("stockrecord", world.a, on_hand=0, is_stockout=True)
+    refused(c.patch(url("stockrecord", empty["id"]), {"on_hand": 5}, format="json"))
+    both = {"on_hand": 5, "is_stockout": False}
+    assert c.patch(url("stockrecord", empty["id"]), both, format="json").status_code == 200
+    refused(c.patch(url("stockrecord", empty["id"]), {"is_stockout": True}, format="json"))
+
+
+def test_the_database_refuses_the_contradiction_too(world: World) -> None:
+    row = create("stockrecord", world.a, on_hand=0, is_stockout=True)
+    with tenant_context(world.a.tenant), pytest.raises(IntegrityError), transaction.atomic():
+        StockRecord.objects.filter(pk=row["id"]).update(on_hand=5)
+
+
 # ---- stockout period rules --------------------------------------------------------------------
 
 
@@ -1339,7 +1370,7 @@ def test_purchase_supplier_filter_and_stock_filters(world: World) -> None:
     assert c.get(url("purchase"), {"supplier": "x"}).status_code == 400
     assert c.get(url("sale"), {"supplier": "1"}).status_code == 400  # not a sale filter
 
-    create("stockrecord", world.a, is_stockout=True, source="system")
+    create("stockrecord", world.a, on_hand=0, is_stockout=True, source="system")
     item2 = mk_item(world.a.tenant, "SR-2")
     create("stockrecord", world.a, item=item2.pk, is_stockout=False, source="count")
 

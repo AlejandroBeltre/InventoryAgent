@@ -42,7 +42,7 @@ export const PURCHASE: Purchase = {
   quantity: "3.000",
   unit_cost: "0.1000",
 };
-export const COUNT: StockCount = { id: 41, ...onRice, as_of_date: "2026-12-01", on_hand: "1.000", source: "count", is_stockout: true };
+export const COUNT: StockCount = { id: 41, ...onRice, as_of_date: "2026-12-01", on_hand: "1.000", source: "count", is_stockout: false };
 export const ADJUSTMENT: StockAdjustment = { id: 51, ...onRice, date: "2026-12-02", delta: "-2.500", reason: "damage", note: "Bolsas rotas" };
 export const STOCKOUT: Stockout = { id: 61, ...onRice, start_date: "2026-12-04", end_date: null };
 const MAIN: Location = { id: 1, code: "MAIN", name: "Principal", is_default: true };

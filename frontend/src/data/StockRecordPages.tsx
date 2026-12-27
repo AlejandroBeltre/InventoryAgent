@@ -53,6 +53,7 @@ function CountForm({ row, items }: { row: StockCount | null; items: ItemChoice[]
     validate: (values) =>
       problems({ item: checkChosen(values.item), as_of_date: checkChosen(values.as_of_date), on_hand: checkQuantity(values.on_hand, "count"), source: checkChosen(values.source) }),
     save: (values, initial) => (row === null ? stockCounts.create({ ...countBody(values), use_default_location: true }) : stockCounts.update(row.id, changedOnly(countBody(values), countBody(initial)))),
+    linked: ["on_hand", "is_stockout"], // the server refuses a count above 0 marked out of stock
     uniqueField: "as_of_date",
     onSaved,
   });
