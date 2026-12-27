@@ -1,6 +1,6 @@
 # Frontend
 
-React, TypeScript and Vite. Spanish and English through react-i18next. The app shell, i18n and authentication screens are S2-07; items and suppliers are the first part of S2-08; signing in from a one-time link, Account security and replacing the authenticator are S2-33. Supplier parts, sales, purchases and stock (S2-08) and the import wizard (S2-09) are not here yet; their routes show a placeholder.
+React, TypeScript and Vite. Spanish and English through react-i18next. The app shell, i18n and authentication screens are S2-07; the data screens are S2-08; the import wizard is S2-09; signing in from a one-time link, Account security and replacing the authenticator are S2-33.
 
 ## Run it
 
@@ -25,6 +25,7 @@ Commands: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`.
 - **Step-up.** `src/components/StepUpDialog.tsx` asks for a fresh code: open it before a sensitive action, or when the API answers `step_up_required`, and repeat the action in `onVerified`.
 - **API types.** `src/api/schema.d.ts` is generated from `backend/openapi.yaml`: run `npm run generate:api` after a backend change and commit the result. `src/api/schema.test.ts` fails when it is stale. `src/api/types.ts` only names those types; never write a shape by hand.
 - **Data screens.** `src/data/ListScreen.tsx` (search, filters, order and page in the URL) and `src/data/RecordScreen.tsx` with `recordForm.ts` (validation, server messages word for word, unsaved changes) are shared; a new entity adds its columns, fields and rules. An edit sends only the changed fields.
+- **Import wizard.** `src/imports/`. Until the file is uploaded the state is in the page; from then on `/import?job=12` and the job's status decide the step (`jobState.ts`), so a reload or a link shows the same. `useImportJob` asks for the job while a worker is on it. Uploads use XMLHttpRequest (`src/api/xhrFetch.ts`), because fetch cannot report progress; they go through the same token refresh as every other call.
 - **No hardcoded strings.** The local ESLint rule `local/no-literal-jsx` (`eslint-rules/`) fails on JSX text and on `aria-label`, `title`, `placeholder`, `alt` literals. `src/lint.test.ts` proves it fails.
 - **Copy.** `src/locales/en.json` and `es.json` are copies of `docs/design/copy/*.json` (owned by the design agent). `src/i18n/copy.test.ts` fails if they differ from the design files, if the two languages differ in keys or placeholders, or if a key used in code is missing. To change copy, ask design to change `docs/design/copy`, then copy the files here. Never edit them here. Keys are flat (`keySeparator: false`) and messages are ICU (`i18next-icu`).
 - **Theme.** `src/theme/tokens.css` is `docs/design/tokens.json` as CSS custom properties (light, dark by `prefers-color-scheme`, `[data-theme]` override, compact density, reduced motion). `src/theme/tokens.test.ts` fails if it drifts and recomputes every WCAG pair in `docs/design/accessibility.md`. Every button, input, select and icon button uses the one `--control-height`.

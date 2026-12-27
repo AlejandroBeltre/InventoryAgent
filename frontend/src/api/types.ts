@@ -71,6 +71,15 @@ export type StockOverviewRow = Required<Schemas["StockOverview"]>;
 export type CountSource = Schemas["SourceEnum"];
 export type AdjustmentReason = Schemas["ReasonEnum"];
 
+export type ImportEntity = Schemas["EntityEnum"];
+export type ImportStatus = Schemas["ImportStatusEnum"];
+export type ImportJob = Schemas["ImportJob"];
+export type ImportJobDetail = Schemas["ImportJobDetail"];
+export type ImportRowError = Schemas["ImportRowError"];
+export type ImportOptions = Schemas["ImportOptions"];
+export type ImportColumn = Schemas["ImportColumn"];
+export type ImportPreviewRow = Schemas["ImportPreviewRow"];
+
 export interface Page<T> {
   count: number;
   results: T[];
