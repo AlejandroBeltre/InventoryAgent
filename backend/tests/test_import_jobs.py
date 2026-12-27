@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import weakref
 from datetime import timedelta
 from typing import Any
 
@@ -209,6 +210,34 @@ def test_a_crash_of_the_check_fails_the_job(world: World, monkeypatch: pytest.Mo
     job = checked(client(world.a), "suppliers", SUPPLIERS)
     assert (job["status"], job["error"]["code"]) == ("failed", "job_failed")
     assert not job["can_commit"] and not has_file(world.a.tenant, job["id"])
+
+
+def test_a_crash_frees_the_file_before_the_failure_is_stored(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Out of memory, there is no room for the failure while the traceback holds the rows."""
+
+    class Rows(list[str]):
+        pass
+
+    alive: list[bool] = []
+    held: list[weakref.ref[Rows]] = []
+
+    def crash(*args: Any, **kwargs: Any) -> None:
+        rows = Rows(["row"])
+        held.append(weakref.ref(rows))
+        raise MemoryError
+
+    real_fail = services.fail
+
+    def fail(*args: Any, **kwargs: Any) -> None:
+        alive.append(held[0]() is not None)
+        real_fail(*args, **kwargs)
+
+    monkeypatch.setattr(services, "evaluate", crash)
+    monkeypatch.setattr(services, "fail", fail)
+    assert checked(client(world.a), "suppliers", SUPPLIERS)["error"]["code"] == "job_failed"
+    assert alive == [False]
 
 
 def test_a_changed_stored_file_is_never_imported(world: World) -> None:
