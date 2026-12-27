@@ -45,6 +45,12 @@ ARGS: dict[str, Any] = {
 }
 
 
+@pytest.fixture(autouse=True)
+def development(settings: Any) -> None:
+    """The test runner turns DEBUG off, which the command reads as production."""
+    settings.DEBUG = True
+
+
 def generate(**changes: Any) -> demo.DemoData:
     return demo.generate(**{**ARGS, **changes})
 
@@ -188,6 +194,17 @@ def test_a_loaded_tenant_is_new_audited_and_alone(world: World, tmp_path: Path) 
             entity = event.payload["entity"]
             audited[entity] = audited.get(entity, 0) + len(event.payload["rows"])
     assert audited == {entity: len(rows_of(data, entity)) for entity in HEADERS}
+
+
+def test_production_needs_an_explicit_flag(tmp_path: Path, settings: Any) -> None:
+    settings.DEBUG = False
+    output = tmp_path / "out"
+    for extra in ([], ["--tenant=demo"]):
+        with pytest.raises(CommandError, match="--allow-production"):
+            run(output, *extra)
+    assert not output.exists() and not Tenant.objects.exists()
+    run(output, "--tenant=demo", "--allow-production")
+    assert Tenant.objects.filter(slug="demo").exists()
 
 
 def test_an_empty_tenant_waits_for_the_import(tmp_path: Path) -> None:

@@ -62,6 +62,7 @@ history, because no person uploaded a file.
 | `--language` | `es` | Language of the column headers. The import accepts both. |
 | `--tenant`, `--tenant-name` | none | Slug and name of a new tenant to create. |
 | `--empty` | off | Create the tenant without data. |
+| `--allow-production` | off | Needed when `DEBUG` is off (production, and staging too). A demo tenant's audit events can never be removed. |
 
 If writing the files fails, for example on a full disk, no tenant is created, but files already
 written stay: empty the folder before the next run.

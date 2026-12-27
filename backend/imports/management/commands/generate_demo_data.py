@@ -54,8 +54,18 @@ class Command(BaseCommand):
         parser.add_argument(
             "--empty", action="store_true", help="Create the tenant without loading the data"
         )
+        parser.add_argument(
+            "--allow-production",
+            action="store_true",
+            help="Needed when DEBUG is off. The audit events of a demo tenant are permanent.",
+        )
 
     def handle(self, *args: Any, **options: Any) -> None:
+        if not settings.DEBUG and not options["allow_production"]:
+            raise CommandError(
+                "DEBUG is off, so this may be production, where the audit events of a demo tenant "
+                "can never be removed. Nothing was written. To go on, add --allow-production."
+            )
         output: Path = options["output"]
         slug: str | None = options["tenant"]
         if slug is None and (options["empty"] or options["tenant_name"] is not None):

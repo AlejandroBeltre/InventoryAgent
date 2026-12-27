@@ -61,4 +61,4 @@ The command only passes the tenant it has just created. The function itself does
 
 - F1 fixed: `create_tenant` records `location.created`; tested with `--empty`.
 - F2 fixed: `load` refuses a tenant that has any item, supplier, supplier part, sale, purchase or stock record; tested.
-- I1 documented in `docs/demo-data.md`. I2 is left for the owner in the pull request.
+- I1 documented in `docs/demo-data.md`. I2: with `DEBUG` off the command refuses to run without `--allow-production`; a default the owner can change.
