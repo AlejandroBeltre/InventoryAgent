@@ -33,7 +33,7 @@ from catalog.models import Item, Supplier, SupplierPart
 from django.db import IntegrityError, transaction
 from django.db.models.fields.reverse_related import ForeignObjectRel
 from django.utils import timezone
-from forecasts.models import Forecast
+from forecasts.models import Backtest, Forecast
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from tenants.context import tenant_context
 from tenants.models import Tenant
@@ -51,6 +51,7 @@ RECORD_MODELS: dict[str, type[SoftDeletableModel]] = {
         StockAdjustment,
         StockoutPeriod,
         Forecast,
+        Backtest,
     )
 }
 MAX_RECORDS = 100
@@ -58,9 +59,10 @@ MAX_LISTED = 200
 MIN_REASON = 10
 MAX_REASON = 500
 MAX_LABEL = 100
-# `inputs` is the long weekly series of a forecast. It would not fit in an audit event, and the row
-# keeps it: the database refuses to change it.
-_SNAPSHOT_EXCLUDE = ("tenant", "deleted_at", "inputs")
+# `inputs` is the long weekly series of a forecast or backtest, and `results` the numbers of every
+# model in a backtest. They would not fit in an audit event, and the row keeps them: the database
+# refuses to change it.
+_SNAPSHOT_EXCLUDE = ("tenant", "deleted_at", "inputs", "results")
 
 
 class SupportRefused(Exception):
