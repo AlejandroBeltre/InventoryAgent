@@ -346,3 +346,37 @@ Migrations: `accounts` has `0008_mfa` on `main` and this PR adds `0009`. There i
 ## Status
 
 APPROVED by security. Next step: the human's line-by-line review and merge.
+
+---
+
+# Follow-up review: schedule for the failed-login summary, head `2a23365` (PR #67, 2026-12-27)
+
+Branch `claude/project-thread-w6lzep`, diff `origin/main...2a23365`. The change adds `accounts.flush_login_failures` to `CELERY_BEAT_SCHEDULE`, every 5 minutes with a 4-minute expiry, one test, and runbook text. The summary code itself changes only in a comment.
+
+**Method.** Code reading, plus runs on a copy of 2a23365 with a private Redis and PostgreSQL 16, connected as the restricted role `inventory_app`. 72 queue, aggregation and lock tests passed. I did not run the full suite or wait for a real `beat` tick. CI must be green before merge.
+
+## Verdict: APPROVED
+
+**I1 is closed.** It takes effect once `beat` and the default worker run in production, which stays part of S3-10. No finding needs a change in this PR.
+
+## What was checked and held
+
+| Question | Result |
+|---|---|
+| Queue | The router sends the task to `celery`. `CELERY_TASK_ROUTES` names only the two import tasks, and an existing test pins this |
+| Overlapping or duplicate runs | Nothing lost or counted twice. For 25 seconds, 6 threads recorded failures while 4 ran `flush_all`, with 1-second windows: 6,168 recorded, 6,168 summarised, no error, no deadlock. Rows are locked with `skip_locked`, and the event and the deletion share one transaction |
+| Expired run | Loses nothing. A real worker discarded an expired message, the 20 rows stayed, and the next run summarised all 20 |
+| Failed run | Loses nothing. With an error in the middle of a batch, no event was written and all 60 rows stayed. The next run wrote 60 events. The failed task is in the worker log |
+| Worker or `beat` down | Rows wait in the table. Old messages expire, so no backlog of runs builds up |
+| Throughput | One run summarises at most 5,000 windows, and took 2.7 seconds here. That is 60,000 an hour from the schedule alone. Each new failure also summarises up to 50 ended windows itself, more than it can create, so a backlog shrinks during an attack too |
+| Is 5 minutes enough? | Yes. Windows last 15 minutes, so a failure reaches the audit log at most about 20 minutes after it happened, when the services run and there is no backlog. Locks of real accounts are still written at once |
+| Password-reset emails on the same worker | Not delayed in a way that matters: a full run takes seconds |
+| Database role | `inventory_app` can lock and delete the counter rows and insert the events. No grant changes |
+| Runbook | Correct. It also says that failed logins can stay out of the audit log when `beat` stops |
+
+## Info, no change required
+
+- The runbook says "one event per account and network". It is one per account, network and reason, and all unknown emails count as one account.
+- The runbook warns against relying on duplicate runs being harmless for tasks other than the sweep. For this task they are harmless too.
+- A row that can never be written would be first in every batch and stop all later summaries. I found no such row, and the failed task would show in the log every 5 minutes. Nobody is alerted yet; that belongs with the job-health view (NFR-9).
+- S3-10 in `docs/backlog.csv` still lists scheduling this task. It can be ticked off after the merge.

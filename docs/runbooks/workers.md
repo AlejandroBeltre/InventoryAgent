@@ -50,15 +50,14 @@ request.
 
 | Task | When | Does |
 |---|---|---|
+| `accounts.flush_login_failures` | Every 5 minutes | Writes the failed logins of each ended 15-minute window to the audit log, one event per account, network and reason |
 | `imports.sweep` | Every hour, at minute 17 (UTC) | Fails imports whose worker went silent for 30 minutes, or that waited 2 hours for a worker. Drops uploaded files that nobody used for 24 hours. Removes the preview and the rejected values of imports that ended 30 days ago |
 
-If one tenant cannot be swept, the others still are. The task then ends as failed (`SweepFailed`), and the
-log of `worker` names the tenant.
+If the import sweep fails for one tenant, the others are still swept. The task then ends as failed
+(`SweepFailed`), and the log of `worker` names the tenant.
 
-`accounts.flush_login_failures` still has to be added here before the first deploy (S3-10).
-
-Two `beat` processes would send every task twice. The sweep can run twice without harm, but do not rely on
-that for other tasks.
+Two `beat` processes would send every task twice. These two can run twice without harm, but do not
+rely on that for later ones.
 
 ## Limits of imports (S2-36)
 
@@ -89,8 +88,8 @@ Then:
 - Redis must have no public address: whoever reaches it can start tasks.
 - On `worker-imports`, set `WORKER_CHILD_MEMORY_MB` to `640`. Under Settings > Deploy > Replica Limits, set
   the memory to 1.5 GB, or the nearest value offered.
-- On `beat`, keep one replica. If `beat` stops, nothing is swept and nobody is told, so check it after
-  each deploy.
+- On `beat`, keep one replica. If `beat` stops, nothing is swept, failed logins can stay out of the audit
+  log, and nobody is told, so check it after each deploy.
 
 Cost: Railway bills the memory in use, not the limit. Idle, each of the two workers holds the Django
 process and its children, and `beat` holds one process. Measure this on the first deploy.
