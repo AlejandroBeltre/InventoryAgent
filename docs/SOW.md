@@ -163,7 +163,7 @@ The system must fail visibly, keep tenants apart, and prove its approval rules w
 - **NFR-6** Compute. Chronos-2 has 120M parameters, and its authors say it can run on standard CPU hardware, but the paper reports GPU timings only. The MVP assumes CPU and measures latency per SKU batch before launch.
 - **NFR-7** Licences. Only permissively licensed components ship. StatsForecast and the Chronos code are Apache-2.0 (StatsForecast, Chronos). The Chronos-2 weights licence must be checked on its model card before launch. TimesFM 3.0 weights are non-commercial and are not used. No code is copied from GPL-licensed projects. *Status 2026-12-09: Chronos-2 weights licence check (S1-11) done. The model card at huggingface.co/amazon/chronos-2 declares Apache-2.0 with no additional terms; go.*
 - **NFR-8** Hosting. Railway for the MVP: separate services for the API, the worker and the web app, with managed PostgreSQL and Redis; GitHub Actions for CI/CD. No AWS and no Terraform. *(Amended from the PDF, which proposed AWS: ECS Fargate, RDS, S3, Terraform. Decision by the project owner. `SOW.pdf` still shows the original text.)* PDFs are stored on a Railway volume (about 5 GB per instance) for the MVP. Decision by the project owner. Uploaded import files wait in the PostgreSQL database (10 MB each at most) and are deleted when the import ends, or after 24 hours if nobody uses them. *(Changed by the project owner on 2026-12-27: Railway cannot share a volume between the API, which receives the file, and the worker, which reads it.)*
-- **NFR-9** Operations. Structured logs, error tracking, a job-health view, daily automated database backups. Retention: backups 30 days, audit log 7 years.
+- **NFR-9** Operations. Structured logs, error tracking, a job-health view, daily automated database backups. Retention: backups 30 days, audit log 7 years, rejected values and previews of an import 30 days.
 - **NFR-10** Performance. Targets (SKUs per tenant, forecast run time, page latency) are set after the sizing question in Open questions is answered; none is promised yet.
 
 ## Architecture and data model
@@ -247,7 +247,7 @@ The biggest risk is scope against one developer and about three months, and nine
 4. Pilot client. Who is first, and how much history do they actually have? **Decided: no pilot yet; planning defaults above.**
 5. Multi-location. Does the first pilot need real per-location planning in the MVP? **Decided: no. One default location per tenant, with the location field in the data model.**
 6. Local requirements. Any tax or document-format rules for PO records in the markets you sell to? **Decided: generic PO record, no country-specific tax fields in the MVP.**
-7. Retention. How long are backups and the audit log kept? **Decided: backups 30 days, audit log 7 years. Nothing is purged in the MVP; the policy is documented only.**
+7. Retention. How long are backups and the audit log kept? **Decided: backups 30 days, audit log 7 years. Nothing is purged in the MVP; the policy is documented only.** *(Exception, decided by the project owner on 2026-12-27: the rejected values and the preview of an import are removed 30 days after it ends.)*
 8. Pricing. Are calibration tiers sold as separate plans?
 9. Phase 2 platforms. Which POS and e-commerce systems come first?
 
