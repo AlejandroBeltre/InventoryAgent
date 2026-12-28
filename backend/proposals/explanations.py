@@ -19,13 +19,16 @@ from django.utils.translation import gettext as _
 
 from engine.tiers import TierStatus
 
+from .models import Source
 
-def explain(inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> dict[str, str]:
-    """{language: text} for a plan with the status ORDER and the source `forecast`."""
+
+def explain(source: str, inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> dict[str, str]:
+    """{language: text} for a plan with the status ORDER."""
+    template = _manual_sentences if source == Source.MANUAL_RULE else _sentences
     texts = {}
     for language, _name in settings.LANGUAGES:
         with translation.override(language):
-            texts[language] = " ".join(_sentences(inputs, numbers))
+            texts[language] = " ".join(template(inputs, numbers))
     return texts
 
 
@@ -84,6 +87,51 @@ def _sentences(inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> list[st
     if inputs["low_confidence"]:
         sentences.append(
             _("Low confidence: this forecast could not be checked against past sales.")
+        )
+    return [sentence % values for sentence in sentences]
+
+
+def _manual_sentences(inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> list[str]:
+    quantity = Decimal(numbers["quantity"])
+    values = {
+        "quantity": _number(quantity),
+        "unit": UNITS[inputs["stock_unit"]].name(1 if quantity == 1 else 2),
+        "packs": _number(numbers["packs"]),
+        "pack_size": _number(inputs["pack_size"]),
+        "on_hand": _number(inputs["on_hand"]),
+        "count_date": _date(inputs["count_date"]),
+        "on_order": _number(inputs["on_order"]),
+        "position": _number(numbers["position"]),
+        "min_stock": _number(inputs["min_stock"]),
+        "max_stock": _number(inputs["max_stock"]),
+        "shortage": _number(numbers["shortage"]),
+        "moq": _number(inputs["moq"]),
+        "above_maximum": _number(numbers["above_maximum"]),
+    }
+    sentences = [
+        _("Order %(quantity)s %(unit)s (%(packs)s × %(pack_size)s)."),
+        _(
+            "Manual rule: this item does not have enough data for a forecast, so the order "
+            "follows the minimum and the maximum set by hand."
+        ),
+        _(
+            "There are %(on_hand)s in stock (counted on %(count_date)s, plus the movements "
+            "recorded since) and %(on_order)s on order, together %(position)s. That is below the "
+            "minimum of %(min_stock)s, so the order fills up to the maximum of %(max_stock)s: "
+            "%(shortage)s are missing."
+        ),
+    ]
+    if numbers["quantity"] != numbers["shortage"]:
+        sentences += [
+            _(
+                "The quantity is rounded up to whole packs and is at least the minimum order of "
+                "%(moq)s."
+            ),
+            _("The stock ends above the maximum by %(above_maximum)s."),
+        ]
+    if inputs["inconsistent_stock"]:
+        sentences.append(
+            _("Check the stock first: the stock records of this item contradict each other.")
         )
     return [sentence % values for sentence in sentences]
 

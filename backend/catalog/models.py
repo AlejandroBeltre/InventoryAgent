@@ -19,7 +19,12 @@ from django.utils.translation import gettext_lazy as _
 from tenants.models import TenantOwnedModel
 from tenants.soft_delete import LIVE, SoftDeletableModel
 
-from .quantities import positive_quantity, positive_quantity_check
+from .quantities import (
+    QUANTITY_STEP,
+    QuantityField,
+    positive_quantity,
+    positive_quantity_check,
+)
 from .units import ALL_CODES, NET_CONTENT_CODES, PACKAGING_CODES, choices_of
 
 NET_CONTENT_MAX_DIGITS = 12
@@ -70,6 +75,27 @@ class Category(TenantOwnedModel):
         return self.name
 
 
+def min_max_errors(
+    min_stock: Decimal | None, max_stock: Decimal | None
+) -> dict[str, ValidationError]:
+    """What is wrong with this manual rule, by field. Empty when it is right or not set."""
+    if (min_stock is None) != (max_stock is None):
+        missing = "min_stock" if min_stock is None else "max_stock"
+        return {
+            missing: ValidationError(
+                _("Set both the minimum and the maximum stock, or neither."),
+                code="min_max_incomplete",
+            )
+        }
+    if min_stock is not None and max_stock is not None and max_stock < min_stock:
+        return {
+            "max_stock": ValidationError(
+                _("The maximum stock cannot be below the minimum."), code="max_below_min"
+            )
+        }
+    return {}
+
+
 class Item(SoftDeletableModel):
     """A stock-keeping unit.
 
@@ -96,6 +122,10 @@ class Item(SoftDeletableModel):
     net_content_unit = models.CharField(  # noqa: DJ001
         max_length=20, choices=choices_of(NET_CONTENT_CODES), null=True, blank=True
     )
+    # The manual reorder rule, in stock units (FR-C5). Both or neither. It is used only while the
+    # item is at tier 0; from tier 1 the forecast decides, and the rule stays here unused.
+    min_stock = QuantityField(null=True, blank=True, validators=[MinValueValidator(QUANTITY_STEP)])
+    max_stock = QuantityField(null=True, blank=True, validators=[MinValueValidator(QUANTITY_STEP)])
     is_active = models.BooleanField(default=True)
 
     class Meta(SoftDeletableModel.Meta):
@@ -122,6 +152,19 @@ class Item(SoftDeletableModel):
                 ),
                 name="item_net_content_both_or_neither",
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(min_stock__isnull=True, max_stock__isnull=True)
+                    | models.Q(
+                        positive_quantity_check("min_stock"),
+                        positive_quantity_check("max_stock"),
+                        min_stock__isnull=False,
+                        max_stock__isnull=False,
+                        max_stock__gte=models.F("min_stock"),
+                    )
+                ),
+                name="item_min_max_valid",
+            ),
         ]
 
     def clean(self) -> None:
@@ -137,6 +180,8 @@ class Item(SoftDeletableModel):
                     ),
                 }
             )
+        if errors := min_max_errors(self.min_stock, self.max_stock):
+            raise ValidationError(errors)
 
     def __str__(self) -> str:
         return self.sku

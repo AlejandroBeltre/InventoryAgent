@@ -1,7 +1,10 @@
 """What to order of one item: from its stored forecast, stock and supplier to an `ItemPlan`.
 
-The rule itself is `engine.policy`. This module gives it its inputs, stops before it when something
-is missing, and writes down everything that decided the outcome:
+An item at tier 0 has no forecast. If a buyer gave it a minimum and a maximum, `engine.min_max`
+makes its plan, with the source `manual_rule`. Without that rule it stays INSUFFICIENT_DATA.
+
+The rule for all others is `engine.policy`. This module gives it its inputs, stops before it when
+something is missing, and writes down everything that decided the outcome:
 
     inputs    stock_unit, service_level, review_period_days
               on_hand, count_date, stock_date, on_order, oldest_open_order
@@ -10,6 +13,9 @@ is missing, and writes down everything that decided the outcome:
                                                           null without a supplier
     numbers   demand_from, demand_to, missing_sales_weeks, expected_demand, reorder_point,
               position, shortage, packs, quantity
+
+A manual rule adds min_stock, max_stock, last_data_date and inconsistent_stock to the inputs. Its
+numbers are position, shortage, packs, quantity and above_maximum.
 
 `stock_date` is the last day whose sales are in `on_hand`. A forecast that starts in the past says
 that the client has not sent the sales after that, so the stock cannot be newer unless it was
@@ -30,9 +36,11 @@ from catalog.quantities import QUANTITY_MAX
 from forecasts import services as forecast_services
 from forecasts.batches import log_failure
 from forecasts.models import Forecast
-from policies.services import Policy
+from policies.services import Policy, min_max_rule
 
 from engine.forecasting import ForecastStatus
+from engine.min_max import FORMULA_VERSION as MIN_MAX_VERSION
+from engine.min_max import MinMaxInputs, MinMaxPlan, MinMaxRule, plan_min_max
 from engine.policy import (
     FORMULA_VERSION,
     OrderPlan,
@@ -40,6 +48,7 @@ from engine.policy import (
     ReorderInputs,
     plan_order,
 )
+from engine.tiers import Tier, TierReason
 from engine.weekly import PlanningHorizon, first_open_week
 
 from .models import ItemPlan, Reason, Source
@@ -68,6 +77,11 @@ class ItemFacts:
 def plan_item(facts: ItemFacts) -> ItemPlan:
     """The plan of one item, not saved. An unexpected error fails this item only."""
     part = choose_part(facts.parts)
+    # From tier 1 the forecast decides, and a rule that is still stored is not used.
+    if facts.forecast is not None and facts.forecast.tier == Tier.MANUAL:
+        rule = min_max_rule(facts.item)
+        if rule is not None:
+            return _manual_plan(facts, facts.forecast, part, rule)
     status, reason, numbers = _outcome(facts, part)
     return ItemPlan(
         item=facts.item,
@@ -116,6 +130,75 @@ def _outcome(
         log_failure(logger, f"plan of item {facts.item.pk}", exc)
         return _FAILED, Reason.CALCULATION_FAILED, {}
     return plan.status, Reason(plan.reason.value), numbers
+
+
+def _manual_plan(
+    facts: ItemFacts, forecast: Forecast, part: SupplierPart | None, rule: MinMaxRule
+) -> ItemPlan:
+    status, reason, numbers = _manual_outcome(facts, forecast, part, rule)
+    return ItemPlan(
+        item=facts.item,
+        source=Source.MANUAL_RULE,
+        status=status.value,
+        reason=reason,
+        formula_version=MIN_MAX_VERSION,
+        forecast=forecast,  # its row says that the item is at tier 0, and why
+        supplier_part=part,
+        inputs={
+            **_inputs(facts, part),
+            "min_stock": _text(rule.minimum),
+            "max_stock": _text(rule.maximum),
+            "last_data_date": _iso(forecast.last_data_date),
+            # `tier_status` hides this behind INSUFFICIENT_DATA.
+            "inconsistent_stock": TierReason.INCONSISTENT_STOCK in forecast.tier_reasons,
+        },
+        numbers=numbers,
+    )
+
+
+def _manual_outcome(
+    facts: ItemFacts, forecast: Forecast, part: SupplierPart | None, rule: MinMaxRule
+) -> tuple[PolicyStatus, Reason, dict[str, Any]]:
+    position = facts.position
+    if part is None:
+        return _INSUFFICIENT, Reason.NO_SUPPLIER, {}
+    if position.on_hand is not None and position.on_hand < 0:
+        return _INSUFFICIENT, Reason.NEGATIVE_STOCK, {}
+    try:
+        plan = plan_min_max(
+            Tier.MANUAL,
+            rule,
+            MinMaxInputs(
+                moq=part.moq,
+                pack_size=part.pack_size,
+                on_hand=position.on_hand,
+                # The last record of the item: a sale or a count. The tier gate calls data stale by
+                # the same date. A count can be newer than the forecast run.
+                stock_date=position.count_date
+                and max(position.count_date, forecast.last_data_date or position.count_date),
+                on_order=position.on_order,
+                as_of=forecast.data_cutoff,
+            ),
+        )
+        if plan.numbers and plan.numbers.quantity > QUANTITY_MAX:
+            raise OverflowError("the quantity does not fit in an order")
+    except Exception as exc:
+        log_failure(logger, f"manual plan of item {facts.item.pk}", exc)
+        return _FAILED, Reason.CALCULATION_FAILED, {}
+    return plan.status, Reason(plan.reason.value), _manual_numbers(plan)
+
+
+def _manual_numbers(plan: MinMaxPlan) -> dict[str, Any]:
+    numbers = plan.numbers
+    if numbers is None:
+        return {}
+    return {
+        "position": _text(numbers.position),
+        "shortage": _text(numbers.shortage),
+        "packs": numbers.packs,
+        "quantity": _text(numbers.quantity),
+        "above_maximum": _text(numbers.above_maximum),
+    }
 
 
 def _horizon(facts: ItemFacts, part: SupplierPart) -> PlanningHorizon:

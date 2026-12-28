@@ -902,6 +902,12 @@ msgstr "Run the forecast again."
 msgid "Nothing. This is the highest tier."
 msgstr "Nothing. This is the highest tier."
 
+msgid "Set both the minimum and the maximum stock, or neither."
+msgstr "Set both the minimum and the maximum stock, or neither."
+
+msgid "The maximum stock cannot be below the minimum."
+msgstr "The maximum stock cannot be below the minimum."
+
 msgid "Proposal run %(run)s ended with errors: %(failed)s of %(total)s items have no plan because their forecast or calculation failed."
 msgstr "Proposal run %(run)s ended with errors: %(failed)s of %(total)s items have no plan because their forecast or calculation failed."
 
@@ -976,3 +982,18 @@ msgstr "The stock and the open orders are below the minimum set for this item."
 
 msgid "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
 msgstr "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
+
+msgid "The stock and the open orders reach the minimum set for this item."
+msgstr "The stock and the open orders reach the minimum set for this item."
+
+msgid "There was no sale and no stock record of this item for too long. Add a new stock count."
+msgstr "There was no sale and no stock record of this item for too long. Add a new stock count."
+
+msgid "Manual rule: this item does not have enough data for a forecast, so the order follows the minimum and the maximum set by hand."
+msgstr "Manual rule: this item does not have enough data for a forecast, so the order follows the minimum and the maximum set by hand."
+
+msgid "There are %(on_hand)s in stock (counted on %(count_date)s, plus the movements recorded since) and %(on_order)s on order, together %(position)s. That is below the minimum of %(min_stock)s, so the order fills up to the maximum of %(max_stock)s: %(shortage)s are missing."
+msgstr "There are %(on_hand)s in stock (counted on %(count_date)s, plus the movements recorded since) and %(on_order)s on order, together %(position)s. That is below the minimum of %(min_stock)s, so the order fills up to the maximum of %(max_stock)s: %(shortage)s are missing."
+
+msgid "The stock ends above the maximum by %(above_maximum)s."
+msgstr "The stock ends above the maximum by %(above_maximum)s."

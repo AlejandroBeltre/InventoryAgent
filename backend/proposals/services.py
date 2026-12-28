@@ -225,5 +225,5 @@ def _line(proposal: Proposal, plan: ItemPlan) -> ProposalLine:
         supplier_part_id=plan.supplier_part_id,
         quantity=Decimal(plan.numbers["quantity"]),
         unit_cost=Decimal(plan.inputs["unit_cost"]),
-        explanation=explain(plan.inputs, plan.numbers),
+        explanation=explain(plan.source, plan.inputs, plan.numbers),
     )

@@ -5660,6 +5660,21 @@ components:
           type: string
           nullable: true
           readOnly: true
+        min_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: order when stock is below this.
+            Used only while the item is at tier 0. Set it together with max_stock;
+            null in both removes the rule.'
+        max_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: the level that an order fills
+            up to. At least min_stock.'
         is_active:
           type: boolean
       required:
@@ -5819,6 +5834,21 @@ components:
           allOf:
           - $ref: '#/components/schemas/NetContentUnitEnum'
           nullable: true
+        min_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: order when stock is below this.
+            Used only while the item is at tier 0. Set it together with max_stock;
+            null in both removes the rule.'
+        max_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: the level that an order fills
+            up to. At least min_stock.'
         is_active:
           type: boolean
       required:
@@ -5862,6 +5892,21 @@ components:
           type: string
           nullable: true
           readOnly: true
+        min_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: order when stock is below this.
+            Used only while the item is at tier 0. Set it together with max_stock;
+            null in both removes the rule.'
+        max_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: the level that an order fills
+            up to. At least min_stock.'
         is_active:
           type: boolean
         forecast:
@@ -6900,6 +6945,21 @@ components:
           allOf:
           - $ref: '#/components/schemas/NetContentUnitEnum'
           nullable: true
+        min_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: order when stock is below this.
+            Used only while the item is at tier 0. Set it together with max_stock;
+            null in both removes the rule.'
+        max_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: the level that an order fills
+            up to. At least min_stock.'
         is_active:
           type: boolean
     PatchedPolicySettingsRequest:
@@ -7161,11 +7221,34 @@ components:
         horizon_weeks:
           type: integer
           nullable: true
+        min_stock:
+          type: string
+          nullable: true
+          description: Null without a manual rule.
+        max_stock:
+          type: string
+          nullable: true
+          description: Null without a manual rule.
+        last_data_date:
+          type: string
+          format: date
+          nullable: true
+          description: The last sale or stock record. Null without a manual rule,
+            or without any.
+        inconsistent_stock:
+          type: boolean
+          nullable: true
+          description: The stock records contradict each other. Null without a manual
+            rule.
       required:
       - count_date
       - horizon_weeks
+      - inconsistent_stock
+      - last_data_date
       - lead_time_days
       - low_confidence
+      - max_stock
+      - min_stock
       - model
       - moq
       - oldest_open_order
@@ -7183,21 +7266,28 @@ components:
       - unit_cost
     PlanNumbers:
       type: object
-      description: What the policy computed. Quantities are in stock units.
+      description: |-
+        What the rule computed. Quantities are in stock units. The demand and the reorder point are
+        null under a manual rule, which has no forecast.
       properties:
         demand_from:
           type: string
           format: date
+          nullable: true
         demand_to:
           type: string
           format: date
+          nullable: true
         missing_sales_weeks:
           type: integer
+          nullable: true
           description: Past weeks in the demand, because their sales are not imported.
         expected_demand:
           type: string
+          nullable: true
         reorder_point:
           type: string
+          nullable: true
           description: The demand at the service level.
         position:
           type: string
@@ -7208,7 +7298,13 @@ components:
           type: integer
         quantity:
           type: string
+        above_maximum:
+          type: string
+          nullable: true
+          description: What rounding up brings over max_stock. Null without a manual
+            rule.
       required:
+      - above_maximum
       - demand_from
       - demand_to
       - expected_demand

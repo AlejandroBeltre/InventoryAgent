@@ -1685,6 +1685,16 @@ export interface components {
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
             readonly net_content_label: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: order when stock is below this. Used only while the item is at tier 0. Set it together with max_stock; null in both removes the rule.
+             */
+            min_stock?: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: the level that an order fills up to. At least min_stock.
+             */
+            max_stock?: string | null;
             is_active?: boolean;
         };
         /** @description The forecast of an item in the last completed run, short enough for a list. */
@@ -1742,6 +1752,16 @@ export interface components {
             /** Format: decimal */
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: order when stock is below this. Used only while the item is at tier 0. Set it together with max_stock; null in both removes the rule.
+             */
+            min_stock?: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: the level that an order fills up to. At least min_stock.
+             */
+            max_stock?: string | null;
             is_active?: boolean;
         };
         /** @description A row of the item list. The forecast is no part of an item, so only the list shows it. */
@@ -1756,6 +1776,16 @@ export interface components {
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
             readonly net_content_label: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: order when stock is below this. Used only while the item is at tier 0. Set it together with max_stock; null in both removes the rule.
+             */
+            min_stock?: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: the level that an order fills up to. At least min_stock.
+             */
+            max_stock?: string | null;
             is_active?: boolean;
             /** @description From the last completed run; null when that run did not cover the item. */
             readonly forecast: components["schemas"]["ItemForecast"] | null;
@@ -2324,6 +2354,16 @@ export interface components {
             /** Format: decimal */
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: order when stock is below this. Used only while the item is at tier 0. Set it together with max_stock; null in both removes the rule.
+             */
+            min_stock?: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: the level that an order fills up to. At least min_stock.
+             */
+            max_stock?: string | null;
             is_active?: boolean;
         };
         /** @description Null: not set here, so inherited. `effective` has the values that apply. */
@@ -2463,23 +2503,39 @@ export interface components {
             pack_unit: string | null;
             unit_cost: string | null;
             horizon_weeks: number | null;
+            /** @description Null without a manual rule. */
+            min_stock: string | null;
+            /** @description Null without a manual rule. */
+            max_stock: string | null;
+            /**
+             * Format: date
+             * @description The last sale or stock record. Null without a manual rule, or without any.
+             */
+            last_data_date: string | null;
+            /** @description The stock records contradict each other. Null without a manual rule. */
+            inconsistent_stock: boolean | null;
         };
-        /** @description What the policy computed. Quantities are in stock units. */
+        /**
+         * @description What the rule computed. Quantities are in stock units. The demand and the reorder point are
+         *     null under a manual rule, which has no forecast.
+         */
         PlanNumbers: {
             /** Format: date */
-            demand_from: string;
+            demand_from: string | null;
             /** Format: date */
-            demand_to: string;
+            demand_to: string | null;
             /** @description Past weeks in the demand, because their sales are not imported. */
-            missing_sales_weeks: number;
-            expected_demand: string;
+            missing_sales_weeks: number | null;
+            expected_demand: string | null;
             /** @description The demand at the service level. */
-            reorder_point: string;
+            reorder_point: string | null;
             /** @description In stock plus on order. */
             position: string;
             shortage: string;
             packs: number;
             quantity: string;
+            /** @description What rounding up brings over max_stock. Null without a manual rule. */
+            above_maximum: string | null;
         };
         /**
          * @description * `BELOW_REORDER_POINT` - BELOW_REORDER_POINT

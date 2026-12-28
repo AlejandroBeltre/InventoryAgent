@@ -9,7 +9,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tenants.models import Currency
 
-from .messages import REASON_MESSAGES
+from .messages import reason_message
 from .models import STATUSES, ItemPlan, Proposal, ProposalLine, ProposalRun, Reason, Source, State
 
 
@@ -95,22 +95,39 @@ class PlanInputsSerializer(serializers.Serializer[Any]):
     pack_unit = serializers.CharField(allow_null=True)
     unit_cost = serializers.CharField(allow_null=True)
     horizon_weeks = serializers.IntegerField(allow_null=True)
+    min_stock = serializers.CharField(allow_null=True, help_text="Null without a manual rule.")
+    max_stock = serializers.CharField(allow_null=True, help_text="Null without a manual rule.")
+    last_data_date = serializers.DateField(
+        allow_null=True,
+        help_text="The last sale or stock record. Null without a manual rule, or without any.",
+    )
+    inconsistent_stock = serializers.BooleanField(
+        allow_null=True,
+        help_text="The stock records contradict each other. Null without a manual rule.",
+    )
 
 
 class PlanNumbersSerializer(serializers.Serializer[Any]):
-    """What the policy computed. Quantities are in stock units."""
+    """What the rule computed. Quantities are in stock units. The demand and the reorder point are
+    null under a manual rule, which has no forecast."""
 
-    demand_from = serializers.DateField()
-    demand_to = serializers.DateField()
+    demand_from = serializers.DateField(allow_null=True)
+    demand_to = serializers.DateField(allow_null=True)
     missing_sales_weeks = serializers.IntegerField(
-        help_text="Past weeks in the demand, because their sales are not imported."
+        allow_null=True, help_text="Past weeks in the demand, because their sales are not imported."
     )
-    expected_demand = serializers.CharField()
-    reorder_point = serializers.CharField(help_text="The demand at the service level.")
+    expected_demand = serializers.CharField(allow_null=True)
+    reorder_point = serializers.CharField(
+        allow_null=True, help_text="The demand at the service level."
+    )
     position = serializers.CharField(help_text="In stock plus on order.")
     shortage = serializers.CharField()
     packs = serializers.IntegerField()
     quantity = serializers.CharField()
+    above_maximum = serializers.CharField(
+        allow_null=True,
+        help_text="What rounding up brings over max_stock. Null without a manual rule.",
+    )
 
 
 class ItemPlanSerializer(serializers.ModelSerializer[ItemPlan]):
@@ -152,7 +169,7 @@ class ItemPlanSerializer(serializers.ModelSerializer[ItemPlan]):
         read_only_fields = fields
 
     def get_message(self, plan: ItemPlan) -> str:
-        return str(REASON_MESSAGES[plan.reason])
+        return reason_message(plan)
 
     @extend_schema_field(PlanNumbersSerializer(allow_null=True))
     def get_numbers(self, plan: ItemPlan) -> dict[str, Any] | None:

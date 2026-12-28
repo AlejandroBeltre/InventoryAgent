@@ -902,6 +902,12 @@ msgstr "Ejecute de nuevo el cálculo de pronósticos."
 msgid "Nothing. This is the highest tier."
 msgstr "Nada. Es el nivel más alto."
 
+msgid "Set both the minimum and the maximum stock, or neither."
+msgstr "Indique la existencia mínima y la máxima, o ninguna de las dos."
+
+msgid "The maximum stock cannot be below the minimum."
+msgstr "La existencia máxima no puede ser menor que la mínima."
+
 msgid "Proposal run %(run)s ended with errors: %(failed)s of %(total)s items have no plan because their forecast or calculation failed."
 msgstr "La generación de propuestas %(run)s terminó con errores: %(failed)s de %(total)s artículos no tienen plan porque falló su pronóstico o su cálculo."
 
@@ -976,3 +982,18 @@ msgstr "Las existencias y los pedidos pendientes están por debajo del mínimo f
 
 msgid "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
 msgstr "No hay ventas registradas del %(first)s al %(last)s (semanas: %(weeks)s). El pronóstico empieza el %(first)s y no cuenta estas semanas como ventas de cero. Importe las ventas que faltan y ejecute de nuevo el cálculo de pronósticos."
+
+msgid "The stock and the open orders reach the minimum set for this item."
+msgstr "Las existencias y los pedidos pendientes alcanzan el mínimo fijado para este artículo."
+
+msgid "There was no sale and no stock record of this item for too long. Add a new stock count."
+msgstr "Hace demasiado tiempo que no hay ventas ni registros de existencias de este artículo. Agregue un nuevo conteo."
+
+msgid "Manual rule: this item does not have enough data for a forecast, so the order follows the minimum and the maximum set by hand."
+msgstr "Regla manual: este artículo no tiene datos suficientes para un pronóstico, así que el pedido sigue el mínimo y el máximo fijados a mano."
+
+msgid "There are %(on_hand)s in stock (counted on %(count_date)s, plus the movements recorded since) and %(on_order)s on order, together %(position)s. That is below the minimum of %(min_stock)s, so the order fills up to the maximum of %(max_stock)s: %(shortage)s are missing."
+msgstr "Hay %(on_hand)s en existencias (conteo del %(count_date)s, más los movimientos registrados desde entonces) y %(on_order)s en pedidos pendientes, en total %(position)s. Eso está por debajo del mínimo de %(min_stock)s, así que el pedido completa hasta el máximo de %(max_stock)s: faltan %(shortage)s."
+
+msgid "The stock ends above the maximum by %(above_maximum)s."
+msgstr "Las existencias quedan %(above_maximum)s por encima del máximo."

@@ -217,6 +217,8 @@ def test_create_item_returns_201_and_records_one_audit_event(world: World) -> No
         "category": None,
         "category_name": None,
         "net_content_label": None,
+        "min_stock": None,
+        "max_stock": None,
         "is_active": True,
         **ITEM,
     }

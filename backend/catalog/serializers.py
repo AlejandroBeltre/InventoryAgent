@@ -32,6 +32,7 @@ from .models import (
     Location,
     Supplier,
     SupplierPart,
+    min_max_errors,
 )
 from .quantities import QUANTITY_DECIMAL_PLACES, QUANTITY_MAX_DIGITS, QUANTITY_STEP
 from .services import check_category_active, check_part_parents_active
@@ -286,6 +287,18 @@ class ItemSerializer(StrictFieldsSerializer):
     )
     net_content_unit = UnitCodeField(codes=NET_CONTENT_CODES, required=False, allow_null=True)
     net_content_label = serializers.SerializerMethodField()
+    min_stock = StrictQuantityField(
+        required=False,
+        allow_null=True,
+        help_text="Manual rule, in stock units: order when stock is below this. Used only while "
+        "the item is at tier 0. Set it together with max_stock; null in both removes the rule.",
+    )
+    max_stock = StrictQuantityField(
+        required=False,
+        allow_null=True,
+        help_text="Manual rule, in stock units: the level that an order fills up to. At least "
+        "min_stock.",
+    )
     is_active = StrictBooleanField(required=False)
 
     class Meta:
@@ -300,6 +313,8 @@ class ItemSerializer(StrictFieldsSerializer):
             "net_content_quantity",
             "net_content_unit",
             "net_content_label",
+            "min_stock",
+            "max_stock",
             "is_active",
         ]
         read_only_fields = ["id"]
@@ -359,6 +374,15 @@ class ItemSerializer(StrictFieldsSerializer):
                     ]
                     for name in names
                 }
+            )
+        # The row is locked during an update, so the stored half of the rule cannot change here.
+        item = self.instance or Item()
+        errors = min_max_errors(
+            attrs.get("min_stock", item.min_stock), attrs.get("max_stock", item.max_stock)
+        )
+        if errors:
+            raise serializers.ValidationError(
+                serializers.as_serializer_error(DjangoValidationError(errors))
             )
         return attrs
 

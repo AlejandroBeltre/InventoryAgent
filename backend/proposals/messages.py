@@ -6,7 +6,7 @@ from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
-from .models import Reason
+from .models import ItemPlan, Reason, Source
 
 REASON_MESSAGES: dict[str, Any] = {
     Reason.BELOW_REORDER_POINT: _(
@@ -41,3 +41,18 @@ REASON_MESSAGES: dict[str, Any] = {
     ),
     Reason.CALCULATION_FAILED: _("The order quantity could not be calculated."),
 }
+
+# Where the reason means something else when a manual rule made the plan.
+_MANUAL_RULE_MESSAGES: dict[str, Any] = {
+    Reason.ENOUGH_STOCK: _("The stock and the open orders reach the minimum set for this item."),
+    Reason.STOCK_OUTDATED: _(
+        "There was no sale and no stock record of this item for too long. Add a new stock count."
+    ),
+}
+
+
+def reason_message(plan: ItemPlan) -> str:
+    message = REASON_MESSAGES[plan.reason]
+    if plan.source == Source.MANUAL_RULE:
+        message = _MANUAL_RULE_MESSAGES.get(plan.reason, message)
+    return str(message)

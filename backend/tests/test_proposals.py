@@ -27,7 +27,7 @@ from forecasts import services as forecast_services
 from forecasts.models import Forecast, ForecastRun
 from history.models import Purchase, Sale, StockAdjustment, StockRecord
 from policies.models import PolicySettings
-from proposals import explanations, services
+from proposals import explanations, planning, services
 from proposals.messages import REASON_MESSAGES
 from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun, Reason
 from proposals.positions import StockPosition, read_positions
@@ -104,6 +104,7 @@ def add_forecast(item: Item, *, first: date = MONDAY, weeks: int = 4, **fields: 
         "periods": periods,
         "tier": 1,
         "tier_status": "OK",
+        "tier_reasons": [],
         **fields,
     }
     forecast: Forecast = Forecast.objects.create(
@@ -111,7 +112,6 @@ def add_forecast(item: Item, *, first: date = MONDAY, weeks: int = 4, **fields: 
         item=item,
         location=Location.objects.get(is_default=True),
         data_cutoff=CUTOFF,
-        tier_reasons=[],
         tier_needs=[],
         **values,
     )
@@ -580,7 +580,10 @@ def test_the_explanation_has_the_stored_numbers_in_both_languages(
     with tenant_context(tenant):
         line = ProposalLine.objects.select_related("plan").get()
         # Made again from the stored plan alone, it is the same text.
-        assert explanations.explain(line.plan.inputs, line.plan.numbers) == line.explanation
+        assert (
+            explanations.explain(line.plan.source, line.plan.inputs, line.plan.numbers)
+            == line.explanation
+        )
     assert set(line.explanation) == {"en", "es"}
     for text in line.explanation.values():
         assert "%(" not in text and "None" not in text
@@ -593,6 +596,132 @@ def test_a_confident_exact_order_has_no_extra_sentences(world: World, tenant: Te
     with tenant_context(tenant):
         text = ProposalLine.objects.get(item=item).explanation["en"]
     assert UNITS["bag"].name(2) in text and text.endswith("so 12 are missing.")
+
+
+# ---- the manual rule of a tier 0 item (S4-08) ----------------------------------------------------
+
+
+def make_manual_item(sku: str, *, low: int = 10, high: int = 40, **fields: Any) -> Item:
+    """An item at tier 0 with a rule, last seen in the data on COUNTED."""
+    values = {**TIER_0, "last_data_date": COUNTED, **fields}
+    item = make_item(sku, **values)
+    Item.objects.filter(pk=item.pk).update(min_stock=low, max_stock=high)
+    return item
+
+
+def test_a_tier_0_item_with_a_rule_is_proposed_and_labelled(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        ruled, bare = make_manual_item("RULE"), make_item("BARE", **TIER_0)
+        buy(ruled, 2, CUTOFF)
+    run = generate(world).json()
+    assert (run["order_items"], run["insufficient_items"]) == (1, 1)
+    (line,), (spanish,) = get(world, "proposalline"), get(world, "proposalline", "es")
+    plan = line["plan"]
+    assert (line["item"], line["quantity"]) == (ruled.pk, "36.000")
+    assert (plan["source"], plan["status"], plan["reason"], plan["formula_version"]) == (
+        "manual_rule",
+        "ORDER",
+        "BELOW_MINIMUM",
+        "min-max-1",
+    )
+    assert (plan["inputs"]["min_stock"], plan["inputs"]["max_stock"]) == ("10.000", "40.000")
+    assert plan["inputs"]["last_data_date"] == COUNTED.isoformat()
+    assert plan["numbers"] == {
+        "demand_from": None,
+        "demand_to": None,
+        "missing_sales_weeks": None,
+        "expected_demand": None,
+        "reorder_point": None,
+        "position": "7.000",
+        "shortage": "33.000",
+        "packs": 3,
+        "quantity": "36.000",
+        "above_maximum": "3.000",
+    }
+    text = line["explanation"]
+    assert text.startswith("Order 36 bags (3 × 12). Manual rule: this item does not have enough")
+    assert "below the minimum of 10, so the order fills up to the maximum of 40: 33 are" in text
+    assert text.endswith("The stock ends above the maximum by 3.")
+    assert spanish["explanation"].startswith("Pedir 36 bolsas (3 × 12). Regla manual:")
+    with tenant_context(tenant):
+        without = plan_of(bare)
+        assert (without.source, without.status, without.reason, without.numbers) == (
+            "forecast",
+            "INSUFFICIENT_DATA",
+            "NO_FORECAST",
+            {},
+        )
+        stored = ProposalLine.objects.select_related("plan").get()
+        assert set(stored.explanation) == {"en", "es"}
+        for language_text in stored.explanation.values():
+            assert "%(" not in language_text and "None" not in language_text
+
+
+def test_a_rule_without_an_order_says_why(world: World, tenant: Tenant) -> None:
+    old = CUTOFF - timedelta(days=36)
+    with tenant_context(tenant):
+        items = {
+            "ENOUGH_STOCK": make_manual_item("1", stock=10),
+            "STOCK_UNKNOWN": make_manual_item("2", stock=None),
+            "NO_SUPPLIER": make_manual_item("3", parts=False),
+            "NEGATIVE_STOCK": make_manual_item("4", stock=1),
+            "STOCK_OUTDATED": make_manual_item("5", stock=None, last_data_date=old),
+        }
+        Sale.objects.create(date=CUTOFF, quantity=2, **at(items["NEGATIVE_STOCK"]))
+        count(items["STOCK_OUTDATED"], 1, old)
+        # An old count is good while sales still arrive, and so is one made after the forecast.
+        sold = make_manual_item("6", stock=None, last_data_date=CUTOFF)
+        count(sold, 1, old)
+        recounted = make_manual_item("7", stock=None, last_data_date=old)
+        count(recounted, 1, TODAY)
+    generate(world)
+    plans = {row["item"]: row for row in get(world, "itemplan")}
+    assert {reason: plans[item.pk]["reason"] for reason, item in items.items()} == {
+        reason: reason for reason in items
+    }
+    assert {plans[item.pk]["source"] for item in items.values()} == {"manual_rule"}
+    for item in (sold, recounted):
+        assert plans[item.pk]["status"] == "ORDER"
+    # These two reasons speak of the forecast elsewhere, and there is none here.
+    enough, outdated = (plans[items[r].pk]["message"] for r in ("ENOUGH_STOCK", "STOCK_OUTDATED"))
+    assert "minimum" in enough and "for too long" in outdated
+
+
+def test_a_rule_is_not_used_once_the_item_has_a_forecast(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        item = make_item("A")
+        Item.objects.filter(pk=item.pk).update(min_stock=500, max_stock=900)
+    generate(world)
+    with tenant_context(tenant):
+        plan = plan_of(item)
+        assert (plan.source, plan.numbers["quantity"]) == ("forecast", "24.000")
+
+
+def test_contradicting_stock_records_are_named_in_a_manual_order(
+    world: World, tenant: Tenant
+) -> None:
+    with tenant_context(tenant):
+        make_manual_item("A", tier_reasons=["BELOW_MINIMUM", "INCONSISTENT_STOCK"])
+    generate(world)
+    (line,) = get(world, "proposalline")
+    assert "contradict each other" in line["explanation"]
+
+
+def test_a_manual_plan_that_fails_fails_alone(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    def broken(*args: Any) -> Any:
+        raise ZeroDivisionError(PRIVATE)
+
+    with tenant_context(tenant):
+        manual = make_manual_item("A")
+        make_item("B")
+    monkeypatch.setattr(planning, "plan_min_max", broken)
+    run = generate(world).json()
+    assert (run["order_items"], run["failed_items"]) == (1, 1)
+    with tenant_context(tenant):
+        assert plan_of(manual).reason == "CALCULATION_FAILED"
+    assert "ZeroDivisionError" in caplog.text and PRIVATE not in caplog.text
 
 
 # ---- what the database refuses ------------------------------------------------------------------

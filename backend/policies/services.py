@@ -1,4 +1,8 @@
-"""Which policy settings apply to a category: its own, else the tenant's, else the default."""
+"""The policy settings and rules that apply to an item (FR-D2, FR-C5).
+
+A setting comes from the category, else from the tenant, else it is the default. The manual min/max
+rule belongs to one item and is never inherited.
+"""
 
 from __future__ import annotations
 
@@ -6,6 +10,10 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
+
+from catalog.models import Item
+
+from engine.min_max import MinMaxRule
 
 from .models import PolicySettings
 
@@ -61,6 +69,13 @@ def _first[T](own: T | None, of_tenant: T | None, default: T) -> Setting[T]:
     if of_tenant is not None:
         return Setting(of_tenant, Source.TENANT)
     return Setting(default, Source.DEFAULT)
+
+
+def min_max_rule(item: Item) -> MinMaxRule | None:
+    """The manual rule of an item for `engine.min_max.plan_min_max`. None: nobody set one."""
+    if item.min_stock is None or item.max_stock is None:
+        return None
+    return MinMaxRule(item.min_stock, item.max_stock)
 
 
 def load_policies() -> Policies:
