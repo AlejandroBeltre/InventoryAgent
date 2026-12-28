@@ -38,6 +38,7 @@ export const DETAIL: ProposalDetail = {
   approval: null,
   cancellation: null,
   cancel_refusal: "proposal_not_approved",
+  recent_cancellations: [],
   rejection: null,
   approve_refusal: null,
   reject_refusal: null,

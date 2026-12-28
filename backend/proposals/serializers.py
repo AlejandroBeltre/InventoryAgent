@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from accounts.permissions import allowed_actions
 from accounts.roles import Action
 from catalog.serializers import StrictCharField, StrictIntegerField
+from django.db.models import F
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
@@ -43,6 +45,10 @@ from .models import (
     State,
 )
 from .risk import risk_severity
+
+# An approver sees that an item was in an order cancelled this recently. A default that the owner
+# has not confirmed: longer than a week, because proposals are often made once a week.
+RECENT_CANCELLATION_DAYS = 30
 
 
 class ProposalRunSerializer(serializers.ModelSerializer[ProposalRun]):
@@ -204,7 +210,7 @@ class RejectionSerializer(serializers.ModelSerializer[Rejection]):
 
 
 class CancellationSerializer(serializers.ModelSerializer[Cancellation]):
-    cancelled_by = serializers.IntegerField(source="cancelled_by_id", help_text="Id of the person.")
+    cancelled_by = PersonSerializer()
     cancelled_from = serializers.ChoiceField(
         choices=WITH_APPROVAL, help_text="Its state before: ordered when it had been placed."
     )
@@ -213,6 +219,22 @@ class CancellationSerializer(serializers.ModelSerializer[Cancellation]):
         model = Cancellation
         fields = ["cancelled_by", "cancelled_at", "cancelled_from", "reason", "content_hash"]
         read_only_fields = fields
+
+
+class RecentCancellationSerializer(serializers.Serializer[Any]):
+    """An item of a proposal that was in an order somebody cancelled not long ago."""
+
+    item = serializers.IntegerField(source="item_id", help_text="Id of the item, as on the line.")
+    proposal = serializers.IntegerField(source="proposal_id", help_text="Id of the cancelled one.")
+    quantity = serializers.DecimalField(
+        max_digits=14, decimal_places=3, help_text="In the cancelled order."
+    )
+    stock_unit = serializers.CharField(help_text="The unit of that quantity.")
+    cancelled_from = serializers.ChoiceField(
+        choices=WITH_APPROVAL, help_text="ordered when the order had been placed."
+    )
+    cancelled_at = serializers.DateTimeField()
+    reason = serializers.CharField()
 
 
 class ReasonField(StrictCharField):
@@ -297,6 +319,12 @@ class ProposalDetailSerializer(ProposalSerializer):
         help_text="Why the caller cannot cancel it. Null when they can, after a fresh MFA check."
     )
 
+    recent_cancellations = serializers.SerializerMethodField(
+        help_text="Its items that were in an order somebody cancelled after its approval, at most "
+        f"{RECENT_CANCELLATION_DAYS} days before this proposal was made, or since. That order may "
+        "still arrive. Newest first. Empty once the proposal does not wait for a decision."
+    )
+
     class Meta(ProposalSerializer.Meta):
         fields = [
             *ProposalSerializer.Meta.fields,
@@ -310,6 +338,7 @@ class ProposalDetailSerializer(ProposalSerializer):
             "reject_refusal",
             "cancellation",
             "cancel_refusal",
+            "recent_cancellations",
         ]
         read_only_fields = fields
 
@@ -341,12 +370,34 @@ class ProposalDetailSerializer(ProposalSerializer):
 
     @extend_schema_field(CancellationSerializer(allow_null=True))
     def get_cancellation(self, proposal: Proposal) -> Any:
-        cancellation = proposal.cancellations.first()
-        return CancellationSerializer(cancellation).data if cancellation else None
+        cancellation = proposal.cancellations.select_related("cancelled_by").first()
+        if cancellation is None:
+            return None
+        return CancellationSerializer(cancellation, context=self.context).data
 
     @extend_schema_field(serializers.ChoiceField(choices=CANCEL_REFUSALS, allow_null=True))
     def get_cancel_refusal(self, proposal: Proposal) -> str | None:
         return cancel_refusal(proposal, allowed_actions(self.context["request"]))
+
+    @extend_schema_field(RecentCancellationSerializer(many=True))
+    def get_recent_cancellations(self, proposal: Proposal) -> Any:
+        if proposal.state != State.PROPOSED:
+            return []
+        since = proposal.created_at - timedelta(days=RECENT_CANCELLATION_DAYS)
+        rows = (
+            ProposalLine.objects.filter(
+                item_id__in=proposal.lines.filter(removed_at__isnull=True).values("item_id"),
+                removed_at__isnull=True,
+                proposal__cancellations__cancelled_at__gte=since,
+            )
+            .order_by("-proposal__cancellations__cancelled_at", "pk")
+            .annotate(
+                cancelled_from=F("proposal__cancellations__cancelled_from"),
+                cancelled_at=F("proposal__cancellations__cancelled_at"),
+                reason=F("proposal__cancellations__reason"),
+            )
+        )
+        return RecentCancellationSerializer(rows, many=True).data
 
     def _refusal(self, proposal: Proposal) -> Refusal | None:
         request = self.context["request"]
