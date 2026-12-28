@@ -548,8 +548,11 @@ def test_the_sales_of_another_tenant_do_not_make_a_week_imported(
     assert start(world).json()["missing_sales"]["weeks"] == 1
 
 
-def test_the_backtest_covers_the_missing_weeks_too(world: World, tenant: Tenant) -> None:
+def test_the_backtest_and_the_covariates_cover_the_missing_weeks_too(
+    world: World, tenant: Tenant
+) -> None:
     item = make_item(tenant, "LONG", weeks=80, behind=3)
+    Tenant.objects.filter(pk=tenant.pk).update(country_code="DO")
     with tenant_context(tenant):
         Purchase.objects.create(
             item=item,
@@ -563,9 +566,13 @@ def test_the_backtest_covers_the_missing_weeks_too(world: World, tenant: Tenant)
     row = outcomes(world, start(world).json())["LONG"]
     assert (row["status"], row["tier"], row["horizon_weeks"]) == ("OK", 2, 5)
     with tenant_context(tenant):
-        tested = Forecast.objects.get(item=item).backtest
+        stored = Forecast.objects.get(item=item)
+        assert reproduce(stored).matches
+        tested = stored.backtest
         assert tested is not None
         assert (tested.status, tested.horizon_weeks) == ("OK", 5)
+        calendar = tested.inputs["covariates"]
+        assert calendar and all((len(c["past"]), len(c["future"])) == (77, 5) for c in calendar)
 
 
 def test_a_client_without_any_sale_has_no_missing_weeks(world: World, tenant: Tenant) -> None:

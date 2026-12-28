@@ -13,7 +13,7 @@ from engine.selection import ChoiceReason
 from engine.tiers import NeedCode, Tier, TierReason, TierStatus
 
 from .messages import ITEM_MESSAGES, RUN_MESSAGES, missing_sales_message, need_message
-from .models import Forecast, ForecastRun, RunError, RunStatus
+from .models import Forecast, ForecastRun, RateStatus, RunError, RunStatus
 
 
 class ForecastRunErrorSerializer(serializers.Serializer[Any]):
@@ -41,6 +41,20 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
     forecast_items = serializers.IntegerField(help_text="Items that got a forecast so far.")
     insufficient_items = serializers.IntegerField(help_text="Items without enough data so far.")
     failed_items = serializers.IntegerField(help_text="Items that failed so far.")
+    holiday_country = serializers.CharField(
+        help_text="The country whose public holidays the models could use. Empty when the "
+        "organisation had none: then no forecast uses holidays."
+    )
+    exchange_rate_currency = serializers.CharField(
+        help_text="The currency whose rate against the euro the models could use. Empty when the "
+        "organisation chose none."
+    )
+    exchange_rate_status = serializers.ChoiceField(
+        choices=RateStatus.values,
+        allow_blank=True,
+        help_text="`unavailable`: recent rates were missing, so no forecast of the run uses the "
+        "exchange rate. Empty without a currency, or until the run starts.",
+    )
 
     class Meta:
         model = ForecastRun
@@ -51,6 +65,9 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
             "data_cutoff",
             "missing_sales",
             "review_period_days",
+            "holiday_country",
+            "exchange_rate_currency",
+            "exchange_rate_status",
             "total_items",
             "forecast_items",
             "insufficient_items",
@@ -141,6 +158,11 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
         allow_null=True,
         help_text="The same for the naive baseline, on the same past weeks.",
     )
+    covariates = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The outside signals that the model used, such as `holidays` or "
+        "`exchange_rate_usd`: only those that made it better in the backtest.",
+    )
     periods = ForecastPeriodSerializer(many=True)
 
     class Meta:
@@ -167,6 +189,7 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
             "low_confidence",
             "model_error",
             "baseline_error",
+            "covariates",
             "horizon_weeks",
             "low_level",
             "high_level",

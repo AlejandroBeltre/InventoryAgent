@@ -5,7 +5,7 @@ from django.db import migrations, models
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("forecasts", "0004_model_choice"),
+        ("forecasts", "0006_exchange_rate"),
     ]
 
     operations = [

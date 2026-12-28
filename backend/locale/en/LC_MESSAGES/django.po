@@ -757,6 +757,9 @@ msgstr "Forecast run %(run)s failed. Open the run to see why."
 msgid "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
 msgstr "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
 
+msgid "Forecast run %(run)s did not use the %(currency)s exchange rate, because recent rates are missing."
+msgstr "Forecast run %(run)s did not use the %(currency)s exchange rate, because recent rates are missing."
+
 msgid "There are no active items to forecast."
 msgstr "There are no active items to forecast."
 

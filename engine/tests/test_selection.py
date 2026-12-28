@@ -15,7 +15,7 @@ from engine.backtest import (
     ModelBacktest,
     backtest,
 )
-from engine.forecasting import ForecastRequest, registry
+from engine.forecasting import Covariate, ForecastRequest, registry
 from engine.selection import (
     CANDIDATES,
     INTERMITTENT,
@@ -31,7 +31,9 @@ HISTORY = series([5, 7, 4, 8] * 15)
 EMPTY = backtest([ForecastRequest(HISTORY, 2)], [])[0]
 
 
-def judged(name: str, pinball: str | None, status: str = "OK") -> ModelBacktest:
+def judged(
+    name: str, pinball: str | None, status: str = "OK", covariates: tuple[str, ...] = ()
+) -> ModelBacktest:
     def accuracy(value: str) -> Accuracy:
         loss = Decimal(value)
         return Accuracy(24, loss, loss, loss, loss, None, None)
@@ -40,7 +42,7 @@ def judged(name: str, pinball: str | None, status: str = "OK") -> ModelBacktest:
         name=name,
         parameters={},
         library_versions={},
-        covariates=(),
+        covariates=covariates,
         status=BacktestStatus(status),
         accuracy=None if pinball is None else accuracy(pinball),
         baseline=None if pinball is None else accuracy("2"),
@@ -75,6 +77,45 @@ def test_the_first_of_two_equal_models_wins() -> None:
 def test_a_model_that_missed_some_dates_cannot_win() -> None:
     models = judged("a", "0.1", "PARTIAL"), judged("b", None, "FAILED"), judged("c", "1.5")
     assert choose(*models).model_name == "c"
+
+
+@pytest.mark.parametrize(
+    ("without", "given", "kept"),
+    [("1.5", "1.4", True), ("1.5", "1.5", False), ("1.5", "1.6", False), ("1.1", "1.2", False)],
+)
+def test_covariates_are_kept_only_if_they_win(without: str, given: str, kept: bool) -> None:
+    choice = choose(judged("a", without), judged("a", given, covariates=("holidays",)))
+    assert choice.covariates == (("holidays",) if kept else ())
+    assert choice.error == Decimal(min(without, given))
+
+
+def test_covariates_need_the_same_model_without_them_to_compare_with() -> None:
+    given = judged("a", "0.1", covariates=("holidays",))
+    assert choose(judged("a", "0.2", "PARTIAL"), given, judged("b", "1.5")).model_name == "b"
+    # Another model that did better without covariates wins over both.
+    assert choose(
+        judged("a", "1.5"), judged("a", "1.4", covariates=("x",)), judged("b", "1.3")
+    ) == (ModelChoice("b", ChoiceReason.BEST_BACKTEST, Decimal("1.3"), Decimal(2)))
+
+
+def test_a_second_group_has_to_beat_the_first() -> None:
+    plain, first = judged("a", "1.5"), judged("a", "1.4", covariates=("h",))
+    assert choose(plain, first, judged("a", "1.3", covariates=("h", "r"))).covariates == ("h", "r")
+    assert choose(plain, first, judged("a", "1.4", covariates=("h", "r"))).covariates == ("h",)
+    gap = judged("a", "1.4", "PARTIAL", covariates=("h",))
+    assert choose(plain, gap, judged("a", "0.1", covariates=("h", "r"))).covariates == ()
+
+
+def test_the_chosen_model_gets_only_the_covariates_that_won() -> None:
+    signal = Covariate("holidays", (0.0, 1.0) * 30, (0.0, 1.0))
+    request = ForecastRequest(HISTORY, 2, covariates=(signal,))
+    kept = choose(judged("a", "1.5"), judged("a", "1.4", covariates=("holidays",)))
+    assert kept.request_for(request) == request
+    assert choose(judged("a", "1.5")).request_for(request) == replace(request, covariates=())
+    with pytest.raises(ValueError, match="lacks"):
+        kept.request_for(replace(request, covariates=()))
+    with pytest.raises(ValueError, match="win a backtest"):
+        ModelChoice("a", ChoiceReason.TIER_DEFAULT, covariates=("holidays",))
 
 
 def test_tier_1_gets_its_default_model_with_low_confidence() -> None:

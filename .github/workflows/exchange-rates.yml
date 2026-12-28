@@ -1,0 +1,43 @@
+# The exchange-rate source as it really answers (S4-03). Separate from `backend`, so that an outage
+# of the bank never blocks other work. It runs only when the code that reads it changes.
+name: exchange-rates
+
+on:
+  pull_request:
+    paths: &paths
+      - backend/exchange_rates/ecb.py
+      - backend/tests/test_exchange_rates.py
+      - .github/workflows/exchange-rates.yml
+  push:
+    branches: [main]
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: exchange-rates-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  source:
+    name: exchange rates (real service)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DJANGO_DEBUG: "1"
+      ECB_TESTS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            engine/pyproject.toml
+      - name: Install
+        run: pip install -e "engine[dev]" -e "backend[dev]"
+      - name: pytest (real service)
+        working-directory: backend
+        run: pytest -k real_service

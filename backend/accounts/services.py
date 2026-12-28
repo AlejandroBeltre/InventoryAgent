@@ -29,7 +29,9 @@ from django.core.exceptions import MultipleObjectsReturned, ObjectDoesNotExist
 from django.db import DatabaseError, IntegrityError, OperationalError, connection, transaction
 from django.db.models import Q
 from tenants.context import get_current_tenant, tenant_context
-from tenants.models import Currency, Tenant
+from tenants.models import Currency, RateCurrency, Tenant
+
+from engine.calendar_covariates import supported_countries
 
 from . import enrolment_links, locking, mfa, tokens
 from ._write_guard import service_writes
@@ -561,6 +563,74 @@ def set_tenant_chronos2(*, tenant_ref: str, enabled: bool) -> Tenant:
             payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
         )
     return found
+
+
+def set_tenant_country(*, tenant_ref: str, country_code: str) -> tuple[Tenant, str | None]:
+    """Entry point for the set_tenant_country management command (S4-02).
+
+    Chooses the country whose public holidays the tenant's forecasts may use, from the next run on.
+    Stored forecasts keep the values they were made with. One transaction, one audit event without
+    an actor (system action). Returns the tenant and its earlier country. Raises BootstrapRefused,
+    nothing written, otherwise.
+    """
+    if country_code not in supported_countries():
+        raise BootstrapRefused(
+            "country_unknown",
+            f"There is no holiday calendar for {country_code!r}. Give a two-letter code, as in DO",
+        )
+    found = _find_tenant(tenant_ref)
+    previous = found.country_code
+    if not found.is_active:
+        raise BootstrapRefused("tenant_inactive", f"Tenant {found.slug!r} is not active")
+    if previous == country_code:
+        raise BootstrapRefused("no_change", f"The country is already {country_code}")
+    before, after = {"country_code": previous}, {"country_code": country_code}
+    with transaction.atomic(), tenant_context(found):
+        # Only over the value that was read above, so of two runs at once the second does nothing.
+        unchanged = Tenant.objects.filter(pk=found.pk, is_active=True, country_code=previous)
+        if unchanged.update(country_code=country_code) != 1:
+            raise BootstrapRefused("conflict", "The tenant changed meanwhile. Nothing was written.")
+        record_event(
+            event_type="tenant.country_changed",
+            actor=None,
+            target=found,
+            payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
+        )
+    return found, previous
+
+
+def set_tenant_exchange_rate(*, tenant_ref: str, currency: str | None) -> tuple[Tenant, str | None]:
+    """Entry point for the set_tenant_exchange_rate management command (S4-03).
+
+    Chooses the exchange rate that the tenant's forecasts may use from the next run on, or none. One
+    transaction, one audit event without an actor (system action). Returns the tenant and its
+    earlier choice. Raises BootstrapRefused, nothing written, otherwise.
+    """
+    if currency is not None and currency not in RateCurrency.values:
+        raise BootstrapRefused(
+            "currency_unknown", f"{currency!r} is not one of {', '.join(RateCurrency.values)}"
+        )
+    found = _find_tenant(tenant_ref)
+    previous = found.exchange_rate_currency
+    if not found.is_active:
+        raise BootstrapRefused("tenant_inactive", f"Tenant {found.slug!r} is not active")
+    if previous == currency:
+        raise BootstrapRefused("no_change", f"The exchange rate is already {currency or 'none'}")
+    before, after = {"exchange_rate_currency": previous}, {"exchange_rate_currency": currency}
+    with transaction.atomic(), tenant_context(found):
+        # Only over the value that was read above, so of two runs at once the second does nothing.
+        unchanged = Tenant.objects.filter(
+            pk=found.pk, is_active=True, exchange_rate_currency=previous
+        )
+        if unchanged.update(exchange_rate_currency=currency) != 1:
+            raise BootstrapRefused("conflict", "The tenant changed meanwhile. Nothing was written.")
+        record_event(
+            event_type="tenant.exchange_rate_changed",
+            actor=None,
+            target=found,
+            payload={"before": before, "after": after, "changes": diff_snapshots(before, after)},
+        )
+    return found, previous
 
 
 # ---- MFA of a member: enrolment link and reset (S2-26) -------------------------------------------

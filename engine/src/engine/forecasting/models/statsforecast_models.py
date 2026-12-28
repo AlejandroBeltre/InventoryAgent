@@ -3,9 +3,9 @@
     naive, seasonal_naive, auto_ets, auto_arima      regular demand
     croston, adida, imapa, tsb                       intermittent demand (many weeks without sales)
 
-Covariates: only auto_arima takes them. The intermittent-demand models are covariate-free by
-design: they see the sizes of the demands and the time between them, nothing else. Passing
-covariates to any model but auto_arima raises UnsupportedCovariatesError.
+Covariates: only auto_arima takes them here, and `arima_011` in arima.py. The intermittent-demand
+models are covariate-free by design: they see the sizes of the demands and the time between them,
+nothing else. Passing covariates to a model that takes none raises UnsupportedCovariatesError.
 
 Stockout weeks (missing values)
 -------------------------------
@@ -128,7 +128,7 @@ def _interval_forecast(
 # --- regular demand --------------------------------------------------------------------------
 
 
-class _IntervalModel(_StatsForecastModel):
+class IntervalModel(_StatsForecastModel):
     """A model with its own intervals, fitted on the observed weeks."""
 
     @abstractmethod
@@ -151,7 +151,7 @@ class _IntervalModel(_StatsForecastModel):
 
 
 @registry.register
-class Naive(_IntervalModel):
+class Naive(IntervalModel):
     """The last observed week, with a range that grows every week (random walk)."""
 
     name = "naive"
@@ -162,7 +162,7 @@ class Naive(_IntervalModel):
 
 
 @registry.register
-class AutoETS(_IntervalModel):
+class AutoETS(IntervalModel):
     """Exponential smoothing, with the error and trend type chosen by AICc. No seasons."""
 
     name = "auto_ets"
@@ -173,7 +173,7 @@ class AutoETS(_IntervalModel):
 
 
 @registry.register
-class AutoARIMA(_IntervalModel):
+class AutoARIMA(IntervalModel):
     """ARIMA with the order chosen by AICc. No seasons.
 
     Takes covariates. One that has the same value in all observed weeks is left out, because its
