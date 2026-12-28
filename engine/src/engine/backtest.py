@@ -97,6 +97,12 @@ class BacktestConfig:
 
 DEFAULT_BACKTEST_CONFIG = BacktestConfig()
 
+# For models with yearly terms. The same number of origins, spread over a year, because a model that
+# is right in summer can be wrong in December. Each origin keeps the first full year before it (54
+# weeks is what `seasonal_naive` needs), so with two years of history a model learns from the first
+# year and is judged on the second.
+SEASONAL_BACKTEST_CONFIG = BacktestConfig(step_weeks=4, min_train_weeks=54)
+
 
 class BacktestStatus(StrEnum):
     OK = "OK"

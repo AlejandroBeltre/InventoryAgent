@@ -31,6 +31,11 @@ class ForecasterRegistry:
         self._load()
         return tuple(sorted(self._classes))
 
+    def seasonal_names(self) -> frozenset[str]:
+        """The models that only the SEASONAL tier may use."""
+        self._load()
+        return frozenset(name for name, cls in self._classes.items() if cls.seasonal)
+
     def create(self, name: str, **parameters: Parameter) -> Forecaster:
         """A model by name. Its constructor refuses parameters that it does not know."""
         self._load()

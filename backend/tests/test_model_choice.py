@@ -22,10 +22,12 @@ from tenants.forecasters import switched_on_models
 from tenants.models import Tenant
 
 from engine.backtest import BacktestStatus
-from engine.forecasting import Quantiles, registry
+from engine.forecasting import ForecastStatus, Quantiles, registry
 from engine.forecasting.models import chronos2
-from engine.selection import CANDIDATES, ChoiceReason, ModelChoice
+from engine.selection import CANDIDATES, SEASONAL_CANDIDATES, ChoiceReason, ModelChoice
+from engine.tiers import Tier, TierResult, TierStatus
 from tests.harness.world import World
+from tests.test_backtests import make_request
 from tests.test_forecast_runs import (
     CUTOFF,
     PRIVATE,
@@ -99,6 +101,53 @@ def test_the_choice_is_stored_with_its_error_and_the_backtest(world: World, tena
             losses["naive_baseline"],
         )
         assert reproduce(row).matches
+
+
+def test_seasonal_models_compete_only_from_two_years_of_history(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    make_item(tenant, "YOUNG")
+    # One week short of tier 3, exactly two years, and two years without news for 6 weeks.
+    make_calibrated(tenant, "ALMOST", weeks=103)
+    make_calibrated(tenant, "TWO YEARS", weeks=104)
+    make_calibrated(tenant, "STALE", weeks=106, silent=6)
+    asked: dict[str, set[str]] = {name: set() for name in SEASONAL_CANDIDATES}
+    for name in SEASONAL_CANDIDATES:
+        cls = type(registry.create(name))
+
+        def predict(self: Any, requests: Any, name: str = name, real: Any = cls._predict) -> Any:
+            asked[name] |= {r.series.key.item for r in requests}
+            return real(self, requests)
+
+        monkeypatch.setattr(cls, "_predict", predict)
+
+    run = start(world).json()
+    assert run["status"] == "succeeded"
+    rows = outcomes(world, run)
+    tiers = {sku: row["tier"] for sku, row in rows.items()}
+    assert tiers == {"YOUNG": 1, "ALMOST": 2, "TWO YEARS": 3, "STALE": 2}
+    with tenant_context(tenant):
+        top = Forecast.objects.get(item__sku="TWO YEARS")
+        assert asked == dict.fromkeys(SEASONAL_CANDIDATES, {str(top.item_id)})
+        for row in Forecast.objects.exclude(tier=1):
+            assert row.backtest is not None
+            stored = stored_backtest(row.backtest)
+            extra = SEASONAL_CANDIDATES if row.tier == 3 else ()
+            assert [m.name for m in stored.models] == ["naive_baseline", *CANDIDATES, *extra]
+            assert stored.config.step_weeks == (4 if row.tier == 3 else 2)
+
+
+def test_a_seasonal_forecast_below_tier_3_is_refused(tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        request = make_request(tenant, "OTHER", 104)
+    result = registry.create("seasonal_ets").forecast([request])[0]
+    assert result.status is ForecastStatus.OK
+    gate = TierResult(
+        request.series.key, request.series.as_of, Tier.CALIBRATED, TierStatus.OK, (), ()
+    )
+    with pytest.raises(ValueError, match="seasonal"):
+        ForecastOutcome(gate, request, result)
+    ForecastOutcome(replace(gate, tier=Tier.SEASONAL), request, result)
 
 
 def test_an_item_that_cannot_be_backtested_is_marked(world: World, tenant: Tenant) -> None:

@@ -53,12 +53,19 @@ def tenant(world: World) -> Tenant:
 
 
 def make_item(
-    tenant: Tenant, sku: str, *, weeks: int = 20, every: int = 1, lead_time: int | None = 7
+    tenant: Tenant,
+    sku: str,
+    *,
+    weeks: int = 20,
+    every: int = 1,
+    lead_time: int | None = 7,
+    silent: int = 0,
 ) -> Item:
+    """`silent` is how many weeks have passed since the last record."""
     with tenant_context(tenant):
         item: Item = Item.objects.create(sku=sku, name=sku, stock_unit="unit")
         at = {"item": item, "location": Location.objects.get(is_default=True)}
-        days = [MONDAY - timedelta(days=7 * back) for back in range(weeks, 0, -1)]
+        days = [MONDAY - timedelta(days=7 * back) for back in range(weeks + silent, silent, -1)]
         Sale.objects.bulk_create(
             Sale(date=day, quantity=3 + i % 4, **at) for i, day in enumerate(days) if i % every == 0
         )

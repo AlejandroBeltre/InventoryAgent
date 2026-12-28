@@ -11,6 +11,7 @@ import pytest
 from test_forecaster_contract import HISTORIES, MONDAY, series
 
 from engine.backtest import (
+    SEASONAL_BACKTEST_CONFIG,
     BacktestConfig,
     BacktestResult,
     BacktestStatus,
@@ -33,6 +34,7 @@ from engine.stockouts import Status
 STATSFORECAST = (
     "naive",
     "seasonal_naive",
+    "seasonal_ets",
     "auto_ets",
     "auto_arima",
     "croston",
@@ -213,6 +215,30 @@ def test_the_default_origins_of_a_year() -> None:
     assert len(result.origins) == 12
 
 
+@pytest.mark.parametrize(
+    ("weeks", "horizon", "cuts"),
+    [
+        (104, 4, range(56, 101, 4)),  # the shortest history of the top tier: a whole year
+        (156, 4, range(108, 153, 4)),
+        (104, 34, range(54, 71, 4)),  # the longest horizon for this history (see TierConfig)
+    ],
+)
+def test_the_seasonal_origins_cover_a_year(weeks: int, horizon: int, cuts: range) -> None:
+    model = Scripted(always(1, 2, 3))
+    request = ForecastRequest(series([3, 4] * (weeks // 2)), horizon)
+    (result,) = backtest([request], [model], config=SEASONAL_BACKTEST_CONFIG)
+    assert result.status is BacktestStatus.OK
+    assert [len(r.series.weeks) for r in model.asked] == list(cuts)
+
+
+def test_the_seasonal_models_can_forecast_every_seasonal_origin() -> None:
+    models = [registry.create(name) for name in sorted(registry.seasonal_names())]
+    (result,) = backtest(
+        [ForecastRequest(series([3, 4] * 52), 4)], models, config=SEASONAL_BACKTEST_CONFIG
+    )
+    assert {m.status for m in result.models} == {BacktestStatus.OK}
+
+
 def test_too_few_origins_give_no_numbers() -> None:
     model = Scripted(always(1, 2, 3))
     for values in ([3, 4] * 16, [], [5]):  # 32 weeks: origins after 26 and 28 only
@@ -315,7 +341,7 @@ def test_smoothing_beats_repeating_the_last_week_on_noise(
     # Around a constant mean the last week is a noisy guess, so an average has to win.
     for name in ("steady", "intermittent"):
         for m in on_archetypes[name].models:
-            if m.name not in ("naive_baseline", "naive", "seasonal_naive"):
+            if m.name not in ("naive_baseline", "naive", "seasonal_naive", "seasonal_ets"):
                 assert m.relative_pinball is not None and m.relative_pinball < 1, (name, m.name)
 
 

@@ -30,7 +30,7 @@ from engine.forecasting import (
     load_periods,
     load_request,
 )
-from engine.selection import ChoiceReason, ModelChoice
+from engine.selection import ChoiceReason, ModelChoice, allowed
 from engine.stockouts import SeriesKey
 from engine.tiers import TierResult
 
@@ -75,6 +75,8 @@ class ForecastOutcome:
             return
         if not gate.can_forecast:
             raise ValueError(f"{gate.key}: tier {gate.tier} allows no forecast")
+        if not allowed(gate.tier, result):
+            raise ValueError(f"{gate.key}: tier {gate.tier} allows no seasonal model")
         made_from = (request.series.key, request.series.as_of, request.levels)
         if made_from != (result.key, result.data_cutoff, result.levels) or made_from[:2] != (
             gate.key,

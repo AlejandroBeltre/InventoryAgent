@@ -2,9 +2,9 @@
 
 Pure Python, no Django. The calibration tier decides how a model is chosen:
 
-* CALIBRATED and SEASONAL: by backtest. Every model in `CANDIDATES` forecasts the same past weeks of
-  the item, next to the naive baseline, and the one with the lowest pinball loss is chosen. It has
-  to beat the baseline; otherwise the baseline itself makes the forecast.
+* CALIBRATED and SEASONAL: by backtest. Every model that `candidates` names forecasts the same past
+  weeks of the item, next to the naive baseline, and the one with the lowest pinball loss is chosen.
+  It has to beat the baseline; otherwise the baseline itself makes the forecast.
 * BASELINE: by rule, see `default_model`. There is too little history to compare models, so the
   forecast has low confidence.
 * A higher tier whose backtest is INSUFFICIENT_DATA (a long stockout leaves too few past dates to
@@ -23,8 +23,24 @@ The candidates
   others together (0.9 to 1.9 seconds per item), which for 5,000 items is more than a run may take.
   On 108 synthetic items it lowered the mean loss relative to the baseline by 0.01.
 * `naive` is not one because the baseline is the same method.
-* `seasonal_naive` is not one: no seasonal model may run below the SEASONAL tier.
 * The caller can add models, such as Chronos-2 for a client that has it switched on.
+
+The seasonal gate (FR-C5)
+-------------------------
+A model with yearly terms (`Forecaster.seasonal`) may forecast only an item of the SEASONAL tier,
+which has two years of history. `candidates` adds these models for that tier only, and
+`choose_model` refuses a backtest that has one for a lower tier. The gate follows the tier the item
+has now, so one that drops a tier because its data is stale loses them too. Without a backtest the
+default model has no yearly terms at any tier.
+
+The backtest of a SEASONAL item (`backtest_config`) takes its past dates from a whole year. At the
+older ones a seasonal model sees less than two years. That is the test itself: it learns one year
+and is judged on the next. The forecast that counts is made from the full history.
+
+On 280 synthetic items with two to three years of history, the mean loss relative to the baseline
+in the weeks after the history fell from 0.79 to 0.69. It fell most for items with a smooth
+yearly pattern, not for those with one peak of a few weeks, and stayed the same for items without a
+pattern. Real demand may differ.
 """
 
 from __future__ import annotations
@@ -33,12 +49,20 @@ from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 
-from engine.backtest import BASELINE_MODEL, BacktestResult, BacktestStatus
-from engine.forecasting import ForecastResult
+from engine.backtest import (
+    BASELINE_MODEL,
+    DEFAULT_BACKTEST_CONFIG,
+    SEASONAL_BACKTEST_CONFIG,
+    BacktestConfig,
+    BacktestResult,
+    BacktestStatus,
+)
+from engine.forecasting import ForecastResult, registry
 from engine.tiers import Tier
 from engine.weekly import WeeklySeries
 
 CANDIDATES = ("auto_ets", "croston", "adida", "imapa", "tsb")
+SEASONAL_CANDIDATES = ("seasonal_ets", "seasonal_naive")
 
 INTERMITTENT = "tsb"
 INTERMITTENT_MIN_WEEKS = 16  # the least that the model accepts; a test compares them
@@ -106,6 +130,27 @@ def chosen_by_backtest(tier: Tier) -> bool:
     return tier >= Tier.CALIBRATED
 
 
+def may_use(tier: Tier, model_name: str) -> bool:
+    """The seasonal gate: False for a model with yearly terms below the SEASONAL tier."""
+    return tier >= Tier.SEASONAL or model_name not in registry.seasonal_names()
+
+
+def allowed(tier: Tier, result: ForecastResult) -> bool:
+    """Whether an item of this tier may have a forecast from the model that made it."""
+    return may_use(tier, result.model)
+
+
+def candidates(tier: Tier) -> tuple[str, ...]:
+    """The models that the backtest of an item compares. None where the tier allows no choice."""
+    if not chosen_by_backtest(tier):
+        return ()
+    return CANDIDATES + SEASONAL_CANDIDATES if tier >= Tier.SEASONAL else CANDIDATES
+
+
+def backtest_config(tier: Tier) -> BacktestConfig:
+    return SEASONAL_BACKTEST_CONFIG if tier >= Tier.SEASONAL else DEFAULT_BACKTEST_CONFIG
+
+
 def choose_model(
     tier: Tier, series: WeeklySeries, backtest: BacktestResult | None = None
 ) -> ModelChoice:
@@ -117,6 +162,8 @@ def choose_model(
         return ModelChoice(default_model(tier, series), ChoiceReason.TIER_DEFAULT)
     if (backtest.key, backtest.data_cutoff) != (series.key, series.as_of):
         raise ValueError(f"{series.key}: the backtest is of {backtest.key}")
+    if refused := [m.name for m in backtest.models if not may_use(tier, m.name)]:
+        raise ValueError(f"{series.key}: tier {tier} may not use {refused}")
     if backtest.status is not BacktestStatus.OK:
         return ModelChoice(default_model(tier, series), ChoiceReason.BACKTEST_NOT_POSSIBLE)
 
