@@ -50,6 +50,7 @@ class RunStatus(models.TextChoices):
 
 
 WORKING = (RunStatus.QUEUED, RunStatus.RUNNING)
+COMPLETED = (RunStatus.SUCCEEDED, RunStatus.PARTIAL)  # every item of the run has its outcome
 
 
 class RunError(models.TextChoices):

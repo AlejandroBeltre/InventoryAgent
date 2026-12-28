@@ -783,3 +783,106 @@ msgstr "El pronóstico de este artículo falló con un error."
 
 msgid "A forecast run is already in progress. Wait until it ends."
 msgstr "Ya hay un cálculo de pronósticos en curso. Espera a que termine."
+
+# S4-10: onboarding tier report
+msgid "Manual"
+msgstr "Manual"
+
+msgid "Baseline"
+msgstr "Base"
+
+msgid "Calibrated"
+msgstr "Calibrado"
+
+msgid "Seasonal"
+msgstr "Estacional"
+
+msgid "Insufficient data"
+msgstr "Datos insuficientes"
+
+msgid "Stale data"
+msgstr "Datos desactualizados"
+
+msgid "Contradicting stock records"
+msgstr "Registros de existencias contradictorios"
+
+msgid "OK"
+msgstr "Correcto"
+
+msgid "Supplier lead time"
+msgstr "Plazo de entrega del proveedor"
+
+msgid "Sales history without stockout weeks"
+msgstr "Historial de ventas sin semanas de quiebre de stock"
+
+msgid "Weeks with sales"
+msgstr "Semanas con ventas"
+
+msgid "Longer sales history"
+msgstr "Historial de ventas más largo"
+
+msgid "Weeks with known stock"
+msgstr "Semanas con existencias conocidas"
+
+msgid "Purchase history"
+msgstr "Historial de compras"
+
+msgid "Stock records without contradictions"
+msgstr "Registros de existencias sin contradicciones"
+
+msgid "Recent sales or stock records"
+msgstr "Ventas o registros de existencias recientes"
+
+msgid "Add an active supplier part with its lead time."
+msgstr "Agregue una parte del proveedor activa con su plazo de entrega."
+
+msgid "Sales history, not counting stockout weeks: %(have)s of %(required)s days."
+msgstr "Historial de ventas, sin contar las semanas de quiebre de stock: %(have)s de %(required)s días."
+
+msgid "Weeks with sales, not counting stockout weeks: %(have)s of %(required)s."
+msgstr "Semanas con ventas, sin contar las semanas de quiebre de stock: %(have)s de %(required)s."
+
+msgid "Weeks from the first sale to the latest sale or stock record: %(have)s of %(required)s."
+msgstr "Semanas desde la primera venta hasta la última venta o registro de existencias: %(have)s de %(required)s."
+
+msgid "Weeks with known stock, from stock counts: %(have)s of %(required)s."
+msgstr "Semanas con existencias conocidas por recuentos: %(have)s de %(required)s."
+
+msgid "Days since the oldest order that has been received: %(have)s of %(required)s."
+msgstr "Días desde el pedido recibido más antiguo: %(have)s de %(required)s."
+
+msgid "Correct the stock records that contradict each other."
+msgstr "Corrija los registros de existencias que se contradicen."
+
+msgid "Add recent sales or stock records. The latest ones are too old."
+msgstr "Agregue ventas o registros de existencias recientes. Los últimos son demasiado antiguos."
+
+msgid "This forecast run has no report, because it did not complete."
+msgstr "Este cálculo de pronósticos no tiene informe porque no se completó."
+
+msgid "Tier"
+msgstr "Nivel"
+
+msgid "Tier name"
+msgstr "Nombre del nivel"
+
+msgid "Data status"
+msgstr "Estado de los datos"
+
+msgid "Moved down from tier"
+msgstr "Bajó desde el nivel"
+
+msgid "Last sale or stock record"
+msgstr "Última venta o registro de existencias"
+
+msgid "What would raise the tier"
+msgstr "Qué subiría el nivel"
+
+msgid "Not in this forecast run"
+msgstr "No está en este cálculo de pronósticos"
+
+msgid "Run the forecast again."
+msgstr "Ejecute de nuevo el cálculo de pronósticos."
+
+msgid "Nothing. This is the highest tier."
+msgstr "Nada. Es el nivel más alto."

@@ -811,6 +811,7 @@ _RUN_ONLY = (
     "Starting a run takes no body and changes nothing by itself: a worker does. The own-tenant "
     "start and its tenant checks are in tests/test_forecast_runs.py."
 )
+_REPORT_ONLY = "A report of what the run stored: only GET is routed."
 
 
 def _seed_run(tenant: Tenant) -> ForecastRun:
@@ -890,6 +891,30 @@ REGISTRY.register(
         no_foreign_keys_reason="Read only: no request body names the item of a forecast.",
         page_size_param="page_size",
         max_page_size=100,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="forecasts:forecastrun-tier-report",
+        kind="detail",
+        model=ForecastRun,
+        seed=_seed_run,
+        marker=lambda o: o.data_cutoff.isoformat(),
+        writable=False,
+        read_only_reason=_REPORT_ONLY,
+    )
+)
+REGISTRY.register(
+    Endpoint(
+        url_name="forecasts:forecastrun-tier-report-csv",
+        kind="detail",
+        model=Forecast,
+        seed=_seed_forecast,
+        marker=lambda o: o.item.sku,
+        url_kwargs=lambda o: {"pk": o.run_id},
+        writable=False,
+        read_only_reason=_REPORT_ONLY,
+        no_foreign_keys_reason="Read only: no request body names the item of a forecast.",
     )
 )
 REGISTRY.register(

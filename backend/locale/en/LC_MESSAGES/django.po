@@ -783,3 +783,106 @@ msgstr "The forecast of this item failed with an error."
 
 msgid "A forecast run is already in progress. Wait until it ends."
 msgstr "A forecast run is already in progress. Wait until it ends."
+
+# S4-10: onboarding tier report
+msgid "Manual"
+msgstr "Manual"
+
+msgid "Baseline"
+msgstr "Baseline"
+
+msgid "Calibrated"
+msgstr "Calibrated"
+
+msgid "Seasonal"
+msgstr "Seasonal"
+
+msgid "Insufficient data"
+msgstr "Insufficient data"
+
+msgid "Stale data"
+msgstr "Stale data"
+
+msgid "Contradicting stock records"
+msgstr "Contradicting stock records"
+
+msgid "OK"
+msgstr "OK"
+
+msgid "Supplier lead time"
+msgstr "Supplier lead time"
+
+msgid "Sales history without stockout weeks"
+msgstr "Sales history without stockout weeks"
+
+msgid "Weeks with sales"
+msgstr "Weeks with sales"
+
+msgid "Longer sales history"
+msgstr "Longer sales history"
+
+msgid "Weeks with known stock"
+msgstr "Weeks with known stock"
+
+msgid "Purchase history"
+msgstr "Purchase history"
+
+msgid "Stock records without contradictions"
+msgstr "Stock records without contradictions"
+
+msgid "Recent sales or stock records"
+msgstr "Recent sales or stock records"
+
+msgid "Add an active supplier part with its lead time."
+msgstr "Add an active supplier part with its lead time."
+
+msgid "Sales history, not counting stockout weeks: %(have)s of %(required)s days."
+msgstr "Sales history, not counting stockout weeks: %(have)s of %(required)s days."
+
+msgid "Weeks with sales, not counting stockout weeks: %(have)s of %(required)s."
+msgstr "Weeks with sales, not counting stockout weeks: %(have)s of %(required)s."
+
+msgid "Weeks from the first sale to the latest sale or stock record: %(have)s of %(required)s."
+msgstr "Weeks from the first sale to the latest sale or stock record: %(have)s of %(required)s."
+
+msgid "Weeks with known stock, from stock counts: %(have)s of %(required)s."
+msgstr "Weeks with known stock, from stock counts: %(have)s of %(required)s."
+
+msgid "Days since the oldest order that has been received: %(have)s of %(required)s."
+msgstr "Days since the oldest order that has been received: %(have)s of %(required)s."
+
+msgid "Correct the stock records that contradict each other."
+msgstr "Correct the stock records that contradict each other."
+
+msgid "Add recent sales or stock records. The latest ones are too old."
+msgstr "Add recent sales or stock records. The latest ones are too old."
+
+msgid "This forecast run has no report, because it did not complete."
+msgstr "This forecast run has no report, because it did not complete."
+
+msgid "Tier"
+msgstr "Tier"
+
+msgid "Tier name"
+msgstr "Tier name"
+
+msgid "Data status"
+msgstr "Data status"
+
+msgid "Moved down from tier"
+msgstr "Moved down from tier"
+
+msgid "Last sale or stock record"
+msgstr "Last sale or stock record"
+
+msgid "What would raise the tier"
+msgstr "What would raise the tier"
+
+msgid "Not in this forecast run"
+msgstr "Not in this forecast run"
+
+msgid "Run the forecast again."
+msgstr "Run the forecast again."
+
+msgid "Nothing. This is the highest tier."
+msgstr "Nothing. This is the highest tier."
