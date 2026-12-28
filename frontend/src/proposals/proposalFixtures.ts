@@ -41,6 +41,7 @@ export const DETAIL: ProposalDetail = {
   placement: null,
   mark_ordered_refusal: "proposal_not_approved",
   pdf_refusal: "proposal_not_approved",
+  recent_cancellations: [],
   rejection: null,
   approve_refusal: null,
   reject_refusal: null,

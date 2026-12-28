@@ -5190,8 +5190,7 @@ components:
       type: object
       properties:
         cancelled_by:
-          type: integer
-          description: Id of the person.
+          $ref: '#/components/schemas/Person'
         cancelled_at:
           type: string
           format: date-time
@@ -8684,6 +8683,15 @@ components:
           oneOf:
           - $ref: '#/components/schemas/PdfRefusalEnum'
           - $ref: '#/components/schemas/NullEnum'
+        recent_cancellations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RecentCancellation'
+          readOnly: true
+          description: Its items that were in an order somebody cancelled after its
+            approval, at most 30 days before this proposal was made, or since. That
+            order may still arrive. Newest first. Empty once the proposal does not
+            wait for a decision.
       required:
       - approval
       - approve_refusal
@@ -8703,6 +8711,7 @@ components:
       - medium_risk_checks
       - pdf_refusal
       - placement
+      - recent_cancellations
       - reject_refusal
       - rejection
       - replaced_by_run
@@ -8983,6 +8992,46 @@ components:
         * `found` - Found
         * `correction` - Correction
         * `other` - Other
+    RecentCancellation:
+      type: object
+      description: An item of a proposal that was in an order somebody cancelled not
+        long ago.
+      properties:
+        item:
+          type: integer
+          description: Id of the item, as on the line.
+        proposal:
+          type: integer
+          description: Id of the cancelled one.
+        quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          description: In the cancelled order.
+        stock_unit:
+          type: string
+          description: The unit of that quantity.
+        cancelled_from:
+          allOf:
+          - $ref: '#/components/schemas/ApprovedStateEnum'
+          description: |-
+            ordered when the order had been placed.
+
+            * `approved` - approved
+            * `ordered` - ordered
+        cancelled_at:
+          type: string
+          format: date-time
+        reason:
+          type: string
+      required:
+      - cancelled_at
+      - cancelled_from
+      - item
+      - proposal
+      - quantity
+      - reason
+      - stock_unit
     RejectRequest:
       type: object
       properties:
