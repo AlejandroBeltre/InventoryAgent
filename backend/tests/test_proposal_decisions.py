@@ -336,6 +336,19 @@ def test_a_proof_that_ends_during_the_wait_does_not_count(
     assert undecided(order)
 
 
+def test_a_proof_that_ends_during_the_wait_for_the_items_does_not_count(
+    world: World, order: Proposal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approver = world.a.users["approver"]
+
+    def wait(*_args: Any) -> None:
+        MfaCredential.objects.filter(user=approver).delete()
+
+    monkeypatch.setattr(decisions, "lock_active_rows", wait)
+    assert answer(decide("approve", order, approver)) == (403, "step_up_required")
+    assert undecided(order)
+
+
 @BOTH
 def test_a_wait_that_is_too_long_has_its_own_answer(
     world: World, order: Proposal, verb: str, monkeypatch: pytest.MonkeyPatch

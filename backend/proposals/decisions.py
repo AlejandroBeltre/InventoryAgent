@@ -131,6 +131,7 @@ def approve_proposal(
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
         _lock_references(proposal)
+        check_mfa()  # again: that may have waited too
         risk_changed = proposal.revision != seen_revision or recheck_proposal(proposal, actor)
         if not risk_changed:
             severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
@@ -202,7 +203,7 @@ def _lock_proposal(
     seen_hash: str,
 ) -> Proposal:
     proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
-    check_mfa()  # after the last wait
+    check_mfa()  # after the wait for the locks
     if reason_against := refusal(proposal, actor.pk, actions):
         raise Refused(reason_against)
     if seen_hash != content_hash(proposal_id):
