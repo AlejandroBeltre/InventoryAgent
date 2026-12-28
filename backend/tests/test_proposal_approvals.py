@@ -218,6 +218,8 @@ def test_the_state_cannot_become_approved_without_an_approval(
                 approved_by=approver,
                 approved_at=timezone.now(),
                 reason="x",
+                revision=1,
+                risk_severity="MEDIUM",
             )
             change_state(order.pk, State.APPROVED, actor=approver)
         # Nor again with one that was voided.

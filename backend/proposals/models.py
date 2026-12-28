@@ -476,7 +476,9 @@ class Approval(OrderRecord):
 class Rejection(OrderRecord):
     """Who rejected a proposal, when and why (FR-F2). It never changes: rejected is final.
 
-    A trigger refuses an approval and a rejection by the creator or an editor of the proposal.
+    A trigger refuses an approval and a rejection by the creator or an editor of the proposal. At
+    the end of every transaction another one checks that a proposal is rejected exactly while it has
+    this record.
     """
 
     proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="rejections")

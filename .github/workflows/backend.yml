@@ -110,6 +110,42 @@ jobs:
           APP_URL: postgres://inventory_app:inventory_app@localhost:5432/inventory
         run: bash .github/scripts/check-client-tables-no-delete.sh
 
+  # NFR-3, AC-2 (S5-10). A job of its own, so that it can be a required check and its failure has a
+  # name. The suite refuses to pass here on another database than PostgreSQL.
+  approval-integrity:
+    name: approval integrity (pytest)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: inventory
+          POSTGRES_PASSWORD: inventory
+          POSTGRES_DB: inventory
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U inventory -d inventory"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      DJANGO_DEBUG: "1"
+      DATABASE_URL: postgres://inventory:inventory@localhost:5432/inventory
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            engine/pyproject.toml
+      - name: Install
+        run: pip install -e "engine[dev]" -e "backend[dev]"
+      - name: Approval integrity suite
+        run: make test-approval
+
   engine:
     name: engine (mypy, pytest)
     runs-on: ubuntu-latest
