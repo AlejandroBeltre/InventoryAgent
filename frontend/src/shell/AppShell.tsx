@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
 
 import { useAuth } from "../auth/AuthContext";
-import { canManageUsers, TEAM_NAV, visibleNav, type NavItem } from "../auth/roles";
+import { canManageUsers, PROPOSALS_NAV, TEAM_NAV, visibleNav, type NavItem } from "../auth/roles";
 import { Icon } from "../components/Icon";
 import { LanguageSwitch } from "../components/LanguageSwitch";
 import { BrandMark } from "../components/Logo";
@@ -69,7 +69,13 @@ export function AppShell(): React.JSX.Element {
         <AccountMenu />
       </header>
       <nav className={navOpen ? "sidebar open" : "sidebar"} id="sidebar" aria-label={t("a11y.main_nav")}>
-        <h2>{t("nav.group_data")}</h2>
+        {items.length === 0 ? null : (
+          <>
+            <h2>{t("nav.group_orders")}</h2>
+            {navLink(PROPOSALS_NAV)}
+          </>
+        )}
+        <h2 className="navgroup">{t("nav.group_data")}</h2>
         {items.map(navLink)}
         {canManageUsers(state.user?.role ?? null) ? (
           <>

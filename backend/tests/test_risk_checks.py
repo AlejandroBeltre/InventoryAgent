@@ -157,6 +157,7 @@ def test_the_risk_of_a_proposal_does_not_change_its_other_sums(
     (proposal,) = get(world, "proposal")
     assert (proposal["line_count"], proposal["total"]) == (2, "120.00")
     assert risk_of(proposal) == ("MEDIUM", 0, 1)
+    assert proposal["unchecked_risk_checks"] == 1
 
 
 def test_a_check_without_its_data_says_so(world: World, tenant: Tenant) -> None:
@@ -171,6 +172,9 @@ def test_a_check_without_its_data_says_so(world: World, tenant: Tenant) -> None:
         "QUANTITY": ("NO_FORECAST", "MEDIUM"),
     }
     assert outcomes(world, kind="DUPLICATE")["DUPLICATE"]["status"] == "PASSED"
+    (proposal,) = get(world, "proposal")
+    assert risk_of(proposal) == ("MEDIUM", 0, 3)
+    assert proposal["unchecked_risk_checks"] == 3
 
 
 def test_which_purchases_are_the_price_history(world: World, tenant: Tenant) -> None:

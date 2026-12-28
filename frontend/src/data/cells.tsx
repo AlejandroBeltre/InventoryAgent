@@ -1,6 +1,7 @@
 import type React from "react";
 import { useTranslation } from "react-i18next";
 
+import type { CurrencyCode } from "../api/types";
 import { amountText, quantityText, totalText } from "../i18n/decimals";
 import { formatDate } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
@@ -23,8 +24,7 @@ export function QuantityCell({ value, unit, signed = false }: { value: string; u
 }
 
 /** "$152.50 DOP": the money sign, and the currency in small text beside it (owner decision Q8). */
-function Money({ text }: { text: string }): React.JSX.Element {
-  const currency = useCurrency();
+export function Money({ text, currency }: { text: string; currency: CurrencyCode | null }): React.JSX.Element {
   return (
     <span className="money">
       {text}
@@ -40,12 +40,14 @@ function Money({ text }: { text: string }): React.JSX.Element {
 
 export function AmountCell({ value }: { value: string }): React.JSX.Element {
   const { language } = useLanguage();
-  return <Money text={amountText(value, language, useCurrency())} />;
+  const currency = useCurrency();
+  return <Money text={amountText(value, language, currency)} currency={currency} />;
 }
 
 export function TotalCell({ quantity, unitCost }: { quantity: string; unitCost: string }): React.JSX.Element {
   const { language } = useLanguage();
-  return <Money text={totalText(quantity, unitCost, language, useCurrency())} />;
+  const currency = useCurrency();
+  return <Money text={totalText(quantity, unitCost, language, currency)} currency={currency} />;
 }
 
 export function DateCell({ value }: { value: string | null }): React.JSX.Element {

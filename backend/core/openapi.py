@@ -142,8 +142,15 @@ def _filter_schema(param: str, parse: Callable[[str, str], Any]) -> dict[str, An
     from catalog.units import ALL_CODES
     from forecasts.filters import parse_completed
     from history.filters import ChoiceParser, parse_date_param, parse_not_received
+    from proposals.filters import parse_ordered, parse_waiting
 
-    if parse in (parse_bool_param, parse_not_received, parse_completed):
+    if parse in (
+        parse_bool_param,
+        parse_not_received,
+        parse_completed,
+        parse_waiting,
+        parse_ordered,
+    ):
         return {"type": "boolean"}
     if parse is parse_unit_param:
         return {"type": "string", "enum": list(ALL_CODES)}

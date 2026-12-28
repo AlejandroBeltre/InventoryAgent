@@ -23,6 +23,8 @@ import { LoginPage } from "./pages/LoginPage";
 import { MfaSetupPage } from "./pages/MfaSetupPage";
 import { NoOrganisationPage } from "./pages/NoOrganisationPage";
 import { ResetPasswordPage } from "./pages/ResetPasswordPage";
+import { ProposalPage } from "./proposals/ProposalPage";
+import { ProposalsPage } from "./proposals/ProposalsPage";
 import { TeamPage } from "./team/TeamPage";
 import { ToastProvider } from "./components/Toast";
 import { MFA_SETUP_PATH } from "./mfa/linkToken";
@@ -147,6 +149,8 @@ export function AppRoutes(): React.JSX.Element {
         </Route>
         <Route element={<RequireTenant />}>
           <Route index element={<Navigate to="/items" replace />} />
+          <Route path="/proposals" element={<ProposalsPage />} />
+          <Route path="/proposals/:id" element={<ProposalPage />} />
           <Route path="/items" element={<ItemsPage />} />
           <Route path="/items/new" element={<NewItemPage />} />
           <Route path="/items/:id" element={<ItemPage />} />

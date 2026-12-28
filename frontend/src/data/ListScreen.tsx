@@ -55,7 +55,10 @@ interface ListScreenProps<Row extends { id: number }, Ordering> {
     /** Left out for a list without a toolbar. */
     searchPlaceholder?: ParseKeys;
     emptyTitle: ParseKeys;
-    emptyBody: ParseKeys;
+    /** Left out when the title says it all. */
+    emptyBody?: ParseKeys;
+    /** For those who cannot edit. By default it tells them to ask someone who can. */
+    emptyReadOnly?: ParseKeys;
   };
   columns: Column<Row>[];
   rowName: (row: Row) => string;
@@ -285,7 +288,7 @@ export function ListScreen<Row extends { id: number }, Ordering>(props: ListScre
       {isEmpty ? (
         <div className="empty">
           <h2>{t(copy.emptyTitle)}</h2>
-          <p>{t(canEdit ? copy.emptyBody : "common.empty_read_only")}</p>
+          {copy.emptyBody === undefined ? null : <p>{t(canEdit ? copy.emptyBody : (copy.emptyReadOnly ?? "common.empty_read_only"))}</p>}
           {createButton === null ? null : (
             <div className="actions">
               {createButton}
