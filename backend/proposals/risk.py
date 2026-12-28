@@ -1,7 +1,8 @@
 """The risk checks of the proposals (FR-E1): reads their facts, runs `engine.risk`, stores all.
 
 `check_proposals` runs in the transaction that makes the proposals, so none exists without its
-checks. The rules and their limits are in `engine.risk`; this module only decides what they see:
+checks, and `check_edited_proposal` in the one that edits a proposal. The rules and their limits are
+in `engine.risk`; this module only decides what they see:
 
 * prices     purchases of the item, from any supplier, in the last `price_history_days`. Free ones
              are left out: they say nothing about the price.
@@ -44,6 +45,7 @@ from django.db.models import (
 )
 from django.db.models.functions import Coalesce
 from django.db.models.lookups import Exact
+from django.utils import timezone
 from forecasts.batches import log_failure
 from history.models import Purchase
 
@@ -95,10 +97,11 @@ def with_risk(proposals: Any) -> Any:
         per_proposal = rows.order_by().values("proposal").annotate(n=Count("pk")).values("n")
         return Coalesce(Subquery(per_proposal), 0)
 
-    checks = RiskCheck.objects.filter(proposal=OuterRef("pk"))
+    checks = RiskCheck.objects.filter(proposal=OuterRef("pk"), revision=OuterRef("revision"))
     of_lines = checks.filter(kind__in=LINE_RISK_KINDS, line__proposal=OuterRef("pk"))
-    lines = ProposalLine.objects.filter(proposal=OuterRef("pk"))
-    # The database allows each kind once for an order and once for a line, so counting is enough.
+    lines = ProposalLine.objects.filter(proposal=OuterRef("pk"), removed_at__isnull=True)
+    # The database allows each kind once for an order and once for a line, in each revision, so
+    # counting is enough.
     return proposals.annotate(
         high_risk_checks=count(checks.filter(severity=RiskSeverity.HIGH.value)),
         medium_risk_checks=count(checks.filter(severity=RiskSeverity.MEDIUM.value)),
@@ -119,19 +122,27 @@ def risk_severity(proposal: Any) -> RiskSeverity | None:
 
 def check_proposals(run: ProposalRun, user: Any) -> None:
     """Run and store every check of every proposal of this run. Call it once, in a transaction."""
-    proposals = list(Proposal.objects.filter(run=run).order_by("pk"))
-    suppliers = _supplier_purchases({p.supplier_id for p in proposals}, run.as_of)
-    any_purchases = bool(suppliers) or Purchase.objects.filter(ordered_date__lte=run.as_of).exists()
+    _run_checks(list(Proposal.objects.filter(run=run).order_by("pk")), run.pk, run.as_of, user)
+
+
+def check_edited_proposal(proposal: Proposal, user: Any) -> None:
+    """Check its new revision, with the purchases known today. For edits.py, in its transaction."""
+    _run_checks([proposal], proposal.run_id, timezone.now().date(), user)
+
+
+def _run_checks(proposals: Sequence[Proposal], run_id: int, as_of: date, user: Any) -> None:
+    suppliers = _supplier_purchases({p.supplier_id for p in proposals}, as_of)
+    any_purchases = bool(suppliers) or Purchase.objects.filter(ordered_date__lte=as_of).exists()
     outcomes: Counter[str] = Counter()
     for proposal in proposals:
         checks = [_supplier_check(proposal, suppliers, any_purchases)]
-        checks += _line_checks(proposal, run.as_of)
+        checks += _line_checks(proposal, as_of)
         _save(proposal, checks, user)
         outcomes.update(check.status for check in checks)
     if outcomes[RiskStatus.FAILED]:
         raise_alert(
             Code.RISK_CHECK_FAILED,
-            run=run.pk,
+            run=run_id,
             failed=outcomes[RiskStatus.FAILED],
             total=outcomes.total(),
         )
@@ -151,7 +162,9 @@ def _supplier_check(
 
 def _line_checks(proposal: Proposal, as_of: date) -> Iterator[RiskCheck]:
     lines = list(
-        ProposalLine.objects.filter(proposal=proposal).select_related("plan").order_by("pk")
+        ProposalLine.objects.filter(proposal=proposal, removed_at__isnull=True)
+        .select_related("plan")
+        .order_by("pk")
     )
     for start in range(0, len(lines), BATCH):
         batch = lines[start : start + BATCH]
@@ -202,6 +215,7 @@ def _check(
     return RiskCheck(
         proposal=proposal,
         line=line,
+        revision=proposal.revision,
         kind=finding.kind.value,
         status=finding.status.value,
         severity=finding.severity and finding.severity.value,
@@ -248,7 +262,9 @@ def _item_facts(
     ):
         facts[item_id].orders.append((supplier_id, day, quantity, False))
     lines = (
-        ProposalLine.objects.filter(item_id__in=item_ids, proposal__state__in=WITH_APPROVAL)
+        ProposalLine.objects.filter(
+            item_id__in=item_ids, proposal__state__in=WITH_APPROVAL, removed_at__isnull=True
+        )
         .filter(Q(proposal__state=State.APPROVED) | Q(proposal__approved_at__date__gt=after))
         .exclude(proposal=proposal)
         .select_related("proposal")
@@ -275,6 +291,7 @@ def _save(proposal: Proposal, checks: Sequence[RiskCheck], user: Any) -> None:
             target=proposal,
             payload={
                 "count": len(saved),
+                "revision": proposal.revision,
                 "rules_version": RULES_VERSION,
                 "severities": dict(Counter(check.severity or "none" for check in saved)),
                 "reasons": dict(Counter(check.reason for check in saved)),

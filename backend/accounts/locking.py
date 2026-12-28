@@ -63,6 +63,9 @@ proposed and approved proposals (S5-01, `proposals.states.lock_proposed`, in pk 
 supplier parts, the ordered items and the suppliers as a bulk load does, and only then insert.
 `proposals.states.change_state` locks one proposal row, FOR NO KEY UPDATE, and then inserts its
 audit event. A caller that needs a user, membership or tenant row locks it before the proposal.
+`proposals.approvals.approve` and `proposals.edits.edit_proposal` (S5-02) lock the same row first.
+An edit of the supplier then takes the supplier parts, items and supplier in the usual order.
+A write of a line takes FOR SHARE on its proposal in a trigger, so it waits for an approval.
 
 SUPPORT DELETION (S2-22, `support.services`) takes plain FOR UPDATE on catalog and history rows,
 of ONE model and in id order: it has to exclude the FOR KEY SHARE of a racing child insert. While

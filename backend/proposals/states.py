@@ -12,9 +12,12 @@ Rejected, expired, cancelled and ordered are final. `change_state` refuses every
 IllegalTransition, and records an audit event with every change. The model refuses to write `state`
 in any other way, and a database trigger refuses the same pairs again, whoever writes.
 
+Approving needs an Approval of the contents as they are now, and marking as ordered needs it to
+match still (FR-F3). Leaving `approved` in any other way marks that approval void.
+
 `change_state` knows which moves exist, not who may make them. The rules of an approval (another
-person, fresh MFA, the hash of the contents) belong to its caller, so nothing may pass APPROVED
-here except the approve endpoint. tests/test_proposal_states.py lists every caller.
+person, fresh MFA) belong to the approve endpoint, so nothing may pass APPROVED here except
+approvals.py. tests/test_proposal_states.py lists every caller.
 """
 
 from __future__ import annotations
@@ -26,7 +29,8 @@ from audit.services import record_event
 from django.db import transaction
 from django.utils import timezone
 
-from .models import Proposal, State
+from .contents import content_hash
+from .models import WITH_APPROVAL, Approval, Proposal, ProposalRun, State
 
 TRANSITIONS: Mapping[State, frozenset[State]] = {
     State.PROPOSED: frozenset({State.APPROVED, State.REJECTED, State.EXPIRED, State.CANCELLED}),
@@ -57,15 +61,25 @@ class IllegalTransition(Exception):
         self.wanted = wanted
 
 
+class ApprovalMismatch(Exception):
+    """The proposal has no valid approval, or its contents are not the ones that were approved."""
+
+
 def change_state(
-    proposal_id: int, to: State, *, actor: Any, details: Mapping[str, Any] | None = None
+    proposal_id: int,
+    to: State,
+    *,
+    actor: Any,
+    details: Mapping[str, Any] | None = None,
+    replaced_by: ProposalRun | None = None,
 ) -> Proposal:
     """Move a proposal of the current tenant to `to` and audit it, in one transaction.
 
     The state is read under a row lock, so of two changes at once the second sees the first.
     `actor` is None only for an expiry, which no person decides. `details` go in the audit event;
-    to cancel an approved proposal they need a `reason`.
-    Raises IllegalTransition, or Proposal.DoesNotExist.
+    to cancel an approved proposal they need a `reason`. `replaced_by` is the generation that
+    cancels it.
+    Raises IllegalTransition, ApprovalMismatch, or Proposal.DoesNotExist.
     """
     to = State(to)
     if actor is None and to is not State.EXPIRED:
@@ -78,17 +92,37 @@ def change_state(
         if current is State.APPROVED and to is State.CANCELLED:
             if not str((details or {}).get("reason") or "").strip():
                 raise ValueError("cancelling an approved proposal needs a reason")
-        if to is State.APPROVED:
-            proposal.approved_at = timezone.now()
-        elif to is not State.ORDERED:
+        event = dict(details or {})
+        now = timezone.now()
+        approval = Approval.objects.filter(proposal=proposal, voided_at__isnull=True).first()
+        if approval is not None:
+            event["approval"] = approval.pk
+        if to in WITH_APPROVAL:
+            if approval is None or approval.content_hash != content_hash(proposal_id):
+                raise ApprovalMismatch(f"proposal {proposal_id} has no approval of its contents")
+            event["content_hash"] = approval.content_hash
+            proposal.approved_at = approval.approved_at
+        else:
+            if approval is not None:
+                Approval.objects.checked_write(approval.pk, voided_at=now, voided_by=actor)
             proposal.approved_at = None
+        if replaced_by is not None:
+            event["replaced_by_run"] = replaced_by.pk
         proposal.state = to
-        Proposal.objects.write_state(proposal_id, to, proposal.approved_at)
+        proposal.state_changed_at = now
+        proposal.replaced_by = replaced_by
+        Proposal.objects.checked_write(
+            proposal_id,
+            state=to,
+            approved_at=proposal.approved_at,
+            state_changed_at=now,
+            replaced_by=replaced_by,
+        )
         record_event(
             event_type=_EVENTS[to],
             actor=actor,
             target=proposal,
-            payload={**(details or {}), "from": current, "to": to},
+            payload={**event, "from": current, "to": to},
         )
     return proposal
 

@@ -2825,7 +2825,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Proposal'
+                $ref: '#/components/schemas/ProposalDetail'
           description: ''
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -3071,8 +3071,9 @@ paths:
   /api/risk-checks/:
     get:
       operationId: risk_checks_list
-      description: The outcome of every risk check. Filter by `proposal`. A flag is
-        one with a severity.
+      description: |-
+        The outcome of every risk check of the current contents. Filter by `proposal`. A flag is one
+        with a severity.
       parameters:
       - in: query
         name: kind
@@ -4622,6 +4623,41 @@ components:
         * `proposal_run_partial` - proposal_run_partial
         * `risk_check_failed` - risk_check_failed
         * `forecast_run_without_rates` - forecast_run_without_rates
+    Approval:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        approved_by:
+          $ref: '#/components/schemas/Person'
+        approved_at:
+          type: string
+          format: date-time
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        content_hash:
+          type: string
+          readOnly: true
+        voided_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: When it stopped to count. Null while it is valid.
+        voided_by:
+          allOf:
+          - $ref: '#/components/schemas/Person'
+          nullable: true
+      required:
+      - approved_at
+      - approved_by
+      - content_hash
+      - id
+      - reason
+      - voided_at
+      - voided_by
     BlankEnum:
       enum:
       - ''
@@ -7289,6 +7325,17 @@ components:
           maxLength: 200
         is_active:
           type: boolean
+    Person:
+      type: object
+      properties:
+        id:
+          type: integer
+        email:
+          type: string
+          format: email
+      required:
+      - email
+      - id
     PlanInputs:
       type: object
       description: What the plan was computed from. Quantities are in stock units.
@@ -7623,6 +7670,14 @@ components:
           type: string
           format: date-time
           readOnly: true
+        state_changed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null while its state never changed.
+        revision:
+          type: integer
+          description: 1, and one more with every edit.
       required:
       - created_at
       - currency_code
@@ -7630,10 +7685,118 @@ components:
       - id
       - line_count
       - medium_risk_checks
+      - revision
       - risk_checked
       - risk_severity
       - run
       - state
+      - state_changed_at
+      - supplier
+      - supplier_name
+      - total
+    ProposalDetail:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        run:
+          type: integer
+        supplier:
+          type: integer
+        supplier_name:
+          type: string
+        state:
+          $ref: '#/components/schemas/ProposalStateEnum'
+        currency_code:
+          nullable: true
+          description: |-
+            Null when the organisation had not chosen its currency.
+
+            * `DOP` - DOP
+            * `USD` - USD
+            * `EUR` - EUR
+          oneOf:
+          - $ref: '#/components/schemas/CurrencyCodeEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        line_count:
+          type: integer
+        total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,28}(?:\.\d{0,2})?$
+          description: The sum of the amounts of the lines.
+        risk_severity:
+          description: The highest severity of its risk checks, and HIGH when one
+            is missing. Null only when all of them passed.
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/RiskSeverityEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        risk_checked:
+          type: boolean
+          description: Whether it has every risk check.
+        high_risk_checks:
+          type: integer
+          description: Risk checks with the severity HIGH.
+        medium_risk_checks:
+          type: integer
+          description: With the severity MEDIUM.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        state_changed_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null while its state never changed.
+        revision:
+          type: integer
+          description: 1, and one more with every edit.
+        created_by:
+          $ref: '#/components/schemas/Person'
+        editors:
+          type: array
+          items:
+            $ref: '#/components/schemas/Person'
+          readOnly: true
+          description: Everyone who edited it. None of them may approve it.
+        replaced_by_run:
+          type: integer
+          nullable: true
+          description: The proposal run that cancelled it. Null when none did.
+        content_hash:
+          type: string
+          description: 'Of the contents of the order. A decision must name the hash
+            of what was shown: read the lines after it, or check that their proposal_revision
+            is its revision.'
+        approval:
+          allOf:
+          - $ref: '#/components/schemas/Approval'
+          nullable: true
+          readOnly: true
+          description: The latest approval, void or not. Null when nobody approved
+            it.
+      required:
+      - approval
+      - content_hash
+      - created_at
+      - created_by
+      - currency_code
+      - editors
+      - high_risk_checks
+      - id
+      - line_count
+      - medium_risk_checks
+      - replaced_by_run
+      - revision
+      - risk_checked
+      - risk_severity
+      - run
+      - state
+      - state_changed_at
       - supplier
       - supplier_name
       - total
@@ -7645,6 +7808,9 @@ components:
           readOnly: true
         proposal:
           type: integer
+        proposal_revision:
+          type: integer
+          description: The revision of the proposal that the line is from.
         item:
           type: integer
         item_sku:
@@ -7684,6 +7850,7 @@ components:
       - item_sku
       - plan
       - proposal
+      - proposal_revision
       - quantity
       - supplier_part
       - unit_cost
