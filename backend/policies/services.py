@@ -13,6 +13,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from catalog.models import Item
+from django.forms.models import model_to_dict
 from tenants.models import Currency
 
 from engine.min_max import MinMaxRule
@@ -108,7 +109,8 @@ def risk_thresholds(row: RiskSettings, currency_code: str | None) -> RiskThresho
     until somebody sets it. Raises ValueError for a medium limit above its high one: the API refuses
     it, but a later change of a default could bring one about.
     """
-    own = {name: getattr(row, name) for name in RISK_LIMITS if getattr(row, name) is not None}
+    limits = model_to_dict(row, fields=RISK_LIMITS)
+    own = {name: value for name, value in limits.items() if value is not None}
     if currency_code is not None:
         own.setdefault("split_amount", DEFAULT_SPLIT_AMOUNTS[currency_code])
     return RiskThresholds(**own)

@@ -1048,3 +1048,33 @@ msgstr "This check failed with an error. Check it by hand."
 
 msgid "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
 msgstr "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
+
+msgid "This supplier has no other order in the last %(days)s days and none that is still open."
+msgstr "This supplier has no other order in the last %(days)s days and none that is still open."
+
+msgid "Other recent or open orders to this supplier: %(other_orders)s. Together with this one they come to %(total)s, within the limit of %(limit)s for %(days)s days."
+msgstr "Other recent or open orders to this supplier: %(other_orders)s. Together with this one they come to %(total)s, within the limit of %(limit)s for %(days)s days."
+
+msgid "Possible split order: other recent or open orders to this supplier: %(other_orders)s. Together with this one of %(order_total)s they come to %(total)s, above the limit of %(limit)s for %(days)s days."
+msgstr "Possible split order: other recent or open orders to this supplier: %(other_orders)s. Together with this one of %(order_total)s they come to %(total)s, above the limit of %(limit)s for %(days)s days."
+
+msgid "It could not be checked whether this order was split: there is no limit for the orders to one supplier. Together they come to %(total)s. Set the limit or the currency of the organisation."
+msgstr "It could not be checked whether this order was split: there is no limit for the orders to one supplier. Together they come to %(total)s. Set the limit or the currency of the organisation."
+
+msgid "No budget cap is set for this order."
+msgstr "No budget cap is set for this order."
+
+msgid "This order is within the monthly budget (%(budgets)s). The amounts include the other orders that wait for a decision."
+msgstr "This order is within the monthly budget (%(budgets)s). The amounts include the other orders that wait for a decision."
+
+msgid "This order exceeds the monthly budget (%(budgets)s). The amounts include the other orders that wait for a decision."
+msgstr "This order exceeds the monthly budget (%(budgets)s). The amounts include the other orders that wait for a decision."
+
+msgid "whole organisation: %(total)s of %(cap)s"
+msgstr "whole organisation: %(total)s of %(cap)s"
+
+msgid "category %(category)s: %(total)s of %(cap)s"
+msgstr "category %(category)s: %(total)s of %(cap)s"
+
+msgid "The medium limit cannot be above the high limit."
+msgstr "The medium limit cannot be above the high limit."

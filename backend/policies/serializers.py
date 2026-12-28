@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, cast
 
 from catalog.models import Category
 from catalog.serializers import (
@@ -11,6 +11,7 @@ from catalog.serializers import (
     TenantRelatedField,
 )
 from django.db import models
+from django.forms.models import model_to_dict
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
@@ -189,14 +190,11 @@ class RiskSettingsSerializer(StrictFieldsSerializer):
 
     def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
         """A medium limit above the high one is refused, also when one of them is a default."""
+        own = {**model_to_dict(cast(RiskSettings, self.instance), fields=RISK_LIMITS), **attrs}
+        applied = asdict(DEFAULT_THRESHOLDS) | {
+            name: value for name, value in own.items() if value is not None
+        }
         for medium, high in RISK_LIMIT_PAIRS:
-            values = {
-                name: attrs.get(name, getattr(self.instance, name)) for name in (medium, high)
-            }
-            applied = {
-                name: getattr(DEFAULT_THRESHOLDS, name) if value is None else value
-                for name, value in values.items()
-            }
             if applied[medium] > applied[high]:
                 message = _("The medium limit cannot be above the high limit.")
                 raise serializers.ValidationError(

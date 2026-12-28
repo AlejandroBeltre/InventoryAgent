@@ -257,7 +257,9 @@ def test_split_order_without_a_limit_is_only_known_for_a_single_order() -> None:
     ],
 )
 def test_budget(budgets: list[tuple[str, str, str, str]], expected: Any) -> None:
-    finding = check_budget(date(2026, 1, 1), [Budget(D(a), D(b), D(c), D(d)) for a, b, c, d in budgets])
+    finding = check_budget(
+        date(2026, 1, 1), [Budget(D(a), D(b), D(c), D(d)) for a, b, c, d in budgets]
+    )
     assert outcome(finding) == expected
 
 

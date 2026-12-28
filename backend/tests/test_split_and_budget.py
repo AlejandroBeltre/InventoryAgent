@@ -6,6 +6,7 @@ the same supplier and as spending of the month, and about the settings."""
 from __future__ import annotations
 
 from collections import deque
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from importlib import import_module
@@ -22,6 +23,7 @@ from django.utils import timezone
 from history.models import Sale
 from policies.models import RISK_LIMITS, PolicySettings, RiskSettings
 from policies.services import DEFAULT_SPLIT_AMOUNTS, load_risk_thresholds
+from policies.views import RiskSettingsViewSet
 from proposals import risk
 from proposals.edits import LineEdit, edit_proposal
 from proposals.models import Proposal, ProposalLine, RiskCheck, State
@@ -31,6 +33,9 @@ from tenants.context import tenant_context
 from tenants.models import Currency, Tenant
 
 from engine.risk import DEFAULT_THRESHOLDS
+from tests.harness import scenarios
+from tests.harness.endpoints import REGISTRY
+from tests.harness.registry import Endpoint
 from tests.harness.world import World
 from tests.test_policies import call, code
 from tests.test_proposal_states import approve_now
@@ -590,3 +595,48 @@ def test_the_backfill_gives_each_tenant_its_row(world: World) -> None:
     for each in (world.a.tenant, world.b.tenant):
         with tenant_context(each):
             assert RiskSettings.objects.count() == 1
+
+
+# ---- the cross-tenant harness on a route with one row per tenant ---------------------------------
+
+
+def _differential(world: World, endpoint: Endpoint) -> None:
+    theirs = scenarios.seed(endpoint, world.b.tenant)
+    scenarios.assert_list_independent_of_victim(
+        endpoint,
+        World.client_for(world.a.users["admin"]),
+        world.b.tenant,
+        theirs,
+        reverse(LIST),
+        "meta",
+        victim_client=World.client_for(world.b.users["admin"]),
+        expect_ok=True,
+    )
+
+
+def _endpoint() -> Endpoint:
+    (endpoint,) = (e for e in REGISTRY.endpoints if e.url_name == LIST)
+    return endpoint
+
+
+def test_the_harness_sees_a_leak_of_the_only_row(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _differential(world, _endpoint())
+    listed = RiskSettingsViewSet.list
+
+    def leaking(self: Any, request: Any, *args: Any, **kwargs: Any) -> Any:
+        response = listed(self, request, *args, **kwargs)
+        rows = RiskSettings.objects.all_tenants()
+        response["X-Days"] = str(sum(row.split_days or 0 for row in rows))
+        return response
+
+    monkeypatch.setattr(RiskSettingsViewSet, "list", leaking)
+    with pytest.raises(AssertionError, match="differential leak"):
+        _differential(world, _endpoint())
+
+
+def test_the_harness_refuses_a_change_that_nobody_sees(world: World) -> None:
+    unseen = replace(_endpoint(), change_only_row=lambda row: None)
+    with pytest.raises(AssertionError, match="does not show what"):
+        _differential(world, unseen)
