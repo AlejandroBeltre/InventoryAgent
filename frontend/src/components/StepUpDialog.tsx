@@ -10,12 +10,19 @@ import { Dialog } from "./Dialog";
 import { TextField } from "./Field";
 import { useFailure } from "./useFailure";
 
+interface StepUpDialogProps {
+  onVerified: () => void;
+  onClose: () => void;
+  /** Instead of "Cancel", for an action that is a cancellation itself. */
+  closeLabel?: string;
+}
+
 /**
  * "Confirm it is you" (flows.md "Step-up dialog"), before a sensitive action or when the API
  * answers `step_up_required`. One field takes an app code or a recovery code. The server decides
  * whether the proof counts; `onVerified` only continues what the member asked for.
  */
-export function StepUpDialog({ onVerified, onClose }: { onVerified: () => void; onClose: () => void }): React.JSX.Element {
+export function StepUpDialog({ onVerified, onClose, closeLabel }: StepUpDialogProps): React.JSX.Element {
   const { t } = useTranslation();
   const [code, setCode] = useState("");
   const [fieldError, setFieldError] = useState<string[]>([]);
@@ -116,7 +123,7 @@ export function StepUpDialog({ onVerified, onClose }: { onVerified: () => void; 
             {t("stepup.submit")}
           </button>
           <button type="button" className="btn" onClick={close}>
-            {t("common.cancel")}
+            {closeLabel ?? t("common.cancel")}
           </button>
         </div>
       </form>

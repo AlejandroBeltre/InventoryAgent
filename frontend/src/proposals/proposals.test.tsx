@@ -6,10 +6,11 @@ import type { ProposalDetail, RiskCheck, Role } from "../api/types";
 import { api, button, open, page, queryOf } from "../data/dataTestKit";
 import { apiError, json, mfaStatus, type Handler } from "../test/fetchMock";
 import { copy, type Key } from "../test/render";
-import { APPROVER, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, OVER_BUDGET, PROPOSAL, PROPOSAL_RUN, RICE_LINE, UNPLANNED } from "./proposalFixtures";
+import { APPROVED, APPROVER, BUYER, cancelledFrom, CANCELLED_BEFORE, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, OVER_BUDGET, PROPOSAL, PROPOSAL_RUN, RICE_LINE, UNPLANNED } from "./proposalFixtures";
 
 const APPROVE = "POST /api/proposals/1042/approve/";
 const REJECT = "POST /api/proposals/1042/reject/";
+const CANCEL = "POST /api/proposals/1042/cancel/";
 const READ = "GET /api/proposals/1042/";
 const GENERATE = "POST /api/proposal-runs/";
 const NO_RUNS = { "GET /api/proposal-runs/": () => page([]) };
@@ -440,6 +441,147 @@ describe("approve and reject", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("This proposal no longer waits for a decision.");
     expect(await screen.findByText(text("proposal.approved_body"))).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Error code: proposal_not_waiting");
+  });
+});
+
+describe("cancel an approved or ordered order", () => {
+  const ordered: ProposalDetail = { ...APPROVED, state: "ordered" };
+  const submit = (): HTMLElement => within(dialog()).getByRole("button", { name: text("proposal.cancel") });
+
+  test.each([
+    ["approved", APPROVED, [], "warning"],
+    ["ordered", ordered, [text("proposal.cancel_ordered_title")], "info"],
+  ] as const)("%s: it says what that means, needs a reason and a code, and sends what was on the screen", async (state, shown, warnings, otherKind) => {
+    const { calls, count } = server("buyer", { [READ]: [() => json(200, shown), () => json(200, cancelledFrom(state, "Out of stock"))], [CANCEL]: [() => apiError(403, "step_up_required"), () => json(200, {})] });
+    const u = await open("/proposals/1042");
+    const opener = await screen.findByRole("button", { name: text("proposal.cancel") });
+    expect(within(await card()).getAllByRole("button")).toEqual([opener]);
+    await u.click(opener);
+    expect(reason()).toHaveFocus();
+    expect(within(dialog()).getByRole("button", { name: text("proposal.cancel_keep") })).toBeInTheDocument();
+    expect(within(dialog()).queryByRole("button", { name: text("common.cancel") })).toBeNull();
+    expect(within(dialog()).queryAllByRole("heading", { level: 3 }).map((each) => each.textContent)).toEqual(warnings);
+    expect(within(dialog()).getAllByRole("listitem").map((each) => each.textContent)).toEqual([text("proposal.cancel_final"), ...(state === "approved" ? [text("proposal.cancel_supplier")] : []), text("proposal.cancel_again")]);
+    expect(dialog()).toHaveAccessibleDescription(expect.stringContaining(text("proposal.cancel_final")));
+    await u.click(submit());
+    expect(dialog()).toHaveTextContent(text("val.required"));
+    expect(count(CANCEL)).toBe(0);
+
+    await u.type(reason(), " Out of stock ");
+    await u.click(submit());
+    await u.type(await screen.findByLabelText(new RegExp(`^${text("mfa.code")}`)), "123456");
+    expect(screen.queryByRole("button", { name: text("common.cancel") })).toBeNull();
+    await u.click(button("stepup.submit"));
+
+    const title = await screen.findByText(text("proposal.cancelled_person_title"));
+    const banner = title.closest(".banner") as HTMLElement;
+    expect(banner).toHaveTextContent(`${BUYER.email} cancelled this order on Dec 28, 2026.`);
+    expect(banner).toHaveTextContent(text(`proposal.cancelled_from.${state}`));
+    expect(banner).not.toHaveClass(`banner-${otherKind}`);
+    const region = await card();
+    expect(region).toHaveTextContent(`Cancelled by${BUYER.email}`);
+    expect(region).toHaveTextContent("Out of stock");
+    expect(region).not.toHaveTextContent("Approved by");
+    expect(within(region).queryByRole("button")).toBeNull();
+    expect(screen.getByText(text("proposal.cancelled_toast"))).toBeInTheDocument();
+    expect(document.getElementById("main")).toHaveFocus();
+    const sent = { reason: "Out of stock", content_hash: "v1:abc", state };
+    expect(bodies(calls, CANCEL)).toEqual([sent, sent]);
+  });
+
+  test("keeping the order sends nothing more, from the question or from the code, and keeps the text", async () => {
+    const { count } = server("admin", { [READ]: () => json(200, APPROVED), [CANCEL]: () => apiError(403, "step_up_required") });
+    const u = await open("/proposals/1042");
+    const opener = await screen.findByRole("button", { name: text("proposal.cancel") });
+    await u.click(opener);
+    await u.type(reason(), "Late");
+    await u.click(button("proposal.cancel_keep"));
+    expect(opener).toHaveFocus();
+    expect(count(CANCEL)).toBe(0);
+    await u.click(opener);
+    expect(reason()).toHaveValue("Late");
+    await u.click(submit());
+    await screen.findByLabelText(new RegExp(`^${text("mfa.code")}`));
+    await u.click(button("proposal.cancel_keep"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(count(CANCEL)).toBe(1);
+  });
+
+  test("placed meanwhile: nothing is cancelled until the person saw that and decides again", async () => {
+    const { calls, count } = server("buyer", { [READ]: [() => json(200, APPROVED), () => json(200, ordered)], [CANCEL]: [() => apiError(409, "proposal_changed"), () => apiError(409, "proposal_busy", "Try again in a moment.")] });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.cancel") }));
+    await u.type(reason(), "Late");
+    await u.click(submit());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(text("err.proposal_changed_cancel"));
+    expect(alert).toHaveTextContent("Error code: proposal_changed");
+    expect(alert).toHaveFocus();
+    expect([count(CANCEL), count(READ)]).toEqual([1, 1]);
+    await u.click(button("proposal.reload"));
+    expect(await screen.findByText(text("proposal.state.ordered"), { selector: ".badge" })).toBeInTheDocument();
+    await u.click(button("proposal.cancel"));
+    expect(reason()).toHaveValue("Late");
+    expect(dialog()).toHaveTextContent(text("proposal.cancel_ordered_body"));
+    await u.click(submit());
+    expect(await screen.findByText("Try again in a moment.")).toBeInTheDocument();
+    expect(bodies(calls, CANCEL).at(-1)).toEqual({ reason: "Late", content_hash: "v1:abc", state: "ordered" });
+    expect(count(READ)).toBe(2); // busy: the page stays, to try again
+  });
+
+  test("cancelled by a colleague meanwhile: the API's words, and the page shows who and why", async () => {
+    server("buyer", { [READ]: [() => json(200, APPROVED), () => json(200, cancelledFrom("approved", "Duplicate"))], [CANCEL]: () => apiError(409, "proposal_not_approved", "This order is not approved.") });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.cancel") }));
+    await u.type(reason(), "Late");
+    await u.click(submit());
+    expect(await screen.findByRole("alert")).toHaveTextContent("This order is not approved.");
+    expect(await screen.findByText("Duplicate")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: text("proposal.cancel") })).toBeNull();
+  });
+
+  test("another role gets no button", async () => {
+    server("approver", { [READ]: () => json(200, { ...APPROVED, cancel_refusal: "role" }) });
+    await open("/proposals/1042");
+    expect(within(await card()).queryByRole("button")).toBeNull();
+  });
+
+  test("offline it does nothing", async () => {
+    server("buyer", { [READ]: () => json(200, APPROVED) });
+    const u = await open("/proposals/1042");
+    const opener = await screen.findByRole("button", { name: text("proposal.cancel") });
+    act(() => {
+      setOnline(false);
+    });
+    expect(opener).toHaveAttribute("aria-disabled", "true");
+    await u.click(opener);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("an item that was in a cancelled order", () => {
+  const line = async (name: string): Promise<HTMLElement> => (await screen.findByRole("heading", { name })).closest("li") as HTMLElement;
+
+  test("its line says so to every role, in the unit of that order, and it is no risk flag", async () => {
+    server("viewer", { [READ]: detail({ recent_cancellations: [CANCELLED_BEFORE] }) });
+    await open("/proposals/1042");
+    const note = within(await line("Aceite de soya")).getByRole("note");
+    expect(note).toHaveTextContent("This item was in an order that was cancelled on Dec 22, 2026. Quantity: 23 boxes.");
+    expect(note).toHaveTextContent(text("proposal.recent_ordered"));
+    expect(note).toHaveTextContent("Reason: Late <b>again</b>"); // as written, never as markup
+    expect(within(note).getByRole("link", { name: "Proposal 1035" })).toHaveAttribute("href", "/proposals/1035");
+    expect(within(await line("Arroz selecto")).queryByRole("note")).toBeNull();
+    expect(await risks()).not.toHaveTextContent("Late");
+  });
+
+  test("several orders share one box, in the order of the API, and none is hidden", async () => {
+    server("approver", { [READ]: detail({ recent_cancellations: [{ ...CANCELLED_BEFORE, proposal: 1040, cancelled_from: "approved", reason: "Too many" }, CANCELLED_BEFORE] }) });
+    await open("/proposals/1042", "es");
+    const note = within(await line("Aceite de soya")).getByRole("note");
+    expect(note).toHaveTextContent("Este artículo estaba en 2 órdenes que se cancelaron hace poco.");
+    const entries = within(note).getAllByRole("listitem");
+    expect(entries.map((entry) => within(entry).getByRole("link").getAttribute("href"))).toEqual(["/proposals/1040", "/proposals/1035"]);
+    expect(entries.map((entry) => entry.textContent.includes(copy("es", "proposal.recent_ordered")))).toEqual([false, true]);
   });
 });
 

@@ -23,10 +23,12 @@ export function DecisionCard({ proposal, state, loading, onDecide }: DecisionCar
   const { t } = useTranslation();
   const { language } = useLanguage();
   const online = useOnline();
-  const { approve_refusal: approveRefusal, reject_refusal: rejectRefusal } = proposal;
+  const { approve_refusal: approveRefusal, reject_refusal: rejectRefusal, cancel_refusal: cancelRefusal } = proposal;
+  const offered: Verdict[] = [...(approveRefusal === null ? ["approve" as const] : []), ...(rejectRefusal === null ? ["reject" as const] : []), ...(cancelRefusal === null ? ["cancel" as const] : [])];
   const off = !online || loading;
   const button = (verdict: Verdict): React.JSX.Element => (
     <button
+      key={verdict}
       type="button"
       className={verdict === "approve" ? "btn btn-primary" : "btn"}
       aria-disabled={off ? true : undefined}
@@ -71,22 +73,19 @@ export function DecisionCard({ proposal, state, loading, onDecide }: DecisionCar
         <Taken proposal={proposal} />
       </dl>
       <Limits proposal={proposal} />
-      {approveRefusal !== null && rejectRefusal !== null ? null : (
-        <div className="actions">
-          {approveRefusal === null ? button("approve") : null}
-          {rejectRefusal === null ? button("reject") : null}
-        </div>
-      )}
+      {offered.length === 0 ? null : <div className="actions">{offered.map(button)}</div>}
     </section>
   );
 }
 
-/** Who decided, when and why. An approval that no longer counts is not a decision. */
-function Taken({ proposal: { rejection, approval } }: { proposal: ProposalDetail }): React.JSX.Element | null {
+/** Who decided last, when and why. An approval that no longer counts is not a decision. */
+function Taken({ proposal: { cancellation, rejection, approval } }: { proposal: ProposalDetail }): React.JSX.Element | null {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const taken =
-    rejection !== null
+    cancellation !== null
+      ? { by: "proposal.decided_by.cancelled" as const, person: cancellation.cancelled_by, at: cancellation.cancelled_at, reason: cancellation.reason, justification: "" }
+      : rejection !== null
       ? { by: "proposal.decided_by.rejected" as const, person: rejection.rejected_by, at: rejection.rejected_at, reason: rejection.reason, justification: "" }
       : approval !== null && approval.voided_at === null
         ? { by: "proposal.decided_by.approved" as const, person: approval.approved_by, at: approval.approved_at, reason: approval.reason, justification: approval.justification }

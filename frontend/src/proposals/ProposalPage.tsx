@@ -102,7 +102,7 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
       <div className="review">
         <div>
           <RiskChecks risk={risk} />
-          <ProposalLines lines={lines} flags={risk.flags} currency={proposal.currency_code} />
+          <ProposalLines lines={lines} flags={risk.flags} currency={proposal.currency_code} cancellations={proposal.recent_cancellations} />
         </div>
         <DecisionCard proposal={proposal} state={state} loading={loading} onDecide={decision.open} />
       </div>
@@ -111,11 +111,25 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
   );
 }
 
+/** Cancelled by a person. When it had been placed, the items may still arrive. */
+function CancelledBanner({ cancellation }: { cancellation: NonNullable<ProposalDetail["cancellation"]> }): React.JSX.Element {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const { cancelled_by: { email }, cancelled_at: at, cancelled_from: from } = cancellation;
+  const date = formatDay(at, language);
+  return (
+    <Banner kind={from === "ordered" ? "warning" : "info"} title={t("proposal.cancelled_person_title")}>
+      <p>{email === null ? t("proposal.cancelled_on_body", { date }) : t("proposal.cancelled_by_body", { user: email, date })}</p>
+      <p>{t(`proposal.cancelled_from.${from}`)}</p>
+    </Banner>
+  );
+}
+
 /** What became of it, or that an earlier approval stopped to count. */
 function StateBanner({ proposal, state }: { proposal: ProposalDetail; state: ProposalState }): React.JSX.Element | null {
   const { t } = useTranslation();
   const { language } = useLanguage();
-  const { approval, state_changed_at: changed, replaced_by_run: replacedBy, expires_at: expires } = proposal;
+  const { approval, cancellation, state_changed_at: changed, replaced_by_run: replacedBy, expires_at: expires } = proposal;
   const title = t(`proposal.state.${state}`);
   switch (state) {
     case "approved":
@@ -133,6 +147,9 @@ function StateBanner({ proposal, state }: { proposal: ProposalDetail; state: Pro
         </Banner>
       );
     case "cancelled":
+      if (cancellation !== null) {
+        return <CancelledBanner cancellation={cancellation} />;
+      }
       return (
         <Banner kind="info" title={title}>
           {replacedBy === null || changed === null ? null : <p>{t("proposal.cancelled_body", { date: formatDay(changed, language) })}</p>}
