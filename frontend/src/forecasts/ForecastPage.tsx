@@ -3,6 +3,7 @@ import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Link, useLocation, useParams } from "react-router";
 
+import { getItem } from "../api/catalog";
 import { getForecast } from "../api/forecasts";
 import type { ForecastDetail } from "../api/types";
 import { Banner, ErrorCodeLine } from "../components/Banner";
@@ -38,13 +39,27 @@ function LoadedForecast({ id }: { id: number }): React.JSX.Element {
   if (error !== null) {
     return <ErrorState error={error} onRetry={reload} />;
   }
-  return data === null ? <LoadingState /> : <Forecast forecast={data} />;
+  return data === null ? <LoadingState /> : <Forecast forecast={data.forecast} hasRule={data.hasRule} />;
 }
 
-const loadIn = (_language: string, id: number, signal: AbortSignal): Promise<ForecastDetail> => getForecast(id, signal);
+interface PageData {
+  forecast: ForecastDetail;
+  /** The item is at tier 0 and has a manual minimum and maximum, so proposals use those. */
+  hasRule: boolean;
+}
+
+async function loadIn(_language: string, id: number, signal: AbortSignal): Promise<PageData> {
+  const forecast = await getForecast(id, signal);
+  if (forecast.status !== "INSUFFICIENT_DATA" || forecast.tier !== 0) {
+    return { forecast, hasRule: false };
+  }
+  // The rule is part of the item, not of the forecast. Both are set or neither is.
+  const item = await getItem(forecast.item, signal);
+  return { forecast, hasRule: item.min_stock !== null };
+}
 
 /** One item's forecast: the chart, the numbers, what would raise the tier and how it was made. */
-function Forecast({ forecast }: { forecast: ForecastDetail }): React.JSX.Element {
+function Forecast({ forecast, hasRule }: PageData): React.JSX.Element {
   const { t } = useTranslation();
   const { state } = useLocation();
   const list = (state as { list?: string } | null)?.list ?? "";
@@ -63,13 +78,14 @@ function Forecast({ forecast }: { forecast: ForecastDetail }): React.JSX.Element
         {forecast.tier === null ? null : <TierBadge tier={forecast.tier} />}
         <ForecastBadges forecast={forecast} />
       </p>
-      <Outcome forecast={forecast} />
+      <Outcome forecast={forecast} hasRule={hasRule} />
     </>
   );
 }
 
-function Outcome({ forecast }: { forecast: ForecastDetail }): React.JSX.Element {
+function Outcome({ forecast, hasRule }: PageData): React.JSX.Element {
   const { t } = useTranslation();
+  const stale = forecast.tier_reasons.includes("STALE_DATA");
   switch (forecast.status) {
     case "FAILED":
       return (
@@ -81,8 +97,8 @@ function Outcome({ forecast }: { forecast: ForecastDetail }): React.JSX.Element 
     case "INSUFFICIENT_DATA":
       return (
         <>
-          <Banner kind="danger" role="status" title={t(forecast.tier_reasons.includes("STALE_DATA") ? "forecast.stale_title" : "forecast.insufficient_title")}>
-            <p>{t("forecast.insufficient_body")}</p>
+          <Banner kind="danger" role="status" title={t(stale ? "forecast.stale_title" : "forecast.insufficient_title")}>
+            <p>{t(!hasRule ? "forecast.insufficient_body" : stale ? "forecast.stale_rule_body" : "forecast.insufficient_rule_body")}</p>
             <ErrorCodeLine code={forecast.status} />
           </Banner>
           <Needs forecast={forecast} />

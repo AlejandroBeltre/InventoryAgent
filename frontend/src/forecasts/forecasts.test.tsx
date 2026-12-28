@@ -304,6 +304,35 @@ describe("forecast of one item", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  describe.each<Language>(["en", "es"])("the proposal text at tier 0 (%s)", (language) => {
+    const BODIES = ["forecast.insufficient_body", "forecast.insufficient_rule_body", "forecast.stale_rule_body"] as const;
+    const RULE = { min_stock: "10.000", max_stock: "40.000" };
+    test.each<[string, Partial<typeof FLOUR>, string[], (typeof BODIES)[number]]>([
+      ["without a rule", {}, ["BELOW_MINIMUM"], "forecast.insufficient_body"],
+      ["without a rule, old data", {}, ["MEETS_BASELINE", "STALE_DATA"], "forecast.insufficient_body"],
+      ["with a rule", RULE, ["BELOW_MINIMUM"], "forecast.insufficient_rule_body"],
+      ["with a rule, old data", RULE, ["BELOW_MINIMUM", "STALE_DATA"], "forecast.stale_rule_body"],
+    ])("%s", async (_name, rule, tier_reasons, body) => {
+      api({
+        "GET /api/forecasts/82/": () => json(200, { ...RICE_DETAIL, ...FLOUR_FORECAST, item: FLOUR.id, item_name: FLOUR.name, tier_reasons, periods: [], history: [], model_name: "" }),
+        "GET /api/items/2/": () => json(200, { ...FLOUR, ...rule }),
+      });
+      await open("/stock/forecasts/82", language);
+      await screen.findByRole("heading", { level: 1, name: FLOUR.name });
+      expect(BODIES.filter((key) => screen.queryByText(copy(language, key)) !== null)).toEqual([body]);
+    });
+  });
+
+  test("when the rule cannot be read the page says so, and claims nothing about proposals", async () => {
+    api({
+      "GET /api/forecasts/82/": () => json(200, { ...RICE_DETAIL, ...FLOUR_FORECAST, item: FLOUR.id }),
+      "GET /api/items/2/": () => apiError(500, "server_error"),
+    });
+    await open("/stock/forecasts/82");
+    expect(await screen.findByRole("button", { name: copy("en", "common.retry") })).toBeInTheDocument();
+    expect(screen.queryByText(copy("en", "forecast.insufficient_body"))).toBeNull();
+  });
+
   test("the way back keeps the filters of the list; an unknown forecast is not found", async () => {
     api({ "GET /api/forecasts/82/": () => apiError(404, "not_found") });
     const u = await open("/stock?q=arroz&tier=2");
