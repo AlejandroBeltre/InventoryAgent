@@ -80,6 +80,29 @@ cd backend && python manage.py set_tenant_chronos2 --tenant <slug> --on
 - Its tests on the real weights run in the `chronos` workflow, or with `CHRONOS2_TESTS=1 pytest -k chronos2` in `engine/`.
 - Time and memory on a CPU: `engine/benchmarks/chronos_cpu.py`, also as the `chronos-benchmark` workflow. Run it with `--suite client` on a server before choosing its size.
 
+## Holidays in the forecasts
+
+Each tenant has one country, and its forecasts may use the public holidays of that country. There is none until the operator sets it, and until then no forecast uses holidays:
+
+```
+cd backend && python manage.py set_tenant_country --tenant <slug> --country DO
+```
+
+An item uses them only if its model did better with them than without them on the item's own past weeks. The API shows the country of a run (`holiday_country`) and what each forecast used (`covariates`). The holidays come from the `holidays` package, offline.
+
+## Exchange rates in the forecasts
+
+Off for every tenant until the operator chooses a currency. The forecasts of that tenant may then use its rate against the euro, in the same way as the holidays: only for the items where it does better on their own past weeks.
+
+```
+cd backend && python manage.py set_tenant_exchange_rate --tenant <slug> --currency USD    # or --off
+```
+
+- The rates come from the public data service of the European Central Bank (`data-api.ecb.europa.eu`), so the worker needs access to it. The bank publishes no Dominican peso. No amount is ever converted with them.
+- `celery beat` fetches them every six hours. To fetch them at once: `celery -A config call exchange_rates.fetch`.
+- If the latest stored rate is more than 7 days older than the data of a run, the run goes on without the exchange rate, says so (`exchange_rate_status`) and raises an alert.
+- The test against the real service runs in the `exchange-rates` workflow, or with `ECB_TESTS=1 pytest -k real_service` in `backend/`.
+
 ## Commands
 
 ```

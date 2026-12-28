@@ -60,7 +60,13 @@ def dump_inputs(request: ForecastRequest) -> dict[str, Any]:
         "errors": _dump_issues(series.errors),
         "warnings": _dump_issues(series.warnings),
         "covariates": [
-            {"name": c.name, "past": list(c.past), "future": list(c.future)}
+            {
+                "name": c.name,
+                "past": list(c.past),
+                "future": list(c.future),
+                "group": c.group,
+                "known_ahead": c.known_ahead,
+            }
             for c in request.covariates
         ],
     }
@@ -93,7 +99,13 @@ def load_request(
     )
     covariates = tuple(
         # A JSON database can give 1e22 back as a whole number.
-        Covariate(c["name"], tuple(map(float, c["past"])), tuple(map(float, c["future"])))
+        Covariate(
+            c["name"],
+            tuple(map(float, c["past"])),
+            tuple(map(float, c["future"])),
+            c.get("group", ""),  # not in the first ones that were stored
+            c.get("known_ahead", True),
+        )
         for c in inputs["covariates"]
     )
     return ForecastRequest(series, horizon_weeks, levels, covariates)

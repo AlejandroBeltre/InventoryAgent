@@ -17,8 +17,8 @@ class Migration(migrations.Migration):
 
     dependencies = [
         ("catalog", "0007_category"),
-        ("forecasts", "0004_model_choice"),
-        ("tenants", "0004_chronos2"),
+        ("forecasts", "0006_exchange_rate"),
+        ("tenants", "0006_exchange_rate"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
 

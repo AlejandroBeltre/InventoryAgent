@@ -87,6 +87,12 @@ PAYLOAD_KEYS: dict[str, frozenset[str]] = {
     # An administrator gave a wrong password for a link or a reset; the target is the admin.
     "mfa.admin_action_refused": frozenset({"reason"}),
     "mfa.secrets_reencrypted": frozenset({"count"}),
+    # S4-03: the scheduled fetch of public exchange rates. `currency`: a code of
+    # tenants.models.RateCurrency. `added` / `corrected`: rows. `reason`: a code of
+    # exchange_rates.ecb (http_<status> | no_connection | too_large | too_slow | incomplete |
+    # unexpected_answer | empty), never text from the server.
+    "exchange_rates.fetched": frozenset({"currency", "added", "corrected"}),
+    "exchange_rates.fetch_failed": frozenset({"currency", "reason"}),
 }
 
 # Event types exempt from the allowlist. EMPTY in production, always. It exists only so the
