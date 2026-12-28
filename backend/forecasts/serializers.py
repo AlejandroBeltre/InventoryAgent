@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from drf_spectacular.utils import extend_schema_field
@@ -11,9 +11,11 @@ from rest_framework import serializers
 from engine.forecasting import ForecastStatus
 from engine.selection import ChoiceReason
 from engine.tiers import NeedCode, Tier, TierReason, TierStatus
+from engine.weekly import WeekState, first_open_week
 
 from .messages import ITEM_MESSAGES, RUN_MESSAGES, missing_sales_message, need_message
 from .models import Forecast, ForecastRun, RateStatus, RunError, RunStatus
+from .services import stored_weeks
 
 
 class ForecastRunErrorSerializer(serializers.Serializer[Any]):
@@ -41,6 +43,9 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
     forecast_items = serializers.IntegerField(help_text="Items that got a forecast so far.")
     insufficient_items = serializers.IntegerField(help_text="Items without enough data so far.")
     failed_items = serializers.IntegerField(help_text="Items that failed so far.")
+    first_week = serializers.SerializerMethodField(
+        help_text="The Monday of the first week that this run forecasts."
+    )
     holiday_country = serializers.CharField(
         help_text="The country whose public holidays the models could use. Empty when the "
         "organisation had none: then no forecast uses holidays."
@@ -63,6 +68,7 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
             "status",
             "error",
             "data_cutoff",
+            "first_week",
             "missing_sales",
             "review_period_days",
             "holiday_country",
@@ -77,6 +83,9 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
             "finished_at",
         ]
         read_only_fields = fields
+
+    def get_first_week(self, run: ForecastRun) -> date:
+        return first_open_week(run.data_cutoff)
 
     @extend_schema_field(ForecastRunErrorSerializer(allow_null=True))
     def get_error(self, run: ForecastRun) -> dict[str, str] | None:
@@ -199,6 +208,74 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
 
     def get_message(self, forecast: Forecast) -> str:
         return str(ITEM_MESSAGES.get(forecast.status, ""))
+
+
+class ForecastHistoryWeekSerializer(serializers.Serializer[Any]):
+    week_start = serializers.DateField(help_text="A Monday.")
+    sold = serializers.CharField()
+    state = serializers.ChoiceField(
+        choices=[state.value for state in WeekState],
+        help_text="The sales of a STOCKOUT week are not used: demand may have been higher.",
+    )
+
+
+class ForecastDetailSerializer(ForecastSerializer):
+    """One forecast with the weekly sales it was made from, for the chart."""
+
+    item_stock_unit = serializers.CharField(source="item.stock_unit")
+    history = serializers.SerializerMethodField(
+        help_text="As the model saw it, oldest first. Empty when no model ran."
+    )
+
+    class Meta(ForecastSerializer.Meta):
+        fields = [*ForecastSerializer.Meta.fields, "item_stock_unit", "history"]
+        read_only_fields = fields
+
+    @extend_schema_field(ForecastHistoryWeekSerializer(many=True))
+    def get_history(self, forecast: Forecast) -> list[dict[str, str]]:
+        return [
+            {
+                "week_start": week.week_start.isoformat(),
+                "sold": str(week.sold),
+                "state": week.state.value,
+            }
+            for week in stored_weeks(forecast)
+        ]
+
+
+class ItemForecastSerializer(serializers.ModelSerializer[Forecast]):
+    """The forecast of an item in the last completed run, short enough for a list."""
+
+    status = serializers.ChoiceField(choices=[status.value for status in ForecastStatus])
+    tier = serializers.IntegerField(
+        allow_null=True, help_text="0 to 3; null when the item failed before it had a tier."
+    )
+    tier_reasons = serializers.ListField(
+        child=serializers.ChoiceField(choices=[reason.value for reason in TierReason])
+    )
+    first_period = serializers.SerializerMethodField(
+        help_text="The week of the run's `first_week`; null without a forecast."
+    )
+
+    class Meta:
+        model = Forecast
+        fields = [
+            "id",
+            "status",
+            "tier",
+            "tier_reasons",
+            "low_confidence",
+            "demoted_from",
+            "last_data_date",
+            "first_period",
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(ForecastPeriodSerializer(allow_null=True))
+    def get_first_period(self, forecast: Forecast) -> dict[str, str] | None:
+        # The forecast covers the weeks without imported sales first, and those are past.
+        first = first_open_week(forecast.data_cutoff).isoformat()
+        return next((week for week in forecast.periods if week["week_start"] >= first), None)
 
 
 class TierCountSerializer(serializers.Serializer[Any]):

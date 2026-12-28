@@ -37,6 +37,7 @@ INSTALLED_APPS = [
     "alerts",
     "exchange_rates",
     "forecasts",
+    "proposals",
     "support",
 ]
 
@@ -165,6 +166,14 @@ SPECTACULAR_SETTINGS = {
         "SourceEnum": "history.models.StockRecord.Source",
         "PolicySourceEnum": "policies.serializers.SOURCES",
         "TierNeedCodeEnum": "engine.tiers.NeedCode",
+        # Without these two names, the fields `reason` and `state` of proposals would rename them.
+        "ReasonEnum": "history.models.StockAdjustment.Reason",
+        "StateEnum": ["active", "no_active_tenant"],
+        "PlanReasonEnum": "proposals.models.Reason",
+        "PlanSourceEnum": "proposals.models.Source",
+        "ProposalStateEnum": "proposals.models.State",
+        "ForecastRunStatusEnum": "forecasts.models.RunStatus",
+        "ForecastStatusEnum": "engine.forecasting.ForecastStatus",
     },
 }
 # Who may fetch GET /api/schema/ (see core/schema_view.py). Off unless DJANGO_DEBUG is on; even

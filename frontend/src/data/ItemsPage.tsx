@@ -4,11 +4,12 @@ import { useTranslation } from "react-i18next";
 import { Link } from "react-router";
 
 import { listItems, listUnits, updateItem, type ItemOrdering, type ItemQuery } from "../api/catalog";
-import type { Item } from "../api/types";
+import type { Item, ItemRow } from "../api/types";
 import { useAuth } from "../auth/AuthContext";
 import { canEditData } from "../auth/roles";
 import type { Column } from "../components/DataTable";
 import { Icon } from "../components/Icon";
+import { FailedBadge, NotEvaluatedBadge, TierBadge } from "../forecasts/badges";
 import { ALL_KINDS, netContentText, unitGroups, unitName } from "../i18n/units";
 import { useLanguage } from "../i18n/useLanguage";
 import { LastImportNotice } from "../imports/FailedImportBanner";
@@ -18,7 +19,7 @@ import { isActiveOf, STATUS_FILTER, statusField } from "./statusFilter";
 import { useActivation } from "./useActivation";
 import { useLoad } from "./useLoad";
 
-const LIST: ListDefinition<Item, ItemOrdering> = {
+const LIST: ListDefinition<ItemRow, ItemOrdering> = {
   path: "/items",
   orderings: {
     sku: { asc: "sku", desc: "-sku" },
@@ -35,8 +36,8 @@ const setActive = (id: number, active: boolean): Promise<Item> => updateItem(id,
 
 const rowName = (item: Item): string => item.name;
 
-function useItemButtons(reload: () => void): ReturnType<typeof useActivation<Item>> {
-  return useActivation<Item>({ rowName, titleKey: "items.deactivate_title", bodyKey: "items.deactivate_body", setActive, onChanged: reload });
+function useItemButtons(reload: () => void): ReturnType<typeof useActivation<ItemRow>> {
+  return useActivation<ItemRow>({ rowName, titleKey: "items.deactivate_title", bodyKey: "items.deactivate_body", setActive, onChanged: reload });
 }
 
 export function ItemsPage(): React.JSX.Element {
@@ -45,7 +46,7 @@ export function ItemsPage(): React.JSX.Element {
   const { state } = useAuth();
   const units = useLoad(useCallback((signal: AbortSignal) => listUnits(signal), []));
 
-  const columns = useMemo<Column<Item>[]>(
+  const columns = useMemo<Column<ItemRow>[]>(
     () => [
       { key: "sku", label: "field.sku", sortable: true, cell: (item) => <span className="mono">{item.sku}</span> },
       { key: "name", label: "field.name", sortable: true, cell: (item) => item.name },
@@ -57,22 +58,17 @@ export function ItemsPage(): React.JSX.Element {
       },
       { key: "status", label: "field.status", sortable: true, cell: (item) => <StatusPill active={item.is_active} /> },
       {
-        // The API has no tier until the forecasting engine is connected (docs/design/api-needs.md N11).
+        // Of the last completed run. An item that failed, or that the run did not cover, has none.
         key: "tier",
         label: "field.tier",
-        cell: () => (
-          <span className="badge badge-neutral">
-            <Icon name="circle" />
-            {t("badge.not_evaluated")}
-          </span>
-        ),
+        cell: ({ forecast }) => (forecast === null ? <NotEvaluatedBadge /> : forecast.tier === null ? <FailedBadge /> : <TierBadge tier={forecast.tier} />),
       },
     ],
     [t, language],
   );
 
   return (
-    <ListScreen<Item, ItemOrdering>
+    <ListScreen<ItemRow, ItemOrdering>
       definition={LIST}
       copy={{
         title: "items.title",
@@ -99,11 +95,6 @@ export function ItemsPage(): React.JSX.Element {
           <Icon name="upload_file" />
           {t("items.empty_cta_import")}
         </Link>
-      }
-      footnote={
-        <p className="hint">
-          {t("field.tier")}: {t("common.proposed_field")}
-        </p>
       }
     />
   );

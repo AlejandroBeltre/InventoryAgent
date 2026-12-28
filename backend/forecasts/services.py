@@ -33,6 +33,7 @@ from engine.forecasting import (
 from engine.selection import ChoiceReason, ModelChoice, allowed
 from engine.stockouts import SeriesKey
 from engine.tiers import TierResult
+from engine.weekly import WeekBucket
 
 from .backtests import save_backtests
 from .keys import series_key as series_key  # also used from here
@@ -239,6 +240,21 @@ def stored_result(forecast: Forecast) -> ForecastResult:
     )
 
 
+def _stored_request(forecast: Forecast) -> ForecastRequest:
+    return load_request(
+        forecast.inputs,
+        key=series_key(forecast.item_id, forecast.location_id),
+        data_cutoff=forecast.data_cutoff,
+        horizon_weeks=forecast.horizon_weeks or 0,  # never null with inputs; the database checks it
+        levels=_levels(forecast),
+    )
+
+
+def stored_weeks(forecast: Forecast) -> tuple[WeekBucket, ...]:
+    """The weekly sales the model saw. Empty when no model ran, because none were stored."""
+    return _stored_request(forecast).series.weeks if forecast.inputs else ()
+
+
 def reproduce(forecast: Forecast) -> Reproduction:
     """Make a stored forecast again from what is stored with it. Writes nothing.
 
@@ -250,13 +266,7 @@ def reproduce(forecast: Forecast) -> Reproduction:
     on another processor, about 0.001, so read `largest_difference` before calling that a mismatch.
     """
     stored = stored_result(forecast)
-    request = load_request(
-        forecast.inputs,
-        key=stored.key,
-        data_cutoff=stored.data_cutoff,
-        horizon_weeks=forecast.horizon_weeks or 0,  # never null here; the database checks it
-        levels=stored.levels,
-    )
+    request = _stored_request(forecast)
     model = create_forecaster(get_current_tenant(), forecast.model_name, **stored.parameters)
     (result,) = model.forecast([request])
     difference = None

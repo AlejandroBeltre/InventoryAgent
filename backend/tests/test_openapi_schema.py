@@ -242,8 +242,8 @@ def test_login_me_and_error_bodies_match_the_schema(world: World) -> None:
 def test_catalog_bodies_match_the_schema(world: World) -> None:
     client = World.client_for(world.a.users["admin"])
     page = client.get(reverse("catalog:item-list")).json()
-    assert set(page) == properties("PaginatedItemList")
-    assert set(page["results"][0]) == properties("Item")
+    assert set(page) == properties("PaginatedItemRowList")
+    assert set(page["results"][0]) == properties("ItemRow")
     sale = client.get(reverse("history:sale-list")).json()["results"][0]
     assert set(sale) == properties("Sale")
     bad = client.get(reverse("catalog:item-list"), {"nope": "1"}).json()

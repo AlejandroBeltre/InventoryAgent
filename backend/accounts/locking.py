@@ -58,6 +58,9 @@ looks for a run in progress. The worker inserts the backtests of a batch and the
 Both key-share their items in pk order, and a forecast then key-shares its new backtest (S4-01). It
 updates its own run row last.
 
+PROPOSALS (S4-07, `proposals.services.generate`) lock the tenant row in the same way, then the
+supplier parts, the ordered items and the suppliers as a bulk load does, and only then insert.
+
 SUPPORT DELETION (S2-22, `support.services`) takes plain FOR UPDATE on catalog and history rows,
 of ONE model and in id order: it has to exclude the FOR KEY SHARE of a racing child insert. While
 it holds them it only reads child rows, inserts audit events and, for a restore, lets the

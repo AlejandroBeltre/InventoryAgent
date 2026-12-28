@@ -8,6 +8,9 @@ SHARE, which waits for that lock and then sees the marker. It fails as a foreign
 Django raises IntegrityError and `CatalogViewSet._save` turns it into the normal "does not exist"
 400.
 
+A child table without `deleted_at` (a proposal is never deleted) is always live: name it in
+`never_deleted`.
+
 SQLite (local tests only) has no row locks; its triggers check the same rule. A later migration
 that makes Django rebuild a table on SQLite drops the triggers of that table and must create them
 again. If the triggers of other tables read the rebuilt table, wrap it in `sqlite_parent_rebuild`.
@@ -17,7 +20,7 @@ again. If the triggers of other tables read the rebuilt table, wrap it in `sqlit
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any
 
 from django.db import migrations
@@ -30,12 +33,14 @@ def _message(column: str) -> str:
     return f"{column} points at a deleted or missing record"
 
 
-def _postgres_create(table: str, parents: Parents) -> list[str]:
+def _postgres_create(table: str, parents: Parents, deletable: bool) -> list[str]:
+    restored = "OR OLD.deleted_at IS NOT NULL" if deletable else ""
+    skip = "IF NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;" if deletable else ""
     checks = "".join(
         f"""
         IF NEW.{column} IS NOT NULL AND (
             TG_OP = 'INSERT'
-            OR OLD.deleted_at IS NOT NULL
+            {restored}
             OR NEW.{column} IS DISTINCT FROM OLD.{column}
         ) THEN
             PERFORM 1 FROM {parent} WHERE id = NEW.{column} AND deleted_at IS NULL FOR KEY SHARE;
@@ -51,9 +56,7 @@ def _postgres_create(table: str, parents: Parents) -> list[str]:
         f"""
         CREATE FUNCTION {table}_live_parents() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
-            IF NEW.deleted_at IS NOT NULL THEN
-                RETURN NEW;
-            END IF;
+            {skip}
             {checks}
             RETURN NEW;
         END;
@@ -66,18 +69,19 @@ def _postgres_create(table: str, parents: Parents) -> list[str]:
     ]
 
 
-def _postgres_drop(table: str, parents: Parents) -> list[str]:
+def _postgres_drop(table: str, parents: Parents, deletable: bool) -> list[str]:
     return [
         f"DROP TRIGGER {table}_live_parents ON {table}",
         f"DROP FUNCTION {table}_live_parents()",
     ]
 
 
-def _sqlite_create(table: str, parents: Parents) -> list[str]:
+def _sqlite_create(table: str, parents: Parents, deletable: bool) -> list[str]:
+    live = "NEW.deleted_at IS NULL AND" if deletable else ""
     return [
         f"""
         CREATE TRIGGER {table}_live_{column}_{op.lower()} BEFORE {op} ON {table}
-        WHEN NEW.deleted_at IS NULL AND NEW.{column} IS NOT NULL
+        WHEN {live} NEW.{column} IS NOT NULL
             AND EXISTS (SELECT 1 FROM {parent} WHERE id = NEW.{column} AND deleted_at IS NOT NULL)
         BEGIN SELECT RAISE(ABORT, '{table}.{_message(column)}'); END
         """  # noqa: S608
@@ -86,7 +90,7 @@ def _sqlite_create(table: str, parents: Parents) -> list[str]:
     ]
 
 
-def _sqlite_drop(table: str, parents: Parents) -> list[str]:
+def _sqlite_drop(table: str, parents: Parents, deletable: bool) -> list[str]:
     return [
         f"DROP TRIGGER {table}_live_{column}_{op}"
         for column, _parent in parents
@@ -94,7 +98,9 @@ def _sqlite_drop(table: str, parents: Parents) -> list[str]:
     ]
 
 
-def live_parent_triggers(tables: Mapping[str, Parents]) -> migrations.RunPython:
+def live_parent_triggers(
+    tables: Mapping[str, Parents], *, never_deleted: Collection[str] = ()
+) -> migrations.RunPython:
     builders: dict[str, tuple[Callable[..., list[str]], Callable[..., list[str]]]] = {
         "postgresql": (_postgres_create, _postgres_drop),
         "sqlite": (_sqlite_create, _sqlite_drop),
@@ -105,7 +111,7 @@ def live_parent_triggers(tables: Mapping[str, Parents]) -> migrations.RunPython:
         if vendor not in builders:
             raise NotImplementedError(f"No soft-delete trigger for database vendor {vendor!r}.")
         for table, parents in tables.items():
-            for statement in builders[vendor][which](table, parents):
+            for statement in builders[vendor][which](table, parents, table not in never_deleted):
                 schema_editor.execute(statement)
 
     def forwards(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:

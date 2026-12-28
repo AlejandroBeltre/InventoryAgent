@@ -18,6 +18,7 @@ from typing import Any
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.utils.translation import gettext_lazy as _
+from forecasts.serializers import ItemForecastSerializer
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail
 from rest_framework.fields import empty
@@ -387,6 +388,20 @@ class ItemSerializer(StrictFieldsSerializer):
 
 
 # ---- supplier --------------------------------------------------------------------------------
+
+
+class ItemRowSerializer(ItemSerializer):
+    """A row of the item list. The forecast is no part of an item, so only the list shows it."""
+
+    forecast = ItemForecastSerializer(
+        source="run_forecast",
+        allow_null=True,
+        read_only=True,
+        help_text="From the last completed run; null when that run did not cover the item.",
+    )
+
+    class Meta(ItemSerializer.Meta):
+        fields = [*ItemSerializer.Meta.fields, "forecast"]
 
 
 class SupplierSerializer(StrictFieldsSerializer):

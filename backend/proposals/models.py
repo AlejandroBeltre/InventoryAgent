@@ -1,0 +1,226 @@
+"""Purchase order proposals (FR-D3, FR-D4).
+
+A `ProposalRun` turns one completed forecast run into proposals, once. It leaves:
+
+* an `ItemPlan` for every active item: what the reorder policy said and why, with every number it
+  used. An item that needs no order, or whose data does not allow one, has a plan too, so nothing is
+  missing without a reason (NFR-1). A plan never changes; a database trigger refuses it.
+* a `Proposal`, one draft purchase order, for every supplier that something is ordered from, with a
+  `ProposalLine` for each item. The line keeps the quantity and the cost of the order, and its plan
+  says where they came from.
+
+`ItemPlan.source` says which rule made the plan. `services.generate` is the only writer.
+
+A proposal can only be `proposed`: the database refuses every other state until the state machine
+with its approval rules exists (FR-F1).
+
+Lines and proposals are not deletable, by support either: they are the record of what was proposed.
+"""
+
+from __future__ import annotations
+
+from decimal import ROUND_HALF_UP, Decimal
+
+from catalog.models import Item, Supplier, SupplierPart
+from catalog.quantities import positive_quantity, positive_quantity_check
+from django.conf import settings
+from django.core.validators import MinValueValidator
+from django.db import models
+from django.db.models import F, Q
+from forecasts.models import Forecast, ForecastRun
+from tenants.models import Currency, TenantOwnedModel
+from tenants.soft_delete import LIVE, SoftDeletableModel
+
+from engine.policy import PolicyReason, PolicyStatus
+
+CENT = Decimal("0.01")
+
+
+class Source(models.TextChoices):
+    FORECAST = "forecast", "forecast"
+    MANUAL_RULE = "manual_rule", "manual_rule"  # a minimum and maximum set by a person (S4-08)
+
+
+class Reason(models.TextChoices):
+    """Why a plan has its status: the reasons of the engine, and those found before it runs."""
+
+    BELOW_REORDER_POINT = (PolicyReason.BELOW_REORDER_POINT.value,) * 2
+    ENOUGH_STOCK = (PolicyReason.ENOUGH_STOCK.value,) * 2
+    NO_DEMAND_EXPECTED = (PolicyReason.NO_DEMAND_EXPECTED.value,) * 2
+    NO_FORECAST = (PolicyReason.NO_FORECAST.value,) * 2
+    FORECAST_TOO_SHORT = (PolicyReason.FORECAST_TOO_SHORT.value,) * 2
+    STOCK_UNKNOWN = (PolicyReason.STOCK_UNKNOWN.value,) * 2
+    STOCK_OUTDATED = (PolicyReason.STOCK_OUTDATED.value,) * 2
+    FORECAST_FAILED = (PolicyReason.FORECAST_FAILED.value,) * 2
+    NOT_IN_RUN = "NOT_IN_RUN", "NOT_IN_RUN"  # added or activated after the forecast run
+    NO_SUPPLIER = "NO_SUPPLIER", "NO_SUPPLIER"  # no active part of an active supplier
+    # More was taken out since the last count than it had.
+    NEGATIVE_STOCK = "NEGATIVE_STOCK", "NEGATIVE_STOCK"
+    BELOW_MINIMUM = "BELOW_MINIMUM", "BELOW_MINIMUM"  # of the manual rule
+    # An unexpected error; the log has it.
+    CALCULATION_FAILED = "CALCULATION_FAILED", "CALCULATION_FAILED"
+
+
+STATUSES = [status.value for status in PolicyStatus]
+WITH_NUMBERS = [PolicyStatus.ORDER.value, PolicyStatus.NO_ORDER.value]
+
+
+class ProposalRun(TenantOwnedModel):
+    forecast_run = models.ForeignKey(
+        ForecastRun, on_delete=models.PROTECT, related_name="proposal_runs"
+    )
+    as_of = models.DateField()  # the last day whose stock movements and orders were read
+
+    total_items = models.PositiveIntegerField()  # the sum of the four below
+    order_items = models.PositiveIntegerField()
+    no_order_items = models.PositiveIntegerField()
+    insufficient_items = models.PositiveIntegerField()
+    failed_items = models.PositiveIntegerField()
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta(TenantOwnedModel.Meta):
+        constraints = [
+            # One set of proposals for each forecast run, so that asking twice cannot order twice.
+            models.UniqueConstraint(
+                fields=["tenant", "forecast_run"], name="uniq_proposalrun_forecast_run"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    total_items=F("order_items")
+                    + F("no_order_items")
+                    + F("insufficient_items")
+                    + F("failed_items")
+                ),
+                name="proposalrun_every_item_counted",
+            ),
+        ]
+        indexes = [models.Index(fields=["tenant", "-id"], name="proposalrun_recent_idx")]
+        ordering = ["-id"]
+
+    def __str__(self) -> str:
+        return f"proposal run {self.pk}"
+
+
+class ItemPlan(SoftDeletableModel):
+    run = models.ForeignKey(ProposalRun, on_delete=models.PROTECT, related_name="plans")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="plans")
+    source = models.CharField(max_length=20, choices=Source.choices)
+    status = models.CharField(max_length=30, choices=[(s, s) for s in STATUSES])
+    reason = models.CharField(max_length=40, choices=Reason.choices)
+    formula_version = models.CharField(max_length=40)
+    # The version of the forecast: its row never changes and has the model and its parameters.
+    forecast = models.ForeignKey(
+        Forecast, null=True, on_delete=models.PROTECT, related_name="plans"
+    )
+    supplier_part = models.ForeignKey(
+        SupplierPart, null=True, on_delete=models.PROTECT, related_name="plans"
+    )
+    # What the rule read and what it computed (planning.py has the keys). Quantities are strings,
+    # exact to 3 decimals. `numbers` is empty when there was nothing to compute, never zero.
+    inputs = models.JSONField()
+    numbers = models.JSONField(default=dict)
+
+    class Meta(SoftDeletableModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "run", "item"], condition=LIVE, name="uniq_itemplan_run_item"
+            ),
+            models.CheckConstraint(
+                condition=Q(source__in=Source.values), name="itemplan_source_valid"
+            ),
+            models.CheckConstraint(
+                condition=Q(reason__in=Reason.values), name="itemplan_reason_valid"
+            ),
+            models.CheckConstraint(
+                condition=(Q(status__in=WITH_NUMBERS, supplier_part__isnull=False) & ~Q(numbers={}))
+                | (Q(status__in=[s for s in STATUSES if s not in WITH_NUMBERS]) & Q(numbers={})),
+                name="itemplan_numbers_only_when_planned",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status__in=WITH_NUMBERS, source=Source.FORECAST)
+                | Q(forecast__isnull=False),
+                name="itemplan_has_its_forecast",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "run", "status"], name="itemplan_run_idx"),
+        ]
+        ordering = ["-id"]
+
+    def __str__(self) -> str:
+        return f"plan {self.pk} of item {self.item_id}"
+
+
+class State(models.TextChoices):
+    PROPOSED = "proposed", "proposed"
+
+
+class Proposal(TenantOwnedModel):
+    run = models.ForeignKey(ProposalRun, on_delete=models.PROTECT, related_name="proposals")
+    supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="proposals")
+    state = models.CharField(max_length=20, choices=State.choices, default=State.PROPOSED)
+    # The currency of the tenant at that moment. Null when the tenant had chosen none.
+    currency_code = models.CharField(  # noqa: DJ001
+        max_length=3, choices=Currency.choices, null=True
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta(TenantOwnedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "run", "supplier"], name="uniq_proposal_run_supplier"
+            ),
+            models.CheckConstraint(
+                condition=Q(state__in=State.values), name="proposal_state_valid"
+            ),
+        ]
+        indexes = [models.Index(fields=["tenant", "state", "-id"], name="proposal_state_idx")]
+        ordering = ["-id"]
+
+    def __str__(self) -> str:
+        return f"proposal {self.pk}"
+
+
+class ProposalLine(TenantOwnedModel):
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="lines")
+    plan = models.ForeignKey(ItemPlan, on_delete=models.PROTECT, related_name="plan_lines")
+    item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="proposal_lines")
+    supplier_part = models.ForeignKey(
+        SupplierPart, on_delete=models.PROTECT, related_name="proposal_lines"
+    )
+    quantity = positive_quantity()  # in stock units
+    unit_cost = models.DecimalField(  # per stock unit
+        max_digits=14, decimal_places=4, validators=[MinValueValidator(Decimal("0"))]
+    )
+    explanation = models.JSONField()  # {language: text}, from explanations.py
+
+    class Meta(TenantOwnedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "proposal", "item"], name="uniq_proposalline_item"
+            ),
+            models.UniqueConstraint(fields=["tenant", "plan"], name="uniq_proposalline_plan"),
+            models.CheckConstraint(
+                condition=positive_quantity_check("quantity"),
+                name="proposalline_quantity_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(unit_cost__gte=0), name="proposalline_unit_cost_gte_0"
+            ),
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"line {self.pk} of proposal {self.proposal_id}"
+
+    @property
+    def amount(self) -> Decimal:
+        """Rounded to cents, half up. A proposal's total is the sum of these."""
+        return (self.quantity * self.unit_cost).quantize(CENT, ROUND_HALF_UP)

@@ -32,6 +32,7 @@ from catalog.serializers import (
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
+from forecasts.serializers import ItemForecastSerializer
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail
 
@@ -473,8 +474,22 @@ class StockOverviewSerializer(serializers.ModelSerializer):  # type: ignore[type
         read_only=True,
     )
     latest_count_date = serializers.DateField(allow_null=True, read_only=True)
+    forecast = ItemForecastSerializer(
+        source="run_forecast",
+        allow_null=True,
+        read_only=True,
+        help_text="From the last completed run; null when that run did not cover the item.",
+    )
 
     class Meta:
         model = Item
-        fields = ["id", "sku", "name", "stock_unit", "latest_on_hand", "latest_count_date"]
+        fields = [
+            "id",
+            "sku",
+            "name",
+            "stock_unit",
+            "latest_on_hand",
+            "latest_count_date",
+            "forecast",
+        ]
         read_only_fields = fields
