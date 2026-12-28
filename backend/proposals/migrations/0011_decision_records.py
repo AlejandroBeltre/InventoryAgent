@@ -2,8 +2,9 @@
 
 1. A record of a decision belongs to the tenant of its proposal.
 2. An approval names the current revision of the proposal, and a risk severity that is not lower
-   than that of the stored checks of that revision. Without any check it is high risk (FR-E3). Rows
-   from before migration 0010 have no revision and stay as they are.
+   than that of the stored checks of that revision. Without any check it is high risk (FR-E3).
+   Whether every kind of check is there is for the application to see (risk.with_risk): the kinds
+   change with it. Rows from before migration 0010 have no revision and stay as they are.
 3. A proposal is rejected exactly while it has a rejection, and has a cancellation only when it is
    cancelled. Checked when the transaction ends, because two rows change one after the other.
 
@@ -32,6 +33,8 @@ _CHECKS = (
     "SELECT 1 FROM proposals_riskcheck "
     "WHERE proposal_id = NEW.proposal_id AND revision = NEW.revision"
 )
+# An edit that is under way finishes first, and its new revision is then the current one.
+LOCK = " FOR SHARE"
 # (table, name of the trigger, what is refused, message)
 RULES = [
     *(
@@ -47,13 +50,14 @@ RULES = [
         APPROVAL,
         f"{APPROVAL}_revision",
         "NEW.revision IS NULL OR NEW.revision <> "  # noqa: S608
-        f"(SELECT revision FROM {PROPOSAL} WHERE id = NEW.proposal_id)",
+        f"(SELECT revision FROM {PROPOSAL} WHERE id = NEW.proposal_id{LOCK})",
         OTHER_REVISION,
     ),
     (
         APPROVAL,
         f"{APPROVAL}_severity",
-        f"""COALESCE(NEW.risk_severity, '') <> 'HIGH' AND (
+        # Without a revision the rule above refuses it.
+        f"""NEW.revision IS NOT NULL AND COALESCE(NEW.risk_severity, '') <> 'HIGH' AND (
             NOT EXISTS ({_CHECKS})
             OR EXISTS ({_CHECKS} AND severity = 'HIGH')
             OR (NEW.risk_severity IS NULL AND EXISTS ({_CHECKS} AND severity IS NOT NULL))
@@ -84,7 +88,7 @@ def create_triggers(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
             """)
         else:
             schema_editor.execute(f"""
-                CREATE TRIGGER {name} AFTER INSERT ON {table} WHEN {refused}
+                CREATE TRIGGER {name} AFTER INSERT ON {table} WHEN {refused.replace(LOCK, "")}
                 BEGIN SELECT RAISE(ABORT, '{message}'); END
             """)
     if not postgres:

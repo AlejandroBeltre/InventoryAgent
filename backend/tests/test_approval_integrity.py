@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -40,10 +41,11 @@ from proposals.edits import LineEdit, edit_proposal
 from proposals.expiry import expire_overdue
 from proposals.models import Approval, Cancellation, Proposal, RiskCheck, State
 from proposals.states import ApprovalMismatch, IllegalTransition, change_state
-from proposals.urls import router
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
+from tests.harness.registry import view_target
+from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
 from tests.mfa_helpers import enable_mfa
@@ -234,7 +236,11 @@ def test_an_approval_with_one_broken_rule_is_refused(
     attempt: Attempt, break_rule: Callable[[Attempt], None], expected: tuple[int, str]
 ) -> None:
     break_rule(attempt)
-    assert answer(attempt.send()) == expected
+    response = attempt.send()
+    assert answer(response) == expected
+    if expected[0] == 400:  # the text that such an order needs. Without any, a reason is asked for.
+        needed = "justification" if attempt.high_risk and break_rule is wrong_text else "reason"
+        assert set(response.json()["errors"]) == {needed}
     attempt.assert_nothing_was_approved()
 
 
@@ -271,16 +277,17 @@ def test_a_high_risk_order_needs_the_permission(attempt: Attempt) -> None:
 def test_every_endpoint_that_writes_is_listed() -> None:
     """A new one belongs here only with its refusals tested, by state in the next test too."""
     writes = {
-        (getattr(url, "name", None), method)
-        for url in router.urls
-        for method in getattr(url.callback, "actions", {})
+        (route.name, method)
+        for route in enumerate_routes("config.urls")
+        if view_target(route.callback).startswith("proposals.")
+        for method in getattr(route.callback, "actions", None) or {"not a viewset": ""}
         if method not in ("get", "head", "options")
     }
     assert writes == {
-        ("proposalrun-list", "post"),
-        ("proposal-approve", "post"),
-        ("proposal-reject", "post"),
-        ("proposal-cancel", "post"),
+        ("proposals:proposalrun-list", "post"),
+        ("proposals:proposal-approve", "post"),
+        ("proposals:proposal-reject", "post"),
+        ("proposals:proposal-cancel", "post"),
     }
 
 
@@ -293,13 +300,14 @@ def test_a_proposal_and_its_lines_have_no_other_method(attempt: Attempt) -> None
         reverse("proposals:proposalline-list"),
         reverse("proposals:riskcheck-list"),
     ]
-    urls += [reverse(f"proposals:proposal-{verb}", args=[pk]) for verb in ("approve", "reject")]
-    for url in urls:
-        for method in ("post", "put", "patch", "delete"):
-            if method == "post" and url.endswith(("approve/", "reject/")):
-                continue
-            response = getattr(client, method)(url, {"state": "approved"}, format="json")
-            assert response.status_code in (403, 405), (method, url)
+    verbs = [reverse(f"proposals:proposal-{v}", args=[pk]) for v in ("approve", "reject", "cancel")]
+    tries = [(url, method) for url in urls for method in ("post", "put", "patch", "delete")]
+    tries += [(url, method) for url in verbs for method in ("put", "patch", "delete")]
+    for url, method in tries:
+        response = getattr(client, method)(url, {"state": "approved"}, format="json")
+        # Nobody has permission to write a line or a risk check, so those answer before the method.
+        refused = 403 if url.endswith(("proposal-lines/", "risk-checks/")) else 405
+        assert response.status_code == refused, (method, url)
     attempt.assert_nothing_was_approved()
 
 
@@ -563,7 +571,6 @@ HIGH = {"risk_severity": "HIGH", "reason": "", "justification": "x"}
         (None, False, {}, LOWER),
         (None, False, {"risk_severity": None}, LOWER),
         (None, True, {"risk_severity": None, "revision": None}, "names the current revision"),
-        (None, True, {"revision": 2}, "names the current revision"),
         ("1.00", True, {**HIGH, "revision": 2}, "names the current revision"),
         # What the application writes.
         (None, True, {}, None),
@@ -593,6 +600,42 @@ def test_the_database_compares_an_approval_with_the_stored_risk(
             with transaction.atomic():
                 insert("proposals_approval", **row)
                 transaction.set_rollback(True)
+
+
+@POSTGRES
+def test_an_approval_waits_for_an_edit_that_is_under_way(transactional_audit_db: None) -> None:
+    """In raw SQL too. Otherwise it would name the revision from before the edit."""
+    company = Tenant.objects.create(name="Race", slug="race")
+    buyer, approver = [
+        member(User.objects.create_user(f"{role}@example.com", PASSWORD), company, role).user
+        for role in ("buyer", "approver")
+    ]
+    with tenant_context(company):
+        forecast_run(buyer)
+        make_item("A")
+        services.generate(buyer)
+        order = Proposal.objects.get()
+        row = approval_of(order, approver)
+        changes = {order.lines.get().pk: LineEdit(quantity=Decimal(36))}
+    errors: list[Exception] = []
+
+    def run() -> None:
+        try:
+            insert("proposals_approval", **row)
+        except Exception as exc:  # noqa: BLE001 (checked below)
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=run)
+    with tenant_context(company), transaction.atomic():
+        edit_proposal(order.pk, actor=buyer, lines=changes)
+        thread.start()
+        thread.join(0.5)
+        assert thread.is_alive()
+    thread.join(20)
+    (error,) = errors
+    assert isinstance(error, IntegrityError) and "names the current revision" in str(error)
 
 
 def test_a_decision_belongs_to_the_tenant_of_its_proposal(world: World, tenant: Tenant) -> None:
