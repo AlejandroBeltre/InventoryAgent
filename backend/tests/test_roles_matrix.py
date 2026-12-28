@@ -36,6 +36,7 @@ MATRIX: dict[Action, dict[Role, bool]] = {
     Action.APPROVE_PO: {A: False, B: False, P: True, V: False},
     Action.APPROVE_RISKY_PO: {A: False, B: False, P: False, V: False},
     Action.CANCEL_PO: {A: True, B: True, P: False, V: False},
+    Action.PLACE_PO: {A: True, B: True, P: False, V: False},
     Action.MANAGE_USERS: {A: True, B: False, P: False, V: False},
     Action.MANAGE_APPROVAL_FLAGS: {A: True, B: False, P: False, V: False},
     Action.MANAGE_SETTINGS: {A: True, B: False, P: False, V: False},

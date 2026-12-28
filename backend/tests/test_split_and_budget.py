@@ -38,7 +38,13 @@ from tests.harness.endpoints import REGISTRY
 from tests.harness.registry import Endpoint
 from tests.harness.world import World
 from tests.test_policies import call, code
-from tests.test_proposal_states import a_proposal, approve_now, record_cancellation
+from tests.test_proposal_states import (
+    a_proposal,
+    approve_now,
+    order_now,
+    record_cancellation,
+    record_placement,
+)
 from tests.test_proposals import TODAY, at, generate, get, make_item, tenant
 from tests.test_risk_checks import bought, new_generation, outcomes
 
@@ -191,6 +197,8 @@ def test_which_proposals_count(
         for state in moves[1:]:
             if state == "cancelled":
                 record_cancellation(proposal, world.a.users["buyer"])
+            if state == "ordered":
+                record_placement(proposal, world.a.users["buyer"])
             change_state(
                 proposal.pk, State(state), actor=world.a.users["buyer"], details={"reason": "x"}
             )
@@ -270,7 +278,7 @@ def test_an_order_counts_on_the_day_it_was_ordered_not_approved(
     with tenant_context(tenant):
         item = make_item("A")
         first = order(world, approve=True)
-        change_state(first.pk, State.ORDERED, actor=approver)
+        order_now(first, approver)
         move_times(first, approved_at=now - timedelta(days=40))
         assert spent() == {("Main", False): D(60)}
         assert risk._item_facts(Proposal(pk=first.pk + 1), [item.pk], TODAY, DEFAULT_THRESHOLDS)[
@@ -330,7 +338,9 @@ def test_the_orders_are_read_at_one_moment(world: World, tenant: Tenant) -> None
         order(world)
         with CaptureQueriesContext(connection) as queries:
             read_spending(MONTH)
-    assert len([q for q in queries if "proposals_proposal" in q["sql"]]) == 1
+    # The other query, of the cancelled orders, counts none.
+    found = [q["sql"] for q in queries if "proposals_proposal" in q["sql"]]
+    assert len([sql for sql in found if "proposals_cancellation" not in sql]) == 1
 
 
 def test_only_a_waiting_proposal_can_be_checked(world: World, tenant: Tenant) -> None:

@@ -95,12 +95,15 @@ class PurchaseViewSet(HistoryViewSet):
     query_filters = {
         **item_location_filters(),
         "supplier": QueryFilter("supplier_id", parse_id_param),
+        "proposal": QueryFilter("proposal_id", parse_id_param),
         "received": QueryFilter("received_date__isnull", parse_not_received),
         **date_range_filters("ordered_date"),
     }
 
     def get_queryset(self) -> Any:
-        return Purchase.objects.select_related("supplier", "item", "location", "supplier_part")
+        return Purchase.objects.select_related(
+            "supplier", "item", "location", "supplier_part", "proposal"
+        )
 
 
 class StockRecordViewSet(HistoryViewSet):

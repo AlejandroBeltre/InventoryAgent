@@ -78,6 +78,14 @@ class Purchase(SoftDeletableModel):
         SupplierPart, null=True, blank=True, on_delete=models.PROTECT, related_name="purchases"
     )
     location = models.ForeignKey(Location, on_delete=models.PROTECT, related_name="purchases")
+    # The purchase order made here that this purchase records, when a person named it (S5-08).
+    proposal = models.ForeignKey(
+        "proposals.Proposal",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="purchases",
+    )
     ordered_date = models.DateField()
     received_date = models.DateField(null=True, blank=True)
     quantity = positive_quantity()

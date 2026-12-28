@@ -18,16 +18,21 @@ from tenants.models import Currency
 from .decisions import (
     CANCEL_REFUSALS,
     EDIT_REFUSALS,
+    ORDER_REFUSALS,
+    PDF_REFUSALS,
     REFUSALS,
     Refusal,
     approval_refusal,
     cancel_refusal,
     edit_refusal,
+    mark_ordered_refusal,
+    pdf_refusal,
     refusal,
 )
 from .messages import reason_message, risk_message
 from .models import (
     REASON_LENGTH,
+    REFERENCE_LENGTH,
     RISK_KINDS,
     RISK_REASONS,
     RISK_SEVERITIES,
@@ -37,6 +42,7 @@ from .models import (
     Approval,
     Cancellation,
     ItemPlan,
+    Placement,
     Proposal,
     ProposalEdit,
     ProposalLine,
@@ -224,6 +230,16 @@ class CancellationSerializer(serializers.ModelSerializer[Cancellation]):
         read_only_fields = fields
 
 
+class PlacementSerializer(serializers.ModelSerializer[Placement]):
+    placed_by = PersonSerializer()
+    placed_at = serializers.DateTimeField(help_text="When it was marked as ordered.")
+
+    class Meta:
+        model = Placement
+        fields = ["order_reference", "placed_by", "placed_at"]
+        read_only_fields = fields
+
+
 class RecentCancellationSerializer(serializers.Serializer[Any]):
     """An item of a proposal that was in an order somebody cancelled not long ago."""
 
@@ -358,6 +374,15 @@ class RemovedLineSerializer(serializers.ModelSerializer[ProposalLine]):
         read_only_fields = fields
 
 
+class MarkOrderedSerializer(serializers.Serializer[Any]):
+    order_reference = StrictCharField(
+        max_length=REFERENCE_LENGTH, help_text="How the supplier or the buyer names the order."
+    )
+    content_hash = StrictCharField(
+        max_length=80, help_text="content_hash of the proposal that the person saw."
+    )
+
+
 _REFUSAL = serializers.ChoiceField(choices=REFUSALS, allow_null=True)
 
 
@@ -394,6 +419,15 @@ class ProposalDetailSerializer(ProposalSerializer):
     cancel_refusal = serializers.SerializerMethodField(
         help_text="Why the caller cannot cancel it. Null when they can, after a fresh MFA check."
     )
+    placement = serializers.SerializerMethodField(
+        help_text="Null unless somebody marked it as ordered. It stays after a cancellation."
+    )
+    mark_ordered_refusal = serializers.SerializerMethodField(
+        help_text="Why the caller cannot mark it as ordered. Null when they can."
+    )
+    pdf_refusal = serializers.SerializerMethodField(
+        help_text="Why it has no PDF now. Null when it can be downloaded."
+    )
 
     edit_refusal = serializers.SerializerMethodField(
         help_text="Why the caller cannot edit it. Null when they can."
@@ -424,6 +458,9 @@ class ProposalDetailSerializer(ProposalSerializer):
             "edit_refusal",
             "last_edit",
             "removed_lines",
+            "placement",
+            "mark_ordered_refusal",
+            "pdf_refusal",
             "recent_cancellations",
         ]
         read_only_fields = fields
@@ -479,6 +516,19 @@ class ProposalDetailSerializer(ProposalSerializer):
         rows = proposal.lines.filter(removed_at__isnull=False).select_related("plan")
         return RemovedLineSerializer(rows.order_by("pk"), many=True).data
 
+    @extend_schema_field(PlacementSerializer(allow_null=True))
+    def get_placement(self, proposal: Proposal) -> Any:
+        placement = proposal.placements.select_related("placed_by").first()
+        return PlacementSerializer(placement, context=self.context).data if placement else None
+
+    @extend_schema_field(serializers.ChoiceField(choices=ORDER_REFUSALS, allow_null=True))
+    def get_mark_ordered_refusal(self, proposal: Proposal) -> str | None:
+        return mark_ordered_refusal(proposal, allowed_actions(self.context["request"]))
+
+    @extend_schema_field(serializers.ChoiceField(choices=PDF_REFUSALS, allow_null=True))
+    def get_pdf_refusal(self, proposal: Proposal) -> str | None:
+        return pdf_refusal(proposal)
+
     @extend_schema_field(RecentCancellationSerializer(many=True))
     def get_recent_cancellations(self, proposal: Proposal) -> Any:
         if proposal.state != State.PROPOSED:
@@ -521,6 +571,16 @@ class PlanInputsSerializer(serializers.Serializer[Any]):
         help_text="Ordered and not received yet, or approved and not recorded as a purchase yet."
     )
     oldest_open_order = serializers.DateField(allow_null=True)
+    on_order_approved = serializers.CharField(
+        allow_null=True,
+        help_text="The part of on_order that is approved here and that no purchase records yet. "
+        "Null in older plans.",
+    )
+    open_proposals = serializers.ListField(
+        child=serializers.IntegerField(),
+        allow_null=True,
+        help_text="The proposals of on_order_approved. Null in older plans.",
+    )
     tier = serializers.IntegerField(allow_null=True)
     tier_status = serializers.CharField(allow_null=True)
     model = serializers.CharField(allow_null=True)

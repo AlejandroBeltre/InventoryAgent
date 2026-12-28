@@ -29,6 +29,7 @@ from tests.test_proposal_states import (
     a_proposal,
     an_approver,
     approve_now,
+    order_now,
     raw_state,
     record_rejection,
 )
@@ -130,7 +131,7 @@ def test_it_can_be_approved_until_that_moment(
         at(monkeypatch, proposal.expires_at + MINUTE)
         # An approval in time stays, also when the order is placed later.
         assert tasks.expire_proposals() == 0
-        change_state(proposal.pk, State.ORDERED, actor=world.a.users["buyer"])
+        order_now(proposal, world.a.users["buyer"])
 
 
 def test_the_database_refuses_a_late_approval_too(world: World, tenant: Tenant) -> None:

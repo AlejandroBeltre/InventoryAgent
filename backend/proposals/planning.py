@@ -242,6 +242,9 @@ def _inputs(facts: ItemFacts, part: SupplierPart | None) -> dict[str, Any]:
         "stock_date": _iso(_stock_date(facts)),
         "on_order": _text(position.on_order),
         "oldest_open_order": _iso(position.oldest_open_order),
+        # A purchase order that nobody places or records holds back the next one (S5-08).
+        "on_order_approved": _text(position.approved_open),
+        "open_proposals": list(position.open_proposals),
         "tier": forecast and forecast.tier,
         "tier_status": forecast and forecast.tier_status,
         "last_data_date": _iso(forecast.last_data_date) if forecast else None,

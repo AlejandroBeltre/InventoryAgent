@@ -1159,3 +1159,78 @@ msgstr "Cambie o quite al menos una línea."
 
 msgid "Name each line only once."
 msgstr "Indique cada línea una sola vez."
+
+msgid "This purchase order is not approved, so it cannot be printed or marked as ordered."
+msgstr "Esta orden de compra no está aprobada, así que no se puede imprimir ni marcar como pedida."
+
+msgid "This purchase order is already marked as ordered."
+msgstr "Esta orden de compra ya está marcada como pedida."
+
+msgid "Only a buyer or an administrator can mark a purchase order as ordered."
+msgstr "Solo un comprador o un administrador puede marcar una orden de compra como pedida."
+
+msgid "The supplier, an item or a supplier part of this order was deactivated after the approval. Activate it again or cancel the order."
+msgstr "El proveedor, un artículo o una relación proveedor-artículo de este pedido se desactivó después de la aprobación. Actívelo de nuevo o cancele el pedido."
+
+msgid "The contents of this order are not the ones that were approved."
+msgstr "El contenido de este pedido no es el que se aprobó."
+
+msgid "The PDF could not be stored or read. Try again later."
+msgstr "No se pudo guardar o leer el PDF. Inténtelo de nuevo más tarde."
+
+msgid "purchase-order-%(number)s"
+msgstr "orden-de-compra-%(number)s"
+
+msgid "Choose a purchase order that was approved, of the selected supplier and with the selected item."
+msgstr "Elija una orden de compra que se haya aprobado, del proveedor seleccionado y con el artículo seleccionado."
+
+msgid "Purchase order %(number)s"
+msgstr "Orden de compra %(number)s"
+
+msgid "Status"
+msgstr "Estado"
+
+msgid "Ordered"
+msgstr "Pedida"
+
+msgid "Approved"
+msgstr "Aprobada"
+
+msgid "Approved on"
+msgstr "Aprobada el"
+
+msgid "Currency"
+msgstr "Moneda"
+
+msgid "Not set"
+msgstr "Sin definir"
+
+msgid "Order reference"
+msgstr "Referencia del pedido"
+
+msgid "Marked as ordered on"
+msgstr "Marcada como pedida el"
+
+msgid "Item"
+msgstr "Artículo"
+
+msgid "Amount"
+msgstr "Importe"
+
+msgid "Total"
+msgstr "Total"
+
+msgid "Total (%(currency)s)"
+msgstr "Total (%(currency)s)"
+
+msgid "Document of %(moment)s. The order can be cancelled later: check its status in the system."
+msgstr "Documento del %(moment)s. La orden se puede cancelar después: consulte su estado en el sistema."
+
+msgid "Contents code"
+msgstr "Código del contenido"
+
+msgid "Page %(number)s of %(count)s"
+msgstr "Página %(number)s de %(count)s"
+
+msgid "The ordered date must be from the approval of the purchase order on, and not after its cancellation."
+msgstr "La fecha del pedido debe ser desde la aprobación de la orden de compra en adelante, y no posterior a su cancelación."

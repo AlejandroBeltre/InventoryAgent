@@ -59,7 +59,7 @@ from tests.test_proposal_decisions import (
     post,
 )
 from tests.test_proposal_expiry import at
-from tests.test_proposal_states import a_proposal, approve_now, raw_state
+from tests.test_proposal_states import a_proposal, approve_now, order_now, raw_state
 from tests.test_proposals import TODAY, forecast_run, make_item, tenant
 from tests.test_risk_checks import bought
 
@@ -289,7 +289,11 @@ def test_every_endpoint_that_writes_is_listed() -> None:
         ("proposals:proposal-reject", "post"),
         ("proposals:proposal-cancel", "post"),
         ("proposals:proposal-edit", "post"),  # test_proposal_edit.py
+        ("proposals:proposal-mark-ordered", "post"),
     }
+
+
+VERBS = ("approve", "reject", "cancel", "mark-ordered")
 
 
 def test_a_proposal_and_its_lines_have_no_other_method(attempt: Attempt) -> None:
@@ -301,8 +305,7 @@ def test_a_proposal_and_its_lines_have_no_other_method(attempt: Attempt) -> None
         reverse("proposals:proposalline-list"),
         reverse("proposals:riskcheck-list"),
     ]
-    actions = ("approve", "reject", "cancel", "edit")
-    verbs = [reverse(f"proposals:proposal-{verb}", args=[pk]) for verb in actions]
+    verbs = [reverse(f"proposals:proposal-{v}", args=[pk]) for v in (*VERBS, "edit")]
     tries = [(url, method) for url in urls for method in ("post", "put", "patch", "delete")]
     tries += [(url, method) for url in verbs for method in ("put", "patch", "delete")]
     for url, method in tries:
@@ -324,6 +327,7 @@ APPROVED = {"approved", "ordered"}
         ("approve", "approver", WAITS, "proposal_not_waiting"),
         ("reject", "approver", WAITS, "proposal_not_waiting"),
         ("cancel", "admin", APPROVED, "proposal_not_approved"),
+        ("mark-ordered", "admin", {"approved"}, "proposal_not_approved"),
     ],
 )
 def test_each_decision_in_each_state(
@@ -340,13 +344,17 @@ def test_each_decision_in_each_state(
     body = body_for(verb, shown)
     if verb == "cancel":
         body["state"] = state if state in APPROVED else "approved"
+    if verb == "mark-ordered":
+        body = {"content_hash": shown["content_hash"], "order_reference": "PO-1"}
     known = AuditEvent.objects.all_tenants().count()
     response = post(verb, order.pk, user, body)
     if state in allowed:
         assert response.status_code == 200, response.content
         return
-    if verb != "cancel" and state is State.EXPIRED:
+    if verb in ("approve", "reject") and state is State.EXPIRED:
         code = "proposal_expired"
+    if verb == "mark-ordered" and state is State.ORDERED:
+        code = "proposal_already_ordered"
     assert answer(response) == (409, code)
     assert detail(order, user) == shown
     assert AuditEvent.objects.all_tenants().count() == known
@@ -553,6 +561,18 @@ def record_of(kind: str, order: Proposal, user: User, **changes: Any) -> dict[st
     return {**values, "cancelled_from": "approved"} if kind == "cancelled" else values
 
 
+def placement_of(order: Proposal, user: User, **changes: Any) -> dict[str, Any]:
+    return {
+        "tenant_id": order.tenant_id,
+        "proposal_id": order.pk,
+        "content_hash": "1:x",
+        "order_reference": "PO-1",
+        "placed_by_id": user.pk,
+        "placed_at": timezone.now(),
+        **changes,
+    }
+
+
 def commit() -> None:
     """Run the checks that wait for the end of the transaction."""
     with connection.cursor() as cursor:
@@ -648,9 +668,23 @@ def test_a_decision_belongs_to_the_tenant_of_its_proposal(world: World, tenant: 
             ("proposals_approval", approval_of(order, user, **other)),
             ("proposals_rejection", record_of("rejected", order, user, **other)),
             ("proposals_cancellation", record_of("cancelled", order, user, **other)),
+            ("proposals_placement", placement_of(order, user, **other)),
         ):
             with pytest.raises(IntegrityError, match="belongs to the tenant of its proposal"):
                 insert(table, **row)
+        approval = approve_now(order, user)
+        document = {
+            "proposal_id": order.pk,
+            "approval_id": approval.pk,
+            "state": "approved",
+            "language": "en",
+            "file_name": "x",
+            "sha256": "x",
+            "created_by_id": user.pk,
+            "created_at": timezone.now(),
+        }
+        with pytest.raises(IntegrityError, match="belongs to the tenant of its proposal"):
+            insert("proposals_orderdocument", **document, **other)
 
 
 @POSTGRES
@@ -683,6 +717,20 @@ def test_only_a_cancelled_order_has_a_cancellation(
         with pytest.raises(IntegrityError, match="only a cancelled proposal has a cancellation"):
             with transaction.atomic():
                 insert("proposals_cancellation", **row)
+                commit()
+
+
+@POSTGRES
+@pytest.mark.parametrize("state", [State.PROPOSED, State.APPROVED])
+def test_only_an_ordered_or_cancelled_order_has_a_placement(
+    world: World, tenant: Tenant, state: State
+) -> None:
+    """Otherwise nobody could mark it as ordered, because there can be only one."""
+    with tenant_context(tenant):
+        order = a_proposal(world, state)
+        with pytest.raises(IntegrityError, match="only an ordered or cancelled proposal"):
+            with transaction.atomic():
+                insert("proposals_placement", **placement_of(order, world.a.users["buyer"]))
                 commit()
 
 
@@ -736,4 +784,4 @@ def test_the_migrations_keep_the_approvals_that_exist(transactional_audit_db: No
         finally:
             migrate(*latest)
         assert Approval.objects.get(voided_at__isnull=True).revision == 1
-        change_state(order.pk, State.ORDERED, actor=buyer)
+        order_now(order, buyer)

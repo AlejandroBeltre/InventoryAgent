@@ -1,11 +1,12 @@
-"""Edit, approve, reject or cancel a proposal: who may, and what must be true then (FR-F2, FR-F5).
+"""Edit, approve, reject, cancel or place a proposal: who may, and what must be true then (FR-F2,
+FR-F5).
 
-`approve_proposal`, `reject_proposal` and `cancel_proposal` are what the endpoints call, and nothing
-else approves or rejects, or cancels what was approved. Each does everything in one transaction,
-under these locks (order: accounts/locking.py):
+`approve_proposal`, `reject_proposal`, `cancel_proposal` and `mark_ordered` are what the endpoints
+call, and nothing else approves, rejects or marks as ordered, or cancels what was approved. Each
+does everything in one transaction, under these locks (order: accounts/locking.py):
 
     role of the person, tenant (not to reject), proposal,
-    then its supplier parts, items and supplier (to approve only)
+    then its supplier parts, items and supplier (to approve and to mark as ordered)
 
 To approve or reject, it then checks, in this order:
 
@@ -42,6 +43,16 @@ nothing, and whoever edits may not approve afterwards. The contents must be the 
 saw, so that two editors do not undo each other's work. The owner decided on 2026-12-28 that a
 changed quantity that the supplier does not accept is refused (edits.quantity_problem), and that a
 proposal whose time has passed cannot be edited.
+
+MARKING AS ORDERED (S5-08, FR-F7) records that a person placed an approved order with the supplier,
+with the reference of that order. A buyer or an admin may do it, also the one who created it. The
+contents must be the ones the person saw and the ones that were approved. This system never contacts
+the supplier.
+
+An approved order whose supplier, item or supplier part was deactivated since can be neither printed
+nor marked as ordered, until it is active again. This follows the rule for new purchases and for
+approvals. It is a default that the owner has not confirmed: `_inactive_order` is the one place that
+decides it. An order that was already placed can always be printed.
 """
 
 from __future__ import annotations
@@ -70,8 +81,10 @@ from .contents import content_hash
 from .edits import LineEdit, QuantityProblem, edit_proposal, quantity_problem
 from .models import (
     REASON_LENGTH,
+    REFERENCE_LENGTH,
     WITH_APPROVAL,
     Cancellation,
+    Placement,
     Proposal,
     ProposalEdit,
     Rejection,
@@ -119,8 +132,22 @@ class EditRefusal(StrEnum):
 EDIT_REFUSALS = [reason.value for reason in EditRefusal]
 
 
+class OrderRefusal(StrEnum):
+    """Why an order cannot be printed or marked as ordered. The API uses the values as error
+    codes."""
+
+    NOT_APPROVED = "proposal_not_approved"
+    ALREADY_ORDERED = "proposal_already_ordered"  # to mark only
+    ROLE = "role"  # to mark only
+    INACTIVE = "proposal_inactive"
+
+
+ORDER_REFUSALS = [reason.value for reason in OrderRefusal]
+PDF_REFUSALS = [OrderRefusal.NOT_APPROVED.value, OrderRefusal.INACTIVE.value]
+
+
 class Refused(Exception):
-    def __init__(self, reason: Refusal | CancelRefusal | EditRefusal) -> None:
+    def __init__(self, reason: Refusal | CancelRefusal | EditRefusal | OrderRefusal) -> None:
         super().__init__(reason.value)
         self.reason = reason
 
@@ -163,11 +190,7 @@ def approval_refusal(
 ) -> Refusal | None:
     """Why a person who may do these actions cannot approve it as it is now, or None. They can still
     reject it."""
-    inactive_line = Q(item__is_active=False) | Q(supplier_part__is_active=False)
-    if (
-        not proposal.supplier.is_active
-        or proposal.lines.filter(inactive_line, removed_at__isnull=True).exists()
-    ):
+    if _has_inactive_reference(proposal):
         return Refusal.INACTIVE
     if severity is RiskSeverity.HIGH and Action.APPROVE_RISKY_PO not in actions:
         return Refusal.HIGH_RISK
@@ -196,6 +219,37 @@ def edit_refusal(proposal: Proposal, actions: frozenset[Action]) -> EditRefusal 
     return None
 
 
+def pdf_refusal(proposal: Proposal) -> OrderRefusal | None:
+    """Why nobody can print it, or None. Everybody who can see an order may print it."""
+    if proposal.state not in WITH_APPROVAL:
+        return OrderRefusal.NOT_APPROVED
+    return OrderRefusal.INACTIVE if _inactive_order(proposal) else None
+
+
+def mark_ordered_refusal(proposal: Proposal, actions: frozenset[Action]) -> OrderRefusal | None:
+    """The first reason why a person who may do these actions cannot mark it as ordered, or None."""
+    if proposal.state == State.ORDERED:
+        return OrderRefusal.ALREADY_ORDERED
+    if proposal.state != State.APPROVED:
+        return OrderRefusal.NOT_APPROVED
+    if Action.PLACE_PO not in actions:
+        return OrderRefusal.ROLE
+    return OrderRefusal.INACTIVE if _inactive_order(proposal) else None
+
+
+def _inactive_order(proposal: Proposal) -> bool:
+    """Whether a deactivation stops an approved order from being placed (see the module text)."""
+    return proposal.state == State.APPROVED and _has_inactive_reference(proposal)
+
+
+def _has_inactive_reference(proposal: Proposal) -> bool:
+    inactive_line = Q(item__is_active=False) | Q(supplier_part__is_active=False)
+    return (
+        not proposal.supplier.is_active
+        or proposal.lines.filter(inactive_line, removed_at__isnull=True).exists()
+    )
+
+
 def approve_proposal(
     proposal_id: int,
     *,
@@ -212,7 +266,7 @@ def approve_proposal(
     unless the login has a fresh MFA proof. Raises Refused, ProposalChanged, RiskChanged, Busy,
     WrongText, Proposal.DoesNotExist, or ValueError for a text that is too long.
     """
-    with _decision():
+    with one_decision():
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
@@ -240,7 +294,7 @@ def reject_proposal(
 ) -> None:
     """Reject the contents that the person saw. Raises as `approve_proposal`, not RiskChanged."""
     reason = _checked_reason(reason)
-    with _decision():
+    with one_decision():
         actions = lock_allowed_actions(actor)
         proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
         rejection = Rejection.objects.create(
@@ -269,7 +323,7 @@ def cancel_proposal(
 ) -> None:
     """Cancel the approved or ordered proposal that the person saw. Raises as `reject_proposal`."""
     reason = _checked_reason(reason)
-    with _decision(moved=CancelRefusal.NOT_APPROVED):
+    with one_decision(moved=CancelRefusal.NOT_APPROVED):
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
@@ -306,7 +360,7 @@ def revise_proposal(
 
     Raises Refused, ProposalChanged, QuantitiesRefused, Busy, Proposal.DoesNotExist, or InvalidEdit.
     """
-    with _decision():
+    with one_decision():
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
@@ -331,6 +385,36 @@ def revise_proposal(
         )
 
 
+def mark_ordered(proposal_id: int, *, actor: Any, order_reference: str, seen_hash: str) -> None:
+    """Record that the approved order that the person saw was placed. Raises Refused,
+    ProposalChanged, Busy, Proposal.DoesNotExist, or ValueError for a bad reference."""
+    order_reference = order_reference.strip()
+    if not 0 < len(order_reference) <= REFERENCE_LENGTH:
+        raise ValueError(f"an order needs a reference of at most {REFERENCE_LENGTH} characters")
+    with one_decision(moved=OrderRefusal.NOT_APPROVED):
+        actions = lock_allowed_actions(actor)
+        Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
+        proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
+        if reason_against := mark_ordered_refusal(proposal, actions):
+            raise Refused(reason_against)
+        if seen_hash != content_hash(proposal_id):
+            raise ProposalChanged(f"proposal {proposal_id} changed after it was read")
+        _lock_references(proposal)
+        placement = Placement.objects.create(
+            proposal=proposal,
+            order_reference=order_reference,
+            content_hash=seen_hash,
+            placed_by=actor,
+            placed_at=timezone.now(),
+        )
+        change_state(
+            proposal_id,
+            State.ORDERED,
+            actor=actor,
+            details={"order_reference": order_reference, "placement": placement.pk},
+        )
+
+
 def _checked_reason(reason: str) -> str:
     reason = reason.strip()
     if not 0 < len(reason) <= REASON_LENGTH:
@@ -339,7 +423,7 @@ def _checked_reason(reason: str) -> str:
 
 
 @contextmanager
-def _decision(moved: Refusal | CancelRefusal = Refusal.DECIDED) -> Iterator[None]:
+def one_decision(moved: Refusal | CancelRefusal | OrderRefusal = Refusal.DECIDED) -> Iterator[None]:
     """One transaction that does not wait for ever, with the refusals of the states in ours.
     `moved` is the one for a proposal in a state that this decision is not for."""
     try:
@@ -374,7 +458,7 @@ def _lock_proposal(
 
 
 def _lock_references(proposal: Proposal) -> None:
-    """A deactivation of what is ordered either is seen here or waits for the approval."""
+    """A deactivation of what is ordered either is seen here or waits until this is done."""
     lines = list(proposal.lines.filter(removed_at__isnull=True))
     try:
         lock_active_rows(SupplierPart, {line.supplier_part_id for line in lines})
