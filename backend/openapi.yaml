@@ -2911,9 +2911,9 @@ paths:
       description: |-
         Cancel an approved or ordered purchase order, for good.
 
-        It stops counting as on order, so its items can be proposed again. A purchase that was
-        recorded for it still counts until it is received. Nobody tells the supplier: when the
-        order was placed, a person has to.
+        It stops counting as on order, so its items can be proposed again. So does a purchase that
+        names it, up to the quantity of the order. One that does not name it still counts until it
+        is received. Nobody tells the supplier: when the order was placed, a person has to.
       parameters:
       - in: path
         name: id
@@ -2957,6 +2957,108 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: proposal_not_approved, proposal_changed, proposal_busy.
+  /api/proposals/{id}/mark-ordered/:
+    post:
+      operationId: proposals_mark_ordered_create
+      description: |-
+        Record that a person placed the approved order with the supplier, and its reference.
+
+        Nothing is sent to the supplier. The reference cannot be changed afterwards.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - proposals
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MarkOrderedRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalDetail'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: permission_denied, role.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: proposal_not_approved, proposal_already_ordered, proposal_inactive,
+            proposal_changed, approval_mismatch, proposal_busy.
+  /api/proposals/{id}/pdf/:
+    get:
+      operationId: proposals_pdf_retrieve
+      description: |-
+        The approved or ordered purchase order as a PDF, in the caller's language.
+
+        It is made at the first request and stored. It does not go to the supplier: a person does
+        that.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - proposals
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: permission_denied.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: proposal_not_approved, proposal_inactive, approval_mismatch,
+            proposal_busy.
+        '503':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: order_pdf_unavailable.
   /api/proposals/{id}/reject/:
     post:
       operationId: proposals_reject_create
@@ -3075,6 +3177,12 @@ paths:
           minimum: 1
           maximum: 100
         description: Rows per page (default 25, at most 100).
+      - in: query
+        name: proposal
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
       - in: query
         name: received
         schema:
@@ -6653,6 +6761,29 @@ components:
       - logged_out
       type: string
       description: '* `logged_out` - logged_out'
+    MarkOrderedRefusalEnum:
+      enum:
+      - proposal_not_approved
+      - proposal_already_ordered
+      - role
+      - proposal_inactive
+      type: string
+    MarkOrderedRequest:
+      type: object
+      properties:
+        order_reference:
+          type: string
+          minLength: 1
+          description: How the supplier or the buyer names the order.
+          maxLength: 100
+        content_hash:
+          type: string
+          minLength: 1
+          description: content_hash of the proposal that the person saw.
+          maxLength: 80
+      required:
+      - content_hash
+      - order_reference
     Member:
       type: object
       description: One member of the organisation. `id` is the membership id the member
@@ -7724,6 +7855,13 @@ components:
           type: integer
           minimum: 1
           nullable: true
+        proposal:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: 'The purchase order made here that this purchase records. Its
+            quantity then counts as recorded, and the rest of the order stays on order.
+            Null: not named.'
         location:
           type: integer
           minimum: 1
@@ -7950,6 +8088,11 @@ components:
           maxLength: 200
         is_active:
           type: boolean
+    PdfRefusalEnum:
+      enum:
+      - proposal_not_approved
+      - proposal_inactive
+      type: string
     Person:
       type: object
       properties:
@@ -7964,6 +8107,22 @@ components:
       required:
       - email
       - id
+    Placement:
+      type: object
+      properties:
+        order_reference:
+          type: string
+          readOnly: true
+        placed_by:
+          $ref: '#/components/schemas/Person'
+        placed_at:
+          type: string
+          format: date-time
+          description: When it was marked as ordered.
+      required:
+      - order_reference
+      - placed_at
+      - placed_by
     PlanInputs:
       type: object
       description: What the plan was computed from. Quantities are in stock units.
@@ -7995,6 +8154,17 @@ components:
           type: string
           format: date
           nullable: true
+        on_order_approved:
+          type: string
+          nullable: true
+          description: The part of on_order that is approved here and that no purchase
+            records yet. Null in older plans.
+        open_proposals:
+          type: array
+          items:
+            type: integer
+          nullable: true
+          description: The proposals of on_order_approved. Null in older plans.
         tier:
           type: integer
           nullable: true
@@ -8061,6 +8231,8 @@ components:
       - oldest_open_order
       - on_hand
       - on_order
+      - on_order_approved
+      - open_proposals
       - pack_size
       - pack_unit
       - review_period_days
@@ -8490,6 +8662,27 @@ components:
           oneOf:
           - $ref: '#/components/schemas/CancelRefusalEnum'
           - $ref: '#/components/schemas/NullEnum'
+        placement:
+          allOf:
+          - $ref: '#/components/schemas/Placement'
+          nullable: true
+          readOnly: true
+          description: Null unless somebody marked it as ordered. It stays after a
+            cancellation.
+        mark_ordered_refusal:
+          description: Why the caller cannot mark it as ordered. Null when they can.
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/MarkOrderedRefusalEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        pdf_refusal:
+          description: Why it has no PDF now. Null when it can be downloaded.
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/PdfRefusalEnum'
+          - $ref: '#/components/schemas/NullEnum'
         recent_cancellations:
           type: array
           items:
@@ -8514,7 +8707,10 @@ components:
       - high_risk_checks
       - id
       - line_count
+      - mark_ordered_refusal
       - medium_risk_checks
+      - pdf_refusal
+      - placement
       - recent_cancellations
       - reject_refusal
       - rejection
@@ -8693,6 +8889,13 @@ components:
           type: integer
           minimum: 1
           nullable: true
+        proposal:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: 'The purchase order made here that this purchase records. Its
+            quantity then counts as recorded, and the rest of the order stays on order.
+            Null: not named.'
         location:
           type: integer
           minimum: 1
@@ -8740,6 +8943,13 @@ components:
           type: integer
           minimum: 1
           nullable: true
+        proposal:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: 'The purchase order made here that this purchase records. Its
+            quantity then counts as recorded, and the rest of the order stays on order.
+            Null: not named.'
         location:
           type: integer
           minimum: 1

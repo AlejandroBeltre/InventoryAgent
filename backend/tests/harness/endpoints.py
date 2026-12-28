@@ -31,6 +31,8 @@ from proposals.models import (
     Approval,
     Cancellation,
     ItemPlan,
+    OrderDocument,
+    Placement,
     Proposal,
     ProposalEdit,
     ProposalLine,
@@ -379,11 +381,13 @@ def _seed_sale(tenant: Tenant) -> Sale:
 
 
 def _seed_purchase(tenant: Tenant) -> Purchase:
-    part = _seed_part(tenant)
+    line = _seed_line(tenant)
+    part = line.supplier_part
     purchase: Purchase = Purchase.objects.create(
         supplier=part.supplier,
         item=part.item,
         supplier_part=part,
+        proposal=line.proposal,
         location=_seed_location(tenant),
         ordered_date=_day(10),
         received_date=_day(3),
@@ -442,6 +446,7 @@ def _history_body(kind: str, item_id: Any, location_id: Any, **ids: Any) -> dict
             "received_date": _day(2),
             "quantity": "7.500",
             "unit_cost": "1.7500",
+            **({"proposal": ids["proposal"]} if "proposal" in ids else {}),
         }
     if kind == "stockrecord":
         return {
@@ -473,6 +478,7 @@ def _row_ids(obj: Any) -> dict[str, Any]:
     return {
         "supplier": getattr(obj, "supplier_id", None),
         "supplier_part": getattr(obj, "supplier_part_id", None),
+        "proposal": getattr(obj, "proposal_id", None),
     }
 
 
@@ -487,7 +493,14 @@ def _history_victim_payload(kind: str) -> Callable[[Any], dict[str, Any]]:
 
 def _history_missing_payload(kind: str) -> Callable[[Any], dict[str, Any]]:
     def build(_: Any) -> dict[str, Any]:
-        return _history_body(kind, 10**9, 10**9 + 1, supplier=10**9 + 2, supplier_part=10**9 + 3)
+        return _history_body(
+            kind,
+            10**9,
+            10**9 + 1,
+            supplier=10**9 + 2,
+            supplier_part=10**9 + 3,
+            proposal=10**9 + 4,
+        )
 
     return build
 
@@ -1194,6 +1207,13 @@ def _seed_decided(tenant: Tenant) -> Proposal:
         cancelled_at=now,
         reason=secret,
     )
+    Placement.objects.create(
+        proposal=proposal,
+        order_reference=f"secret-reference-{proposal.supplier.name}",
+        content_hash=seen,
+        placed_by=editor,
+        placed_at=now,
+    )
     change_state(proposal.pk, State.CANCELLED, actor=editor, details={"reason": secret})
 
     rejected = _seed_line(tenant).proposal
@@ -1272,6 +1292,7 @@ for _name in (
     "proposals:proposal-approve",
     "proposals:proposal-reject",
     "proposals:proposal-cancel",
+    "proposals:proposal-mark-ordered",
 ):
     REGISTRY.register(
         Endpoint(
@@ -1280,14 +1301,32 @@ for _name in (
             model=Proposal,
             seed=lambda t: _seed_line(t).proposal,
             marker=lambda o: o.supplier.name,
-            also_snapshot=(Approval, Rejection, Cancellation, RiskCheck),
+            also_snapshot=(Approval, Rejection, Cancellation, Placement, RiskCheck),
             readable=False,
             writable=False,
             read_only_reason=(
                 "An action: only POST is routed. The own-tenant success, the roles, and POST "
                 "answering a foreign id exactly like a missing one, are in "
-                "tests/test_proposal_decisions.py and tests/test_proposal_cancel.py."
+                "tests/test_proposal_decisions.py, tests/test_proposal_cancel.py and "
+                "tests/test_order_pdf.py."
             ),
-            no_foreign_keys_reason="The body has a reason, a hash and a revision or state, no id.",
+            no_foreign_keys_reason="The body has texts, a hash and a revision or state, no id.",
         )
     )
+REGISTRY.register(
+    Endpoint(
+        url_name="proposals:proposal-pdf",
+        kind="detail",
+        model=Proposal,
+        seed=lambda t: _seed_line(t).proposal,
+        marker=lambda o: o.supplier.name,
+        also_snapshot=(OrderDocument,),
+        readable=False,
+        writable=False,
+        read_only_reason=(
+            "Read only, and its text is compressed. The own-tenant success, and a foreign id "
+            "answered exactly like a missing one, are in tests/test_order_pdf.py."
+        ),
+        no_foreign_keys_reason=_NO_IDS_IN_BODY,
+    )
+)

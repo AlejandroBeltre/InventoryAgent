@@ -16,7 +16,7 @@ The repository is public and `docs/` is private: git ignores it. Never commit an
 
 ## Project rules (apply to every agent and every task)
 
-1. Human approval is structural. No code path may create or change an approved PO except the approve endpoint, used by a different user than the creator or any editor, with a fresh MFA check. One exception: the cancel endpoint, where a buyer or an admin cancels an approved or ordered PO with a recorded reason and a fresh MFA check. It changes nothing else, and a cancelled PO is final. Approval is bound to a hash of the proposal contents.
+1. Human approval is structural. No code path may create or change an approved PO except the approve endpoint, used by a different user than the creator or any editor, with a fresh MFA check. Two exceptions: the cancel endpoint, where a buyer or an admin cancels an approved or ordered PO with a recorded reason and a fresh MFA check, and the mark-ordered endpoint, where a buyer or an admin marks an approved PO as ordered with its order reference, without a fresh MFA check. Neither changes anything else, and a cancelled PO is final. Approval is bound to a hash of the proposal contents.
 2. Tenant isolation. Every tenant-owned model uses the tenant-scoped manager. Every new endpoint must be covered by the cross-tenant test harness.
 3. Loud failure. Every pipeline stage (import, forecast, policy, risk check) ends in an explicit status. No silent fallbacks, no swallowed exceptions, no silently corrected data. Missing or thin data produces INSUFFICIENT_DATA, never a guess.
 4. Deterministic decisions. Order quantities come from forecast quantiles and configured policy. No LLM in the decision path.

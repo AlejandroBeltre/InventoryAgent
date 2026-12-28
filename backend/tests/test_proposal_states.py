@@ -27,6 +27,7 @@ from proposals.models import (
     Approval,
     Cancellation,
     DirectWriteForbidden,
+    Placement,
     Proposal,
     Rejection,
     State,
@@ -67,6 +68,13 @@ ALLOWED = {
     ("approved", "cancelled"),
     ("approved", "proposed"),
     ("ordered", "cancelled"),
+}
+DECISIONS = {
+    "approve_proposal",
+    "reject_proposal",
+    "cancel_proposal",
+    "mark_ordered",
+    "decisions",
 }
 REASON: dict[str, Any] = {"reason": "no longer needed"}
 
@@ -119,6 +127,24 @@ def record_cancellation(proposal: Proposal, actor: Any) -> Cancellation:
     return cancellation
 
 
+def record_placement(proposal: Proposal, actor: Any) -> Placement:
+    """What the database asks for before an approved proposal is marked as ordered."""
+    placement: Placement = Placement.objects.create(
+        proposal=proposal,
+        order_reference="PO-1",
+        content_hash=content_hash(proposal.pk),
+        placed_by=actor,
+        placed_at=timezone.now(),
+    )
+    return placement
+
+
+def order_now(proposal: Proposal, actor: Any) -> None:
+    with transaction.atomic():
+        record_placement(proposal, actor)
+        change_state(proposal.pk, State.ORDERED, actor=actor)
+
+
 def record_rejection(proposal: Proposal, actor: Any) -> Rejection:
     """What the database asks for before a transaction that rejects a proposal ends."""
     rejection: Rejection = Rejection.objects.create(
@@ -142,6 +168,8 @@ def move(world: World, proposal: Proposal, state: State) -> Proposal:
         approve_now(proposal, actor)
     if state is State.CANCELLED and Approval.objects.filter(proposal=proposal).exists():
         record_cancellation(proposal, actor)
+    if state is State.ORDERED:
+        record_placement(proposal, actor)
     if state is State.REJECTED:
         record_rejection(proposal, actor)
     if state not in (State.PROPOSED, State.APPROVED):
@@ -181,6 +209,8 @@ def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: Sta
             else:
                 if new is State.CANCELLED and old is not State.PROPOSED:
                     record_cancellation(proposal, user)
+                if new is State.ORDERED:
+                    record_placement(proposal, user)
                 if new is State.REJECTED:
                     record_rejection(proposal, user)
                 change_state(proposal.pk, new, actor=user, details=REASON)
@@ -235,6 +265,10 @@ def test_the_database_has_the_same_table(world: World, tenant: Tenant, old: Stat
                         with pytest.raises(IntegrityError, match="only with a record"):
                             raw_state(proposal, new)
                         record_cancellation(proposal, world.a.users["admin"])
+                    if new == "ordered":
+                        with pytest.raises(IntegrityError, match="only with a record"):
+                            raw_state(proposal, new)
+                        record_placement(proposal, world.a.users["admin"])
                     raw_state(proposal, new)
                     transaction.set_rollback(True)
             else:
@@ -326,7 +360,7 @@ def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
         approve_now(proposal, world.a.users["approver"])
         for state in (State.APPROVED, State.ORDERED):
             if state is State.ORDERED:
-                change_state(proposal.pk, state, actor=world.a.users["buyer"])
+                order_now(proposal, world.a.users["buyer"])
             for details in (None, {}, {"reason": None}, {"reason": "  "}):
                 with pytest.raises(ValueError, match="needs a reason"):
                     change_state(
@@ -396,7 +430,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
                     approving.add(name)
                 if "edits" in parts:
                     editing.add(name)
-                if parts & {"approve_proposal", "reject_proposal", "cancel_proposal", "decisions"}:
+                if parts & DECISIONS:
                     deciding.add(name)
             if not isinstance(node, ast.Call):
                 continue
@@ -410,6 +444,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
         ("proposals/approvals.py", "State.APPROVED"),
         ("proposals/decisions.py", "State.REJECTED"),
         ("proposals/decisions.py", "State.CANCELLED"),
+        ("proposals/decisions.py", "State.ORDERED"),
         ("proposals/edits.py", "State.PROPOSED"),
     }
     # risk.py raises the revision when an approval finds another outcome.
@@ -418,10 +453,17 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     # The other three only mention it in a comment.
     comments = {"accounts/locking.py", "proposals/models.py", "proposals/contents.py"}
     assert named == comments | {name for name, _state in writers} | {"proposals/states.py"}
+    # documents.py asks whether an order may be printed (S5-08).
     # Only decisions.py approves, and views.py has the endpoints that call it (S5-03). The
     # serializers ask it who may decide. No endpoint edits yet.
     assert approving == {"proposals/decisions.py", "proposals/views.py"}
-    assert deciding == {"proposals/serializers.py", "proposals/views.py"}
+    assert deciding == {
+        "proposals/documents.py",
+        "proposals/serializers.py",
+        "proposals/views.py",
+    }
+    documents = (BACKEND / "proposals/documents.py").read_text(encoding="utf-8")
+    assert "from .decisions import Refused, one_decision, pdf_refusal\n" in documents
     assert editing == set()
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
     assert "from .approvals import ProposalChanged, WrongText\n" in views
@@ -430,10 +472,14 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     (imported,) = re.findall(r"from \.decisions import \(([^)]*)\)", serializers)
     assert set(imported.replace(",", " ").split()) == {
         "CANCEL_REFUSALS",
+        "ORDER_REFUSALS",
+        "PDF_REFUSALS",
         "REFUSALS",
         "Refusal",
         "approval_refusal",
         "cancel_refusal",
+        "mark_ordered_refusal",
+        "pdf_refusal",
         "refusal",
     }
 

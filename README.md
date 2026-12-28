@@ -64,6 +64,8 @@ Without `DATABASE_URL` the backend uses SQLite. Set `DJANGO_DEBUG=1` for local r
 
 To run background tasks without Docker, start one worker that reads every queue: `cd backend && celery -A config worker -Q celery,imports,forecasts`. Without `-Q`, file imports and forecast runs wait for ever in their own queues. Details: `docs/runbooks/workers.md`.
 
+The PDFs of approved orders are stored in `ORDER_PDF_DIR`, an absolute path that only the API service needs. In development it defaults to `backend/order-pdfs/`. Without it in production, a PDF answers with an error.
+
 ## Chronos-2 (optional)
 
 The pretrained forecasting model is off by default and in no default install or image. To use it on a machine that runs forecasts:
