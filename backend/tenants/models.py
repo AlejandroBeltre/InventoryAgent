@@ -36,15 +36,24 @@ class Tenant(models.Model):
     # S3-04: whether this tenant's forecasts may use Chronos-2. Read by tenants.forecasters; changed
     # only through accounts.services.set_tenant_chronos2 (audited).
     chronos2_enabled = models.BooleanField(default=False)
+    # S4-02: whose public holidays the forecasts may use, by ISO 3166-1 alpha-2 code. Null until it
+    # is chosen, and then no forecast uses holidays: never a guess. Changed only through
+    # accounts.services.set_tenant_country (audited).
+    country_code = models.CharField(max_length=2, null=True, blank=True)  # noqa: DJ001
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints: ClassVar[list[models.BaseConstraint]] = [
             models.CheckConstraint(
+                name="tenants_tenant_country_format",
+                condition=models.Q(country_code__isnull=True)
+                | models.Q(country_code__regex=r"^[A-Z]{2}$"),
+            ),
+            models.CheckConstraint(
                 name="tenants_tenant_currency_known",
                 condition=models.Q(currency_code__isnull=True)
                 | models.Q(currency_code__in=Currency.values),
-            )
+            ),
         ]
 
     def __str__(self) -> str:
