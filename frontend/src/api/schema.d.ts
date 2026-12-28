@@ -892,6 +892,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proposals/{id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Cancel an approved or ordered purchase order, for good.
+         *
+         *     It stops counting as on order, so its items can be proposed again. A purchase that was
+         *     recorded for it still counts until it is received. Nobody tells the supplier: when the
+         *     order was placed, a person has to.
+         */
+        post: operations["proposals_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proposals/{id}/reject/": {
         parameters: {
             query?: never;
@@ -1351,8 +1374,43 @@ export interface components {
             /** @description revision of the risk checks that the person saw. */
             revision: number;
         };
+        /**
+         * @description * `approved` - approved
+         *     * `ordered` - ordered
+         * @enum {string}
+         */
+        ApprovedStateEnum: "approved" | "ordered";
         /** @enum {unknown} */
         BlankEnum: "";
+        /** @enum {string} */
+        CancelRefusalEnum: "proposal_not_approved" | "role";
+        CancelRequest: {
+            reason: string;
+            /** @description content_hash of the proposal that the person saw. */
+            content_hash: string;
+            /**
+             * @description state of the proposal that the person saw.
+             *
+             *     * `approved` - approved
+             *     * `ordered` - ordered
+             */
+            state: components["schemas"]["ApprovedStateEnum"];
+        };
+        Cancellation: {
+            /** @description Id of the person. */
+            cancelled_by: number;
+            /** Format: date-time */
+            readonly cancelled_at: string;
+            /**
+             * @description Its state before: ordered when it had been placed.
+             *
+             *     * `approved` - approved
+             *     * `ordered` - ordered
+             */
+            cancelled_from: components["schemas"]["ApprovedStateEnum"];
+            readonly reason: string;
+            readonly content_hash: string;
+        };
         Category: {
             readonly id: number;
             name: string;
@@ -2974,6 +3032,10 @@ export interface components {
             readonly approve_refusal: (components["schemas"]["ProposalRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
             /** @description Why the caller cannot reject it. Null when they can, after a fresh MFA check. */
             readonly reject_refusal: (components["schemas"]["ProposalRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Null unless somebody cancelled it after its approval. When a proposal run cancelled it, see replaced_by_run. */
+            readonly cancellation: components["schemas"]["Cancellation"] | null;
+            /** @description Why the caller cannot cancel it. Null when they can, after a fresh MFA check. */
+            readonly cancel_refusal: (components["schemas"]["CancelRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
         };
         ProposalLine: {
             readonly id: number;
@@ -5966,6 +6028,53 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             /** @description proposal_not_waiting, proposal_expired, proposal_inactive, proposal_changed, risk_changed, proposal_busy. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proposals_cancel_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CancelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied, step_up_required, role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description proposal_not_approved, proposal_changed, proposal_busy. */
             409: {
                 headers: {
                     [name: string]: unknown;

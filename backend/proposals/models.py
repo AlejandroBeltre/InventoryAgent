@@ -20,7 +20,7 @@ A stored proposal and its lines change in two ways only, and every other write i
 * `edits.edit_proposal` changes the contents. It voids an approval first (FR-F3), and the database
   refuses other contents in any state but `proposed`.
 
-`decisions.py` says who may approve or reject, and is the only way to do it (FR-F2).
+`decisions.py` says who may approve, reject or cancel, and is the only way to do it (FR-F2).
 
 Lines and proposals are not deletable, by support either: they are the record of what was proposed.
 """
@@ -54,7 +54,7 @@ from engine.policy import PolicyReason, PolicyStatus
 from engine.risk import STATUS_OF_REASON, RiskKind, RiskReason, RiskSeverity, RiskStatus
 
 CENT = Decimal("0.01")
-REASON_LENGTH = 1000  # of an approval or a rejection
+REASON_LENGTH = 1000  # of an approval, a rejection or a cancellation
 
 
 def line_amount(quantity: Decimal, unit_cost: Decimal) -> Decimal:
@@ -498,6 +498,40 @@ class Rejection(OrderRecord):
 
     def __str__(self) -> str:
         return f"rejection of proposal {self.proposal_id}"
+
+
+class Cancellation(OrderRecord):
+    """Who cancelled an approved or ordered proposal, when and why (S5-14). It never changes.
+
+    A trigger refuses to cancel such a proposal without this record. One that a new generation
+    replaced before anybody approved it has none: see Proposal.replaced_by.
+    """
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="cancellations")
+    cancelled_from = models.CharField(max_length=20, choices=[(s, s) for s in WITH_APPROVAL])
+    content_hash = models.CharField(max_length=80)  # of the contents that the person saw
+    cancelled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    cancelled_at = models.DateTimeField()
+    reason = models.TextField(max_length=REASON_LENGTH)
+
+    class Meta(OrderRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "proposal"], name="uniq_cancellation_proposal"
+            ),
+            models.CheckConstraint(
+                condition=Q(cancelled_from__in=WITH_APPROVAL), name="cancellation_from_valid"
+            ),
+            models.CheckConstraint(
+                condition=~Q(content_hash="") & ~Q(reason=""), name="cancellation_hash_and_reason"
+            ),
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"cancellation of proposal {self.proposal_id}"
 
 
 # The checks of the whole order. The others check one line.

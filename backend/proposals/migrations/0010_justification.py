@@ -68,7 +68,7 @@ def refuse_to_lose_records(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("proposals", "0008_decisions"),
+        ("proposals", "0009_cancellation"),
         ("tenants", "0006_exchange_rate"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

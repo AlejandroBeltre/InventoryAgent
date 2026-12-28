@@ -1097,6 +1097,12 @@ msgstr "Usted editó esta propuesta, así que no puede aprobarla ni rechazarla."
 msgid "Only the Approver role can approve or reject a proposal."
 msgstr "Solo el rol Aprobador puede aprobar o rechazar una propuesta."
 
+msgid "Only an approved or ordered purchase order can be cancelled."
+msgstr "Solo se puede cancelar una orden de compra aprobada o pedida."
+
+msgid "Only a buyer or an administrator can cancel a purchase order."
+msgstr "Solo un comprador o un administrador puede cancelar una orden de compra."
+
 msgid "The supplier, an item or a supplier part of this order is no longer active, so the order cannot be approved. Activate it again or reject the proposal."
 msgstr "El proveedor, un artículo o una relación proveedor-artículo de este pedido ya no está activo, así que el pedido no se puede aprobar. Actívelo de nuevo o rechace la propuesta."
 

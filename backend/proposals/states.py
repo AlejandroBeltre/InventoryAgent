@@ -1,14 +1,15 @@
 """The states of a proposal and the only way to change them (FR-F1).
 
     proposed  -> approved, rejected, expired, cancelled
-    approved  -> ordered, cancelled with a reason, or proposed again when a change of its contents
+    approved  -> ordered, cancelled by a person, or proposed again when a change of its contents
                  voids the approval (FR-F3)
+    ordered   -> cancelled by a person
 
-Cancelling an approved proposal is a default that the owner has not confirmed. Without it, one that
-is never ordered counts as on order for ever. To switch it off, take CANCELLED out of the APPROVED
-row of TRANSITIONS and make the database trigger again in a migration.
+A person cancels an approved or ordered one with a reason (S5-14, owner decision 2026-12-28), so
+that an order that is never placed or never delivered does not count as on order for ever. The
+database asks for its Cancellation record.
 
-Rejected, expired, cancelled and ordered are final. `change_state` refuses every other pair with
+Rejected, expired and cancelled are final. `change_state` refuses every other pair with
 IllegalTransition, and records an audit event with every change. The model refuses to write `state`
 in any other way, and a database trigger refuses the same pairs again, whoever writes.
 
@@ -20,7 +21,8 @@ with ProposalExpired, whether or not the job of expiry.py has run, and the datab
 
 `change_state` knows which moves exist, not who may make them. The rules of an approval (another
 person, fresh MFA) belong to decisions.py, so nothing may pass APPROVED here except approvals.py,
-and nothing REJECTED except decisions.py. tests/test_proposal_states.py lists every caller.
+and nothing REJECTED except decisions.py, which also cancels what was approved.
+tests/test_proposal_states.py lists every caller.
 """
 
 from __future__ import annotations
@@ -42,7 +44,7 @@ TRANSITIONS: Mapping[State, frozenset[State]] = {
     State.REJECTED: frozenset(),
     State.EXPIRED: frozenset(),
     State.CANCELLED: frozenset(),
-    State.ORDERED: frozenset(),
+    State.ORDERED: frozenset({State.CANCELLED}),
 }
 
 # The refusal of the database (migration 0005), whose clock can be ahead of ours.
@@ -93,8 +95,8 @@ def change_state(
 
     The state is read under a row lock, so of two changes at once the second sees the first.
     `actor` is None only for an expiry, which no person decides. `details` go in the audit event;
-    to cancel an approved proposal they need a `reason`. `replaced_by` is the generation that
-    cancels it.
+    to cancel an approved or ordered proposal they need a `reason`. `replaced_by` is the
+    generation that cancels it.
     Raises IllegalTransition, ApprovalMismatch, ProposalExpired, or Proposal.DoesNotExist.
     """
     to = State(to)
@@ -109,9 +111,9 @@ def change_state(
             raise ProposalExpired(proposal_id, proposal.expires_at)
         if to is State.EXPIRED and not proposal.is_overdue():
             raise ValueError("the time of the proposal has not passed")
-        if current is State.APPROVED and to is State.CANCELLED:
+        if current in WITH_APPROVAL and to is State.CANCELLED:
             if not str((details or {}).get("reason") or "").strip():
-                raise ValueError("cancelling an approved proposal needs a reason")
+                raise ValueError("cancelling an approved or ordered proposal needs a reason")
         event = dict(details or {})
         now = timezone.now()
         approval = Approval.objects.filter(proposal=proposal, voided_at__isnull=True).first()
@@ -153,16 +155,17 @@ def change_state(
 
 
 def lock_proposed() -> list[int]:
-    """Lock every proposal that can still change, and return the ids of those that wait for a
-    decision.
+    """Lock every proposal that is proposed or approved, and return the ids of those that wait for
+    a decision.
 
     An approval that is under way finishes first, and its proposal is then not in the list. One that
     comes later waits until the caller's transaction ends. The approved ones are locked too, because
-    an approval can be voided or cancelled, and then its proposal is on order no more.
+    an approval can be voided, and then its proposal is on order no more. An ordered one can only be
+    cancelled, and that waits for the tenant row, which the caller holds (decisions.py).
     """
     rows = (
         Proposal.objects.select_for_update(no_key=True)
-        .filter(state__in=[state for state, after in TRANSITIONS.items() if after])
+        .filter(state__in=[State.PROPOSED, State.APPROVED])
         .order_by("pk")
         .values_list("pk", "state")
     )

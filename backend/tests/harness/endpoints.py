@@ -28,6 +28,7 @@ from policies.models import PolicySettings, RiskSettings
 from proposals.contents import content_hash
 from proposals.models import (
     Approval,
+    Cancellation,
     ItemPlan,
     Proposal,
     ProposalEdit,
@@ -1169,7 +1170,8 @@ def _secret_reason(proposal: Proposal) -> str:
 
 
 def _seed_decided(tenant: Tenant) -> Proposal:
-    """With the people and texts that the detail nests: an editor, a void approval, a rejection."""
+    """With the people and texts that the detail nests: an editor, a void approval, a rejection and
+    a cancellation."""
     proposal: Proposal = _seed_line(tenant).proposal
     token, now = _fresh(), timezone.now()
     people = [
@@ -1195,6 +1197,14 @@ def _seed_decided(tenant: Tenant) -> Proposal:
         content_hash=seen,
         rejected_by=people[1],
         rejected_at=now,
+        reason=_secret_reason(proposal),
+    )
+    Cancellation.objects.create(
+        proposal=proposal,
+        cancelled_from="approved",
+        content_hash=seen,
+        cancelled_by=people[0],
+        cancelled_at=now,
         reason=_secret_reason(proposal),
     )
     return proposal
@@ -1260,7 +1270,11 @@ for _name, _model, _seed, _marker, _kinds, _reason in _PROPOSAL_ROUTES:
             )
         )
 
-for _name in ("proposals:proposal-approve", "proposals:proposal-reject"):
+for _name in (
+    "proposals:proposal-approve",
+    "proposals:proposal-reject",
+    "proposals:proposal-cancel",
+):
     REGISTRY.register(
         Endpoint(
             url_name=_name,
@@ -1268,14 +1282,14 @@ for _name in ("proposals:proposal-approve", "proposals:proposal-reject"):
             model=Proposal,
             seed=lambda t: _seed_line(t).proposal,
             marker=lambda o: o.supplier.name,
-            also_snapshot=(Approval, Rejection, RiskCheck),
+            also_snapshot=(Approval, Rejection, Cancellation, RiskCheck),
             readable=False,
             writable=False,
             read_only_reason=(
                 "An action: only POST is routed. The own-tenant success, the roles, and POST "
                 "answering a foreign id exactly like a missing one, are in "
-                "tests/test_proposal_decisions.py."
+                "tests/test_proposal_decisions.py and tests/test_proposal_cancel.py."
             ),
-            no_foreign_keys_reason="The body has a reason, a hash and a revision, and no id.",
+            no_foreign_keys_reason="The body has a reason, a hash and a revision or state, no id.",
         )
     )

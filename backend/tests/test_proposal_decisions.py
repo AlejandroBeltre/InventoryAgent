@@ -663,6 +663,24 @@ def test_an_edit_voids_a_justified_approval_and_the_next_one_needs_its_own(
     assert justify(risky, elevated, "More guests").json()["approval"]["revision"] == 2
 
 
+def test_a_justified_order_can_be_cancelled(
+    world: World, tenant: Tenant, risky: Proposal, elevated: User
+) -> None:
+    assert justify(risky, elevated).status_code == 200
+    admin = world.a.users["admin"]
+    enable_mfa(admin)
+    shown = detail(risky, admin)
+    body = {
+        "reason": "No longer needed",
+        "content_hash": shown["content_hash"],
+        "state": "approved",
+    }
+    response = post("cancel", risky.pk, admin, body)
+    assert response.status_code == 200, response.content
+    approval = response.json()["approval"]
+    assert (approval["justification"], approval["voided_at"] is None) == ("The feast week", False)
+
+
 def test_the_permission_does_not_replace_the_other_rules(
     world: World, tenant: Tenant, risky: Proposal, elevated: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -813,8 +831,8 @@ def test_a_justification_never_changes(tenant: Tenant, risky: Proposal, elevated
             connection.cursor() as cursor,
         ):
             cursor.execute(f"UPDATE proposals_approval SET {change}")  # noqa: S608
-    migration = import_module("proposals.migrations.0009_justification")
-    state = MigrationLoader(connection).project_state(("proposals", "0009_justification"))
+    migration = import_module("proposals.migrations.0010_justification")
+    state = MigrationLoader(connection).project_state(("proposals", "0010_justification"))
     with pytest.raises(RuntimeError, match="Refusing to reverse"):
         migration.refuse_to_lose_records(state.apps, None)
 
