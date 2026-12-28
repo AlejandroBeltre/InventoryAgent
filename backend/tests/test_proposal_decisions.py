@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 from accounts._write_guard import service_writes
-from accounts.models import Membership, User
+from accounts.models import Membership, MfaCredential, User
 from audit.models import AuditEvent
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
@@ -41,7 +41,7 @@ from tests.membership_helpers import member
 from tests.mfa_helpers import enable_mfa
 from tests.test_proposal_expiry import at
 from tests.test_proposal_states import a_proposal, move
-from tests.test_proposals import forecast_run, get, make_item, tenant
+from tests.test_proposals import forecast_run, get, make_item, part, tenant
 
 __all__ = ["tenant"]  # the fixture
 
@@ -319,6 +319,34 @@ def test_the_role_and_the_proof_are_read_again_inside(
 
 
 @BOTH
+def test_a_proof_that_ends_during_the_wait_does_not_count(
+    world: World, order: Proposal, verb: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The endpoint passes the real check into the transaction."""
+    approver = world.a.users["approver"]
+    real = decisions.lock_allowed_actions
+
+    def wait(user: User) -> Any:
+        MfaCredential.objects.filter(user=user).delete()  # an administrator resets it meanwhile
+        return real(user)
+
+    monkeypatch.setattr(decisions, "lock_allowed_actions", wait)
+    assert answer(decide(verb, order, approver)) == (403, "step_up_required")
+    assert undecided(order)
+
+
+@BOTH
+def test_a_wait_that_is_too_long_has_its_own_answer(
+    world: World, order: Proposal, verb: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(*_args: Any, **_kwargs: Any) -> None:
+        raise decisions.Busy("locked")
+
+    monkeypatch.setattr(decisions, f"{verb}_proposal", busy)
+    assert answer(decide(verb, order, world.a.users["approver"])) == (409, "proposal_busy")
+
+
+@BOTH
 def test_another_tenants_proposal_is_like_a_missing_one(
     world: World, order: Proposal, verb: str
 ) -> None:
@@ -467,6 +495,20 @@ def test_an_outcome_that_another_approver_uncovered_must_be_seen(
     assert answer(post("approve", order.pk, approver, old)) == (409, "risk_changed")
     assert detail(order, approver)["revision"] == 3
     assert undecided(order)
+
+
+def test_another_reason_for_the_same_severity_is_shown_first(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        cap("59.99")
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    with tenant_context(tenant), pytest.MonkeyPatch.context() as patch:
+        # HIGH as before, but now because the check itself fails.
+        patch.setattr("proposals.risk.check_budget", None)
+        assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+        assert RiskCheck.objects.get(kind="BUDGET_CAP", revision=3).reason == "CHECK_FAILED"
 
 
 @pytest.mark.parametrize("elevated", [False, True])
@@ -633,3 +675,52 @@ def test_two_people_at_once_and_a_tenant_that_stays_locked(
         order.refresh_from_db()
         assert order.state == {"approve": "approved", "reject": "rejected"}[won]
         assert Approval.objects.count() + Rejection.objects.count() == 1
+
+
+@POSTGRES
+def test_two_approvals_at_once_cannot_pass_one_cap_together(transactional_audit_db: None) -> None:
+    """The cap is lowered after the checks. Each order fits in it alone, and not with the other."""
+    tenant = Tenant.objects.create(name="Race", slug="race")
+    buyer, one, two = [
+        member(User.objects.create_user(f"{name}@example.com", PASSWORD), tenant, role).user
+        for name, role in (("buyer", "buyer"), ("one", "approver"), ("two", "approver"))
+    ]
+    with tenant_context(tenant):
+        forecast_run(buyer)
+        make_item("A")
+        part(make_item("B", parts=False), "Other")
+        services.generate(buyer)
+        seen = {pk: content_hash(pk) for pk in Proposal.objects.values_list("pk", flat=True)}
+        assert len(seen) == 2
+        cap("100.00")
+    start = threading.Barrier(2)
+    results: list[object] = []
+
+    def run(pk: int, actor: User) -> None:
+        try:
+            start.wait(20)
+            with tenant_context(tenant):
+                approve_proposal(
+                    pk,
+                    actor=actor,
+                    check_mfa=lambda: None,
+                    reason="x",
+                    seen_hash=seen[pk],
+                    seen_revision=1,
+                )
+            results.append("approved")
+        except Exception as exc:  # noqa: BLE001 (checked below)
+            results.append(exc)
+        finally:
+            connection.close()
+
+    threads = [
+        threading.Thread(target=run, args=args) for args in zip(seen, (one, two), strict=True)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert [type(result) for result in results] == [decisions.RiskChanged] * 2
+    with tenant_context(tenant):
+        assert not Approval.objects.exists()

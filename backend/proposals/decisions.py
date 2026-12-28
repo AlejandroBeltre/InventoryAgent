@@ -119,9 +119,8 @@ def approve_proposal(
     """
     with _decision():
         actions = lock_allowed_actions(actor)
-        check_mfa()
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
-        proposal = _lock_proposal(proposal_id, actor, actions, seen_hash)
+        proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
         risk_changed = proposal.revision != seen_revision or recheck_proposal(proposal, actor)
         if not risk_changed:
             severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
@@ -151,8 +150,7 @@ def reject_proposal(
         raise ValueError(f"a rejection needs a reason of at most {REASON_LENGTH} characters")
     with _decision():
         actions = lock_allowed_actions(actor)
-        check_mfa()
-        proposal = _lock_proposal(proposal_id, actor, actions, seen_hash)
+        proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
         rejection = Rejection.objects.create(
             proposal=proposal,
             content_hash=seen_hash,
@@ -187,9 +185,14 @@ def _decision() -> Iterator[None]:
 
 
 def _lock_proposal(
-    proposal_id: int, actor: Any, actions: frozenset[Action], seen_hash: str
+    proposal_id: int,
+    actor: Any,
+    actions: frozenset[Action],
+    check_mfa: Callable[[], None],
+    seen_hash: str,
 ) -> Proposal:
     proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
+    check_mfa()  # after the last wait
     if reason_against := refusal(proposal, actor.pk, actions):
         raise Refused(reason_against)
     if seen_hash != content_hash(proposal_id):
