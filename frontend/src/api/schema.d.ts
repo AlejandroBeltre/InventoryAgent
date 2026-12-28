@@ -886,6 +886,23 @@ export interface paths {
         patch: operations["purchases_partial_update"];
         trace?: never;
     };
+    "/api/risk-checks/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The outcome of every risk check. Filter by `proposal`. A flag is one with a severity. */
+        get: operations["risk_checks_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/sales/": {
         parameters: {
             query?: never;
@@ -1193,10 +1210,11 @@ export interface components {
          * @description * `forecast_run_failed` - forecast_run_failed
          *     * `forecast_run_partial` - forecast_run_partial
          *     * `proposal_run_partial` - proposal_run_partial
+         *     * `risk_check_failed` - risk_check_failed
          *     * `forecast_run_without_rates` - forecast_run_without_rates
          * @enum {string}
          */
-        AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial" | "proposal_run_partial" | "forecast_run_without_rates";
+        AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial" | "proposal_run_partial" | "risk_check_failed" | "forecast_run_without_rates";
         /** @enum {unknown} */
         BlankEnum: "";
         Category: {
@@ -2205,6 +2223,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Purchase"][];
         };
+        PaginatedRiskCheckList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["RiskCheck"][];
+        };
         PaginatedSaleList: {
             /** @example 123 */
             count: number;
@@ -2622,6 +2655,12 @@ export interface components {
              * @description The sum of the amounts of the lines.
              */
             total: string;
+            /** @description The highest severity of its risk checks. Null when all of them passed. */
+            readonly risk_severity: (components["schemas"]["RiskSeverityEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Risk checks with the severity HIGH. */
+            high_risk_checks: number;
+            /** @description With the severity MEDIUM. */
+            medium_risk_checks: number;
             /** Format: date-time */
             readonly created_at: string;
         };
@@ -2727,6 +2766,100 @@ export interface components {
          * @enum {string}
          */
         RequiredReasonEnum: "role_approver" | "role_admin" | "tenant_setting" | "admin_reset";
+        RiskCheck: {
+            readonly id: number;
+            proposal: number;
+            /** @description Null for a check of the whole order. */
+            line: number | null;
+            readonly item_sku: string | null;
+            readonly item_name: string | null;
+            kind: components["schemas"]["RiskKindEnum"];
+            status: components["schemas"]["RiskStatusEnum"];
+            /**
+             * @description Null only when the check passed.
+             *
+             *     * `MEDIUM` - MEDIUM
+             *     * `HIGH` - HIGH
+             */
+            severity: (components["schemas"]["RiskSeverityEnum"] | components["schemas"]["NullEnum"]) | null;
+            reason: components["schemas"]["RiskReasonEnum"];
+            /** @description The reason in words, with its numbers. */
+            readonly message: string;
+            readonly rules_version: string;
+            readonly numbers: components["schemas"]["RiskNumbers"];
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /**
+         * @description * `UNIT_PRICE` - UNIT_PRICE
+         *     * `QUANTITY` - QUANTITY
+         *     * `NEW_SUPPLIER` - NEW_SUPPLIER
+         *     * `DUPLICATE` - DUPLICATE
+         * @enum {string}
+         */
+        RiskKindEnum: "UNIT_PRICE" | "QUANTITY" | "NEW_SUPPLIER" | "DUPLICATE";
+        /** @description What the check compared. A number that its kind of check does not have is null. */
+        RiskNumbers: {
+            unit_cost: string | null;
+            /** @description The median of the past purchases of the item. */
+            typical_cost: string | null;
+            change_percent: string | null;
+            /** @description The past purchases: of the item, or from the supplier in NEW_SUPPLIER. */
+            purchases: number | null;
+            history_days: number | null;
+            min_purchases: number | null;
+            above_medium_percent: string | null;
+            above_high_percent: string | null;
+            below_medium_percent: string | null;
+            quantity: string | null;
+            /** @description In stock plus on order. */
+            position: string | null;
+            /** @description The need in the forecast. */
+            needed: string | null;
+            /** @description The position plus the order. */
+            stock_after: string | null;
+            times_needed: string | null;
+            medium_times: string | null;
+            high_times: string | null;
+            /** Format: date */
+            first_purchase: string | null;
+            days: number | null;
+            tolerance_percent: string | null;
+            recent_orders: number | null;
+            /** @description Of the most similar recent order. */
+            other_quantity: string | null;
+            /** Format: date */
+            other_date: string | null;
+        };
+        /**
+         * @description * `PRICE_IN_RANGE` - PRICE_IN_RANGE
+         *     * `PRICE_ABOVE_HISTORY` - PRICE_ABOVE_HISTORY
+         *     * `PRICE_BELOW_HISTORY` - PRICE_BELOW_HISTORY
+         *     * `PRICE_HISTORY_SHORT` - PRICE_HISTORY_SHORT
+         *     * `QUANTITY_IN_RANGE` - QUANTITY_IN_RANGE
+         *     * `QUANTITY_ABOVE_FORECAST` - QUANTITY_ABOVE_FORECAST
+         *     * `QUANTITY_BELOW_FORECAST` - QUANTITY_BELOW_FORECAST
+         *     * `NO_FORECAST` - NO_FORECAST
+         *     * `SUPPLIER_KNOWN` - SUPPLIER_KNOWN
+         *     * `SUPPLIER_NEW` - SUPPLIER_NEW
+         *     * `NO_PURCHASE_HISTORY` - NO_PURCHASE_HISTORY
+         *     * `NO_DUPLICATE` - NO_DUPLICATE
+         *     * `SAME_ORDER_AGAIN` - SAME_ORDER_AGAIN
+         *     * `ITEM_ORDERED_RECENTLY` - ITEM_ORDERED_RECENTLY
+         *     * `CHECK_FAILED` - CHECK_FAILED
+         * @enum {string}
+         */
+        RiskReasonEnum: "PRICE_IN_RANGE" | "PRICE_ABOVE_HISTORY" | "PRICE_BELOW_HISTORY" | "PRICE_HISTORY_SHORT" | "QUANTITY_IN_RANGE" | "QUANTITY_ABOVE_FORECAST" | "QUANTITY_BELOW_FORECAST" | "NO_FORECAST" | "SUPPLIER_KNOWN" | "SUPPLIER_NEW" | "NO_PURCHASE_HISTORY" | "NO_DUPLICATE" | "SAME_ORDER_AGAIN" | "ITEM_ORDERED_RECENTLY" | "CHECK_FAILED";
+        /** @enum {string} */
+        RiskSeverityEnum: "MEDIUM" | "HIGH";
+        /**
+         * @description * `PASSED` - PASSED
+         *     * `FLAGGED` - FLAGGED
+         *     * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+         *     * `FAILED` - FAILED
+         * @enum {string}
+         */
+        RiskStatusEnum: "PASSED" | "FLAGGED" | "INSUFFICIENT_DATA" | "FAILED";
         /**
          * @description * `admin` - admin
          *     * `buyer` - buyer
@@ -3119,7 +3252,7 @@ export interface operations {
     alerts_list: {
         parameters: {
             query?: {
-                code?: "forecast_run_failed" | "forecast_run_partial" | "proposal_run_partial" | "forecast_run_without_rates";
+                code?: "forecast_run_failed" | "forecast_run_partial" | "proposal_run_partial" | "risk_check_failed" | "forecast_run_without_rates";
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
                 ordering?: ("code" | "created_at" | "id" | "-code" | "-created_at" | "-id")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */
@@ -5465,6 +5598,42 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    risk_checks_list: {
+        parameters: {
+            query?: {
+                kind?: "UNIT_PRICE" | "QUANTITY" | "NEW_SUPPLIER" | "DUPLICATE";
+                line?: number;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: id. The id is always the last key. */
+                ordering?: ("id" | "kind" | "-id" | "-kind")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                proposal?: number;
+                /** @description A search term. */
+                search?: string;
+                severity?: "MEDIUM" | "HIGH";
+                status?: "PASSED" | "FLAGGED" | "INSUFFICIENT_DATA" | "FAILED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedRiskCheckList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
         };
     };
     sales_list: {

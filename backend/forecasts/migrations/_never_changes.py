@@ -40,7 +40,7 @@ def never_changes_trigger(table: str) -> migrations.RunPython:
                 columns = [
                     c.name for c in connection.introspection.get_table_description(cursor, table)
                 ]
-            columns.remove("deleted_at")
+            columns = [column for column in columns if column != "deleted_at"]
             statements = [
                 f"""
                 CREATE TRIGGER {table}_no_change BEFORE UPDATE OF {", ".join(columns)} ON {table}

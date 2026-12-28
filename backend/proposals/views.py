@@ -5,6 +5,7 @@
     GET  proposals/?run=<id>, proposals/<id>/  one draft purchase order per supplier
     GET  proposal-lines/?proposal=<id>         its lines, with explanation, inputs and versions
     GET  item-plans/?run=<id>&status=NO_ORDER  the outcome of every item, ordered or not
+    GET  risk-checks/?proposal=<id>            what the risk checks found, passed ones included
 
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW, another
 tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO.
@@ -20,8 +21,8 @@ from catalog.api_errors import api_error
 from catalog.filters import QueryFilter, parse_id_param
 from catalog.services import InactiveReference
 from catalog.views import CAN_VIEW, ListMixin, RetrieveMixin
-from django.db.models import Count, F, Sum
-from django.db.models.functions import Round
+from django.db.models import Count, F, OuterRef, Subquery, Sum
+from django.db.models.functions import Coalesce, Round
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from history.filters import choice_param
@@ -31,13 +32,29 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
 
+from engine.risk import RiskSeverity
+
 from . import services
-from .models import STATUSES, ItemPlan, Proposal, ProposalLine, ProposalRun, Reason, Source, State
+from .models import (
+    RISK_KINDS,
+    RISK_SEVERITIES,
+    RISK_STATUSES,
+    STATUSES,
+    ItemPlan,
+    Proposal,
+    ProposalLine,
+    ProposalRun,
+    Reason,
+    RiskCheck,
+    Source,
+    State,
+)
 from .serializers import (
     ItemPlanSerializer,
     ProposalLineSerializer,
     ProposalRunSerializer,
     ProposalSerializer,
+    RiskCheckSerializer,
 )
 
 CAN_CREATE_PO = require(Action.CREATE_PO)
@@ -64,6 +81,12 @@ _REFUSALS: dict[type[Exception], tuple[str, Any]] = {
         _("An item or a supplier was deactivated in the meantime. Try again."),
     ),
 }
+
+
+def _count_checks(severity: RiskSeverity) -> Coalesce:
+    checks = RiskCheck.objects.filter(proposal=OuterRef("pk"), severity=severity.value)
+    count = checks.order_by().values("proposal").annotate(n=Count("pk")).values("n")
+    return Coalesce(Subquery(count), 0)
 
 
 class ProposalRunViewSet(ListMixin, RetrieveMixin):
@@ -120,8 +143,12 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     def get_queryset(self) -> Any:
         # PostgreSQL rounds a half away from zero, as ProposalLine.amount does.
         amount = Round(F("lines__quantity") * F("lines__unit_cost"), 2)
+        # Counted in subqueries: a second join would multiply the lines.
         return Proposal.objects.select_related("supplier").annotate(
-            line_count=Count("lines"), total=Sum(amount)
+            line_count=Count("lines"),
+            total=Sum(amount),
+            high_risk_checks=_count_checks(RiskSeverity.HIGH),
+            medium_risk_checks=_count_checks(RiskSeverity.MEDIUM),
         )
 
 
@@ -158,3 +185,21 @@ class ItemPlanViewSet(ListMixin):
 
     def get_queryset(self) -> Any:
         return ItemPlan.objects.select_related("item")
+
+
+class RiskCheckViewSet(ListMixin):
+    """The outcome of every risk check. Filter by `proposal`. A flag is one with a severity."""
+
+    serializer_class = RiskCheckSerializer
+    ordering_map = {"id": "id", "kind": "kind"}
+    default_ordering = ["id"]
+    query_filters = {
+        "proposal": QueryFilter("proposal_id", parse_id_param),
+        "line": QueryFilter("line_id", parse_id_param),
+        "kind": QueryFilter("kind", choice_param(tuple(RISK_KINDS))),
+        "status": QueryFilter("status", choice_param(tuple(RISK_STATUSES))),
+        "severity": QueryFilter("severity", choice_param(tuple(RISK_SEVERITIES))),
+    }
+
+    def get_queryset(self) -> Any:
+        return RiskCheck.objects.select_related("line__item")

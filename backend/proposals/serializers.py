@@ -9,8 +9,24 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tenants.models import Currency
 
-from .messages import reason_message
-from .models import STATUSES, ItemPlan, Proposal, ProposalLine, ProposalRun, Reason, Source, State
+from engine.risk import RiskSeverity
+
+from .messages import reason_message, risk_message
+from .models import (
+    RISK_KINDS,
+    RISK_REASONS,
+    RISK_SEVERITIES,
+    RISK_STATUSES,
+    STATUSES,
+    ItemPlan,
+    Proposal,
+    ProposalLine,
+    ProposalRun,
+    Reason,
+    RiskCheck,
+    Source,
+    State,
+)
 
 
 class ProposalRunSerializer(serializers.ModelSerializer[ProposalRun]):
@@ -52,6 +68,11 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     total = serializers.DecimalField(
         max_digits=30, decimal_places=2, help_text="The sum of the amounts of the lines."
     )
+    risk_severity = serializers.SerializerMethodField(
+        help_text="The highest severity of its risk checks. Null when all of them passed."
+    )
+    high_risk_checks = serializers.IntegerField(help_text="Risk checks with the severity HIGH.")
+    medium_risk_checks = serializers.IntegerField(help_text="With the severity MEDIUM.")
 
     class Meta:
         model = Proposal
@@ -64,9 +85,18 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
             "currency_code",
             "line_count",
             "total",
+            "risk_severity",
+            "high_risk_checks",
+            "medium_risk_checks",
             "created_at",
         ]
         read_only_fields = fields
+
+    @extend_schema_field(serializers.ChoiceField(choices=RISK_SEVERITIES, allow_null=True))
+    def get_risk_severity(self, proposal: Any) -> str | None:
+        if proposal.high_risk_checks:
+            return RiskSeverity.HIGH.value
+        return RiskSeverity.MEDIUM.value if proposal.medium_risk_checks else None
 
 
 class PlanInputsSerializer(serializers.Serializer[Any]):
@@ -205,3 +235,91 @@ class ProposalLineSerializer(serializers.ModelSerializer[ProposalLine]):
 
     def get_explanation(self, line: ProposalLine) -> str:
         return str(line.explanation[(get_language() or "en").split("-")[0]])
+
+
+class RiskNumbersSerializer(serializers.Serializer[Any]):
+    """What the check compared. A number that its kind of check does not have is null."""
+
+    # UNIT_PRICE
+    unit_cost = serializers.CharField(allow_null=True)
+    typical_cost = serializers.CharField(
+        allow_null=True, help_text="The median of the past purchases of the item."
+    )
+    change_percent = serializers.CharField(allow_null=True)
+    purchases = serializers.IntegerField(
+        allow_null=True,
+        help_text="The past purchases: of the item, or from the supplier in NEW_SUPPLIER.",
+    )
+    history_days = serializers.IntegerField(allow_null=True)
+    min_purchases = serializers.IntegerField(allow_null=True)
+    above_medium_percent = serializers.CharField(allow_null=True)
+    above_high_percent = serializers.CharField(allow_null=True)
+    below_medium_percent = serializers.CharField(allow_null=True)
+    # QUANTITY and DUPLICATE
+    quantity = serializers.CharField(allow_null=True)
+    # QUANTITY
+    position = serializers.CharField(allow_null=True, help_text="In stock plus on order.")
+    needed = serializers.CharField(allow_null=True, help_text="The need in the forecast.")
+    stock_after = serializers.CharField(allow_null=True, help_text="The position plus the order.")
+    times_needed = serializers.CharField(allow_null=True)
+    medium_times = serializers.CharField(allow_null=True)
+    high_times = serializers.CharField(allow_null=True)
+    # NEW_SUPPLIER
+    first_purchase = serializers.DateField(allow_null=True)
+    # DUPLICATE
+    days = serializers.IntegerField(allow_null=True)
+    tolerance_percent = serializers.CharField(allow_null=True)
+    recent_orders = serializers.IntegerField(allow_null=True)
+    other_quantity = serializers.CharField(
+        allow_null=True, help_text="Of the most similar recent order."
+    )
+    other_date = serializers.DateField(allow_null=True)
+
+
+class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
+    proposal = serializers.IntegerField(source="proposal_id")
+    line = serializers.IntegerField(
+        source="line_id", allow_null=True, help_text="Null for a check of the whole order."
+    )
+    item_sku = serializers.SerializerMethodField()
+    item_name = serializers.SerializerMethodField()
+    kind = serializers.ChoiceField(choices=RISK_KINDS)
+    status = serializers.ChoiceField(choices=RISK_STATUSES)
+    severity = serializers.ChoiceField(
+        choices=RISK_SEVERITIES, allow_null=True, help_text="Null only when the check passed."
+    )
+    reason = serializers.ChoiceField(choices=RISK_REASONS)
+    message = serializers.SerializerMethodField(help_text="The reason in words, with its numbers.")
+    numbers = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RiskCheck
+        fields = [
+            "id",
+            "proposal",
+            "line",
+            "item_sku",
+            "item_name",
+            "kind",
+            "status",
+            "severity",
+            "reason",
+            "message",
+            "rules_version",
+            "numbers",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+    def get_item_sku(self, check: RiskCheck) -> str | None:
+        return check.line.item.sku if check.line else None
+
+    def get_item_name(self, check: RiskCheck) -> str | None:
+        return check.line.item.name if check.line else None
+
+    def get_message(self, check: RiskCheck) -> str:
+        return risk_message(check.reason, check.numbers)
+
+    @extend_schema_field(RiskNumbersSerializer)
+    def get_numbers(self, check: RiskCheck) -> dict[str, Any]:
+        return dict(RiskNumbersSerializer(check.numbers).data)
