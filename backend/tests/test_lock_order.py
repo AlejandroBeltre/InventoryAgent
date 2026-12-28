@@ -117,6 +117,9 @@ ALLOWED_ROW_LOCKS = {
     # S3-07: the same lock on the tenant row before a forecast run is created. Race test:
     # tests/test_forecast_runs.py::test_two_requests_at_the_same_moment_make_one_run.
     "forecasts/runs.py": 1,
+    # S4-07: the same lock before proposals are generated, then `lock_active_rows`. Race test:
+    # tests/test_proposals.py::test_two_requests_at_the_same_moment_propose_once.
+    "proposals/services.py": 1,
     # S2-22: the records support deletes or restores, one model, in pk order. FOR UPDATE on
     # purpose: it must wait for (and block) the FOR KEY SHARE of a racing child insert. It then
     # only reads children, inserts audit rows and, on a restore, takes KEY SHARE on the parents

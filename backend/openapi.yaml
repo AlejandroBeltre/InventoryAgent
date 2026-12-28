@@ -19,6 +19,7 @@ paths:
           enum:
           - forecast_run_failed
           - forecast_run_partial
+          - proposal_run_partial
           - forecast_run_without_rates
       - in: query
         name: ordering
@@ -1719,6 +1720,116 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/item-plans/:
+    get:
+      operationId: item_plans_list
+      description: What was decided for every item, also when nothing is ordered.
+        Filter by `run`.
+      parameters:
+      - in: query
+        name: item
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - id
+            - item_sku
+            - reason
+            - status
+            - -id
+            - -item_sku
+            - -reason
+            - -status
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: -id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: reason
+        schema:
+          type: string
+          enum:
+          - BELOW_REORDER_POINT
+          - ENOUGH_STOCK
+          - NO_DEMAND_EXPECTED
+          - NO_FORECAST
+          - FORECAST_TOO_SHORT
+          - STOCK_UNKNOWN
+          - STOCK_OUTDATED
+          - FORECAST_FAILED
+          - NOT_IN_RUN
+          - NO_SUPPLIER
+          - NEGATIVE_STOCK
+          - BELOW_MINIMUM
+          - CALCULATION_FAILED
+      - in: query
+        name: run
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: item__sku, item__name'
+      - in: query
+        name: source
+        schema:
+          type: string
+          enum:
+          - forecast
+          - manual_rule
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - ORDER
+          - NO_ORDER
+          - INSUFFICIENT_DATA
+          - FAILED
+      tags:
+      - item-plans
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedItemPlanList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/items/:
     get:
       operationId: items_list
@@ -2408,6 +2519,305 @@ paths:
           description: ''
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/proposal-lines/:
+    get:
+      operationId: proposal_lines_list
+      description: The lines of the proposals. Filter by `proposal`.
+      parameters:
+      - in: query
+        name: item
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - id
+            - item_sku
+            - quantity
+            - -id
+            - -item_sku
+            - -quantity
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: proposal
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: item__sku, item__name'
+      tags:
+      - proposal-lines
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProposalLineList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/proposal-runs/:
+    get:
+      operationId: proposal_runs_list
+      description: Each run turned one forecast run into proposals.
+      parameters:
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - created_at
+            - id
+            - -created_at
+            - -id
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: -id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      tags:
+      - proposal-runs
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProposalRunList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: proposal_runs_create
+      description: Propose what to order, from the latest completed forecast run.
+        All or nothing.
+      tags:
+      - proposal-runs
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalRun'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: no_forecast_run, forecast_run_outdated, proposals_already_generated,
+            no_default_location, data_changed.
+  /api/proposal-runs/{id}/:
+    get:
+      operationId: proposal_runs_retrieve
+      description: Each run turned one forecast run into proposals.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - proposal-runs
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalRun'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /api/proposals/:
+    get:
+      operationId: proposals_list
+      description: Draft purchase orders, one per supplier and run. Nothing is sent
+        to a supplier.
+      parameters:
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - created_at
+            - id
+            - supplier_name
+            - total
+            - -created_at
+            - -id
+            - -supplier_name
+            - -total
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: -id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: run
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: supplier__name'
+      - in: query
+        name: state
+        schema:
+          type: string
+          enum:
+          - proposed
+      - in: query
+        name: supplier
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      tags:
+      - proposals
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedProposalList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/proposals/{id}/:
+    get:
+      operationId: proposals_retrieve
+      description: Draft purchase orders, one per supplier and run. Nothing is sent
+        to a supplier.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - proposals
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Proposal'
+          description: ''
         '401':
           $ref: '#/components/responses/Unauthorized'
         '403':
@@ -4096,11 +4506,13 @@ components:
       enum:
       - forecast_run_failed
       - forecast_run_partial
+      - proposal_run_partial
       - forecast_run_without_rates
       type: string
       description: |-
         * `forecast_run_failed` - forecast_run_failed
         * `forecast_run_partial` - forecast_run_partial
+        * `proposal_run_partial` - proposal_run_partial
         * `forecast_run_without_rates` - forecast_run_without_rates
     BlankEnum:
       enum:
@@ -4153,7 +4565,7 @@ components:
         locale:
           $ref: '#/components/schemas/LocaleEnum'
         state:
-          $ref: '#/components/schemas/CurrentUserStateEnum'
+          $ref: '#/components/schemas/StateEnum'
         denial_reason:
           nullable: true
           oneOf:
@@ -4179,14 +4591,6 @@ components:
       - role
       - state
       - tenant
-    CurrentUserStateEnum:
-      enum:
-      - active
-      - no_active_tenant
-      type: string
-      description: |-
-        * `active` - active
-        * `no_active_tenant` - no_active_tenant
     DemotedFromEnum:
       enum:
       - 0
@@ -5315,6 +5719,80 @@ components:
       - status
       - tier
       - tier_reasons
+    ItemPlan:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        run:
+          type: integer
+        item:
+          type: integer
+        item_sku:
+          type: string
+        item_name:
+          type: string
+        source:
+          allOf:
+          - $ref: '#/components/schemas/PlanSourceEnum'
+          description: |-
+            The rule that made the plan.
+
+            * `forecast` - forecast
+            * `manual_rule` - manual_rule
+        status:
+          $ref: '#/components/schemas/ItemPlanStatusEnum'
+        reason:
+          $ref: '#/components/schemas/PlanReasonEnum'
+        message:
+          type: string
+          readOnly: true
+          description: The reason in words.
+        formula_version:
+          type: string
+          readOnly: true
+        forecast:
+          type: integer
+          nullable: true
+        supplier_part:
+          type: integer
+          nullable: true
+        inputs:
+          $ref: '#/components/schemas/PlanInputs'
+        numbers:
+          allOf:
+          - $ref: '#/components/schemas/PlanNumbers'
+          nullable: true
+          readOnly: true
+          description: Null unless the status is ORDER or NO_ORDER.
+      required:
+      - forecast
+      - formula_version
+      - id
+      - inputs
+      - item
+      - item_name
+      - item_sku
+      - message
+      - numbers
+      - reason
+      - run
+      - source
+      - status
+      - supplier_part
+    ItemPlanStatusEnum:
+      enum:
+      - ORDER
+      - NO_ORDER
+      - INSUFFICIENT_DATA
+      - FAILED
+      type: string
+      description: |-
+        * `ORDER` - ORDER
+        * `NO_ORDER` - NO_ORDER
+        * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+        * `FAILED` - FAILED
     ItemRequest:
       type: object
       properties:
@@ -5939,6 +6417,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportRowError'
+    PaginatedItemPlanList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ItemPlan'
     PaginatedItemRowList:
       type: object
       required:
@@ -6031,6 +6532,75 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/PolicySettings'
+    PaginatedProposalLineList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProposalLine'
+    PaginatedProposalList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Proposal'
+    PaginatedProposalRunList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ProposalRun'
     PaginatedPurchaseList:
       type: object
       required:
@@ -6528,6 +7098,164 @@ components:
           maxLength: 200
         is_active:
           type: boolean
+    PlanInputs:
+      type: object
+      description: What the plan was computed from. Quantities are in stock units.
+      properties:
+        stock_unit:
+          type: string
+        service_level:
+          type: string
+        review_period_days:
+          type: integer
+        on_hand:
+          type: string
+          nullable: true
+          description: The last count plus the movements recorded after it.
+        count_date:
+          type: string
+          format: date
+          nullable: true
+        stock_date:
+          type: string
+          format: date
+          nullable: true
+          description: The last day whose sales are in on_hand.
+        on_order:
+          type: string
+          description: Ordered and not received yet.
+        oldest_open_order:
+          type: string
+          format: date
+          nullable: true
+        tier:
+          type: integer
+          nullable: true
+        tier_status:
+          type: string
+          nullable: true
+        model:
+          type: string
+          nullable: true
+        low_confidence:
+          type: boolean
+          nullable: true
+        supplier:
+          type: integer
+          nullable: true
+        lead_time_days:
+          type: integer
+          nullable: true
+        moq:
+          type: string
+          nullable: true
+        pack_size:
+          type: string
+          nullable: true
+        pack_unit:
+          type: string
+          nullable: true
+        unit_cost:
+          type: string
+          nullable: true
+        horizon_weeks:
+          type: integer
+          nullable: true
+      required:
+      - count_date
+      - horizon_weeks
+      - lead_time_days
+      - low_confidence
+      - model
+      - moq
+      - oldest_open_order
+      - on_hand
+      - on_order
+      - pack_size
+      - pack_unit
+      - review_period_days
+      - service_level
+      - stock_date
+      - stock_unit
+      - supplier
+      - tier
+      - tier_status
+      - unit_cost
+    PlanNumbers:
+      type: object
+      description: What the policy computed. Quantities are in stock units.
+      properties:
+        demand_from:
+          type: string
+          format: date
+        demand_to:
+          type: string
+          format: date
+        missing_sales_weeks:
+          type: integer
+          description: Past weeks in the demand, because their sales are not imported.
+        expected_demand:
+          type: string
+        reorder_point:
+          type: string
+          description: The demand at the service level.
+        position:
+          type: string
+          description: In stock plus on order.
+        shortage:
+          type: string
+        packs:
+          type: integer
+        quantity:
+          type: string
+      required:
+      - demand_from
+      - demand_to
+      - expected_demand
+      - missing_sales_weeks
+      - packs
+      - position
+      - quantity
+      - reorder_point
+      - shortage
+    PlanReasonEnum:
+      enum:
+      - BELOW_REORDER_POINT
+      - ENOUGH_STOCK
+      - NO_DEMAND_EXPECTED
+      - NO_FORECAST
+      - FORECAST_TOO_SHORT
+      - STOCK_UNKNOWN
+      - STOCK_OUTDATED
+      - FORECAST_FAILED
+      - NOT_IN_RUN
+      - NO_SUPPLIER
+      - NEGATIVE_STOCK
+      - BELOW_MINIMUM
+      - CALCULATION_FAILED
+      type: string
+      description: |-
+        * `BELOW_REORDER_POINT` - BELOW_REORDER_POINT
+        * `ENOUGH_STOCK` - ENOUGH_STOCK
+        * `NO_DEMAND_EXPECTED` - NO_DEMAND_EXPECTED
+        * `NO_FORECAST` - NO_FORECAST
+        * `FORECAST_TOO_SHORT` - FORECAST_TOO_SHORT
+        * `STOCK_UNKNOWN` - STOCK_UNKNOWN
+        * `STOCK_OUTDATED` - STOCK_OUTDATED
+        * `FORECAST_FAILED` - FORECAST_FAILED
+        * `NOT_IN_RUN` - NOT_IN_RUN
+        * `NO_SUPPLIER` - NO_SUPPLIER
+        * `NEGATIVE_STOCK` - NEGATIVE_STOCK
+        * `BELOW_MINIMUM` - BELOW_MINIMUM
+        * `CALCULATION_FAILED` - CALCULATION_FAILED
+    PlanSourceEnum:
+      enum:
+      - forecast
+      - manual_rule
+      type: string
+      description: |-
+        * `forecast` - forecast
+        * `manual_rule` - manual_rule
     PolicySettings:
       type: object
       description: 'Null: not set here, so inherited. `effective` has the values that
@@ -6612,6 +7340,148 @@ components:
         * `category` - category
         * `tenant` - tenant
         * `default` - default
+    Proposal:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        run:
+          type: integer
+        supplier:
+          type: integer
+        supplier_name:
+          type: string
+        state:
+          $ref: '#/components/schemas/ProposalStateEnum'
+        currency_code:
+          nullable: true
+          description: |-
+            Null when the organisation had not chosen its currency.
+
+            * `DOP` - DOP
+            * `USD` - USD
+            * `EUR` - EUR
+          oneOf:
+          - $ref: '#/components/schemas/CurrencyCodeEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        line_count:
+          type: integer
+        total:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,28}(?:\.\d{0,2})?$
+          description: The sum of the amounts of the lines.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - currency_code
+      - id
+      - line_count
+      - run
+      - state
+      - supplier
+      - supplier_name
+      - total
+    ProposalLine:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        proposal:
+          type: integer
+        item:
+          type: integer
+        item_sku:
+          type: string
+        item_name:
+          type: string
+        supplier_part:
+          type: integer
+        quantity:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        unit_cost:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,10}(?:\.\d{0,4})?$
+          readOnly: true
+        amount:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,28}(?:\.\d{0,2})?$
+        explanation:
+          type: string
+          readOnly: true
+          description: In the caller's language.
+        plan:
+          allOf:
+          - $ref: '#/components/schemas/ItemPlan'
+          description: The numbers and versions behind the line.
+      required:
+      - amount
+      - explanation
+      - id
+      - item
+      - item_name
+      - item_sku
+      - plan
+      - proposal
+      - quantity
+      - supplier_part
+      - unit_cost
+    ProposalRun:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        forecast_run:
+          type: integer
+        as_of:
+          type: string
+          format: date
+          description: The last day whose stock and orders were read.
+        total_items:
+          type: integer
+          description: 'The active items: the sum of the others.'
+        order_items:
+          type: integer
+          description: Items that are in a proposal.
+        no_order_items:
+          type: integer
+          description: Items that need no order now.
+        insufficient_items:
+          type: integer
+          description: Items without the data for a plan.
+        failed_items:
+          type: integer
+          description: Items that failed with an error.
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - as_of
+      - created_at
+      - failed_items
+      - forecast_run
+      - id
+      - insufficient_items
+      - no_order_items
+      - order_items
+      - total_items
+    ProposalStateEnum:
+      enum:
+      - proposed
+      type: string
+      description: '* `proposed` - proposed'
     Purchase:
       type: object
       properties:
@@ -6836,6 +7706,14 @@ components:
       description: |-
         * `count` - Count
         * `system` - System snapshot
+    StateEnum:
+      enum:
+      - active
+      - no_active_tenant
+      type: string
+      description: |-
+        * `active` - active
+        * `no_active_tenant` - no_active_tenant
     StockAdjustment:
       type: object
       properties:

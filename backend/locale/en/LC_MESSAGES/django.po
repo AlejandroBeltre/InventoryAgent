@@ -902,5 +902,77 @@ msgstr "Run the forecast again."
 msgid "Nothing. This is the highest tier."
 msgstr "Nothing. This is the highest tier."
 
+msgid "Proposal run %(run)s ended with errors: %(failed)s of %(total)s items have no plan because their forecast or calculation failed."
+msgstr "Proposal run %(run)s ended with errors: %(failed)s of %(total)s items have no plan because their forecast or calculation failed."
+
+msgid "The stock and the open orders do not cover the demand until the next order arrives."
+msgstr "The stock and the open orders do not cover the demand until the next order arrives."
+
+msgid "The stock and the open orders cover the demand until the next order arrives."
+msgstr "The stock and the open orders cover the demand until the next order arrives."
+
+msgid "The forecast expects no demand. This is less reliable for items that sell only a few times a year, so check their stock yourself."
+msgstr "The forecast expects no demand. This is less reliable for items that sell only a few times a year, so check their stock yourself."
+
+msgid "The forecast is too short for the lead time and the review period. Run the forecast again."
+msgstr "The forecast is too short for the lead time and the review period. Run the forecast again."
+
+msgid "The stock of this item was never counted. Add a stock count."
+msgstr "The stock of this item was never counted. Add a stock count."
+
+msgid "The stock count is older than the sales history. Add a new stock count."
+msgstr "The stock count is older than the sales history. Add a new stock count."
+
+msgid "This item was added or activated after the forecast. Run the forecast again."
+msgstr "This item was added or activated after the forecast. Run the forecast again."
+
+msgid "No active supplier sells this item. Add a supplier part."
+msgstr "No active supplier sells this item. Add a supplier part."
+
+msgid "The movements since the last stock count take out more than there was. Add a new stock count or correct the movements."
+msgstr "The movements since the last stock count take out more than there was. Add a new stock count or correct the movements."
+
+msgid "The order quantity could not be calculated."
+msgstr "The order quantity could not be calculated."
+
+msgid "Order %(quantity)s %(unit)s (%(packs)s × %(pack_size)s)."
+msgstr "Order %(quantity)s %(unit)s (%(packs)s × %(pack_size)s)."
+
+msgid "The forecast expects a demand of %(expected)s from %(demand_from)s to %(demand_to)s: the lead time (days: %(lead_time)s) plus the review period (days: %(review_period)s), in whole weeks."
+msgstr "The forecast expects a demand of %(expected)s from %(demand_from)s to %(demand_to)s: the lead time (days: %(lead_time)s) plus the review period (days: %(review_period)s), in whole weeks."
+
+msgid "To cover it with a service level of %(service_level)s%%, %(reorder_point)s are needed."
+msgstr "To cover it with a service level of %(service_level)s%%, %(reorder_point)s are needed."
+
+msgid "There are %(on_hand)s in stock (counted on %(count_date)s, plus the movements recorded since) and %(on_order)s on order, so %(shortage)s are missing."
+msgstr "There are %(on_hand)s in stock (counted on %(count_date)s, plus the movements recorded since) and %(on_order)s on order, so %(shortage)s are missing."
+
+msgid "The quantity is rounded up to whole packs and is at least the minimum order of %(moq)s."
+msgstr "The quantity is rounded up to whole packs and is at least the minimum order of %(moq)s."
+
+msgid "The latest sales are not imported (weeks: %(missing_weeks)s), so the demand includes a forecast for those weeks."
+msgstr "The latest sales are not imported (weeks: %(missing_weeks)s), so the demand includes a forecast for those weeks."
+
+msgid "Check the stock first: the stock records of this item contradict each other."
+msgstr "Check the stock first: the stock records of this item contradict each other."
+
+msgid "Low confidence: this forecast could not be checked against past sales."
+msgstr "Low confidence: this forecast could not be checked against past sales."
+
+msgid "There is no completed forecast run. Run the forecast first."
+msgstr "There is no completed forecast run. Run the forecast first."
+
+msgid "The latest forecast is from an earlier week. Run the forecast again."
+msgstr "The latest forecast is from an earlier week. Run the forecast again."
+
+msgid "The latest forecast already has its proposals. Run the forecast again to get new ones."
+msgstr "The latest forecast already has its proposals. Run the forecast again to get new ones."
+
+msgid "An item or a supplier was deactivated in the meantime. Try again."
+msgstr "An item or a supplier was deactivated in the meantime. Try again."
+
+msgid "The stock and the open orders are below the minimum set for this item."
+msgstr "The stock and the open orders are below the minimum set for this item."
+
 msgid "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
 msgstr "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."

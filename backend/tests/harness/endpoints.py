@@ -25,6 +25,8 @@ from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, Stoc
 from imports import views as import_views
 from imports.models import ImportFile, ImportJob, ImportRowError
 from policies.models import PolicySettings
+from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun
+from proposals.serializers import PlanInputsSerializer, PlanNumbersSerializer
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -1033,3 +1035,108 @@ for _kind in _KINDS:
             **_options,
         )
     )
+
+
+# ---- S4-07: purchase order proposals -------------------------------------------------------------
+
+_GENERATED = "Written only when a proposal run is generated."
+_GENERATE_ONLY = (
+    "Generating takes no body. The own-tenant success, the refusals and the roles are in "
+    "tests/test_proposals.py."
+)
+_NO_IDS_IN_BODY = "Read only: no request body names another record."
+
+
+def _seed_line(tenant: Tenant) -> ProposalLine:
+    """A proposal with one line. The dates of its runs and the names are values of its own."""
+    part = _seed_part(tenant)
+    forecast_run = _seed_run(tenant)
+    run: ProposalRun = ProposalRun.objects.create(
+        forecast_run=forecast_run,
+        as_of=forecast_run.data_cutoff,
+        total_items=1,
+        order_items=1,
+        no_order_items=0,
+        insufficient_items=0,
+        failed_items=0,
+        created_by=forecast_run.created_by,
+    )
+    plan: ItemPlan = ItemPlan.objects.create(
+        run=run,
+        item=part.item,
+        source="forecast",
+        status="ORDER",
+        reason="BELOW_REORDER_POINT",
+        formula_version="reorder-1",
+        forecast=Forecast.objects.create(
+            run=forecast_run,
+            item=part.item,
+            location=Location.objects.get(is_default=True),
+            data_cutoff=forecast_run.data_cutoff,
+            tier=0,
+            tier_status="INSUFFICIENT_DATA",
+            tier_reasons=["BELOW_MINIMUM"],
+            tier_needs=[],
+            status="INSUFFICIENT_DATA",
+        ),
+        supplier_part=part,
+        inputs=dict.fromkeys(PlanInputsSerializer().fields),
+        numbers=dict.fromkeys(PlanNumbersSerializer().fields),
+    )
+    line: ProposalLine = ProposalLine.objects.create(
+        proposal=Proposal.objects.create(
+            run=run, supplier=part.supplier, created_by=run.created_by
+        ),
+        plan=plan,
+        item=part.item,
+        supplier_part=part,
+        quantity=4,
+        unit_cost=part.unit_cost,
+        explanation={"en": "x", "es": "x"},
+    )
+    return line
+
+
+_PROPOSAL_ROUTES: tuple[tuple[str, type[Any], Any, Any, tuple[Kind, ...], str], ...] = (
+    (
+        "proposalrun",
+        ProposalRun,
+        lambda t: _seed_line(t).proposal.run,
+        lambda o: o.as_of.isoformat(),
+        ("list", "detail"),
+        _GENERATE_ONLY,
+    ),
+    (
+        "proposal",
+        Proposal,
+        lambda t: _seed_line(t).proposal,
+        lambda o: o.supplier.name,
+        ("list", "detail"),
+        _GENERATED,
+    ),
+    ("proposalline", ProposalLine, _seed_line, lambda o: o.item.sku, ("list",), _GENERATED),
+    (
+        "itemplan",
+        ItemPlan,
+        lambda t: _seed_line(t).plan,
+        lambda o: o.item.sku,
+        ("list",),
+        _GENERATED,
+    ),
+)
+for _name, _model, _seed, _marker, _kinds, _reason in _PROPOSAL_ROUTES:
+    for _kind in _kinds:
+        REGISTRY.register(
+            Endpoint(
+                url_name=f"proposals:{_name}-{_kind}",
+                kind=_kind,
+                model=_model,
+                seed=_seed,
+                marker=_marker,
+                writable=False,
+                read_only_reason=_reason,
+                no_foreign_keys_reason=_NO_IDS_IN_BODY,
+                page_size_param="page_size" if _kind == "list" else None,
+                max_page_size=100 if _kind == "list" else None,
+            )
+        )

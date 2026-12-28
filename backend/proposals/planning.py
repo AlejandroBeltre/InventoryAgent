@@ -1,0 +1,191 @@
+"""What to order of one item: from its stored forecast, stock and supplier to an `ItemPlan`.
+
+The rule itself is `engine.policy`. This module gives it its inputs, stops before it when something
+is missing, and writes down everything that decided the outcome:
+
+    inputs    stock_unit, service_level, review_period_days
+              on_hand, count_date, stock_date, on_order, oldest_open_order
+              tier, tier_status, model, low_confidence    null without a forecast
+              supplier, lead_time_days, moq, pack_size, pack_unit, unit_cost, horizon_weeks
+                                                          null without a supplier
+    numbers   demand_from, demand_to, missing_sales_weeks, expected_demand, reorder_point,
+              position, shortage, packs, quantity
+
+`stock_date` is the last day whose sales are in `on_hand`. A forecast that starts in the past says
+that the client has not sent the sales after that, so the stock cannot be newer unless it was
+counted later.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Collection
+from dataclasses import dataclass
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any
+
+from catalog.models import Item, SupplierPart
+from catalog.quantities import QUANTITY_MAX
+from forecasts import services as forecast_services
+from forecasts.batches import log_failure
+from forecasts.models import Forecast
+from policies.services import Policy
+
+from engine.forecasting import ForecastStatus
+from engine.policy import (
+    FORMULA_VERSION,
+    OrderPlan,
+    PolicyStatus,
+    ReorderInputs,
+    plan_order,
+)
+from engine.weekly import PlanningHorizon, first_open_week
+
+from .models import ItemPlan, Reason, Source
+from .positions import StockPosition
+from .sourcing import choose_part
+
+logger = logging.getLogger(__name__)
+
+_INSUFFICIENT = PolicyStatus.INSUFFICIENT_DATA
+_FAILED = PolicyStatus.FAILED
+_DAY = timedelta(days=1)
+
+
+@dataclass(frozen=True)
+class ItemFacts:
+    """Everything that decides the plan of one item, read from the database."""
+
+    item: Item
+    forecast: Forecast | None  # None: the item is not in the forecast run
+    parts: Collection[SupplierPart]  # active ones of active suppliers
+    position: StockPosition
+    policy: Policy
+    as_of: date
+
+
+def plan_item(facts: ItemFacts) -> ItemPlan:
+    """The plan of one item, not saved. An unexpected error fails this item only."""
+    part = choose_part(facts.parts)
+    status, reason, numbers = _outcome(facts, part)
+    return ItemPlan(
+        item=facts.item,
+        source=Source.FORECAST,
+        status=status.value,
+        reason=reason,
+        formula_version=FORMULA_VERSION,
+        forecast=facts.forecast,
+        supplier_part=part,
+        inputs=_inputs(facts, part),
+        numbers=numbers,
+    )
+
+
+def _outcome(
+    facts: ItemFacts, part: SupplierPart | None
+) -> tuple[PolicyStatus, Reason, dict[str, Any]]:
+    forecast, on_hand = facts.forecast, facts.position.on_hand
+    if forecast is None:
+        return _INSUFFICIENT, Reason.NOT_IN_RUN, {}
+    if forecast.status == ForecastStatus.INSUFFICIENT_DATA:
+        return _INSUFFICIENT, Reason.NO_FORECAST, {}
+    if forecast.status == ForecastStatus.FAILED:
+        return _FAILED, Reason.FORECAST_FAILED, {}
+    if part is None:
+        return _INSUFFICIENT, Reason.NO_SUPPLIER, {}
+    if on_hand is not None and on_hand < 0:
+        return _INSUFFICIENT, Reason.NEGATIVE_STOCK, {}
+    try:
+        plan = plan_order(
+            forecast_services.stored_result(forecast),
+            ReorderInputs(
+                horizon=_horizon(facts, part),
+                service_level=facts.policy.service_level.value,
+                moq=part.moq,
+                pack_size=part.pack_size,
+                on_hand=on_hand,
+                stock_date=_stock_date(facts),
+                on_order=facts.position.on_order,
+            ),
+        )
+        numbers = _numbers(plan, forecast)
+        if plan.numbers and plan.numbers.quantity > QUANTITY_MAX:
+            raise OverflowError("the quantity does not fit in an order")
+    except Exception as exc:
+        log_failure(logger, f"plan of item {facts.item.pk}", exc)
+        return _FAILED, Reason.CALCULATION_FAILED, {}
+    return plan.status, Reason(plan.reason.value), numbers
+
+
+def _horizon(facts: ItemFacts, part: SupplierPart) -> PlanningHorizon:
+    return PlanningHorizon(part.lead_time_days, facts.policy.review_period_days.value)
+
+
+def _stock_date(facts: ItemFacts) -> date | None:
+    counted = facts.position.count_date
+    if counted is None:
+        return None
+    forecast = facts.forecast
+    if forecast is None or not forecast.periods:
+        return facts.as_of
+    start = date.fromisoformat(forecast.periods[0]["week_start"])
+    if start >= _planning_start(forecast):
+        return facts.as_of
+    return max(counted, start - _DAY)
+
+
+def _planning_start(forecast: Forecast) -> date:
+    """The Monday of the first week to plan for. Earlier weeks of a forecast lack their sales."""
+    return first_open_week(forecast.data_cutoff)
+
+
+def _inputs(facts: ItemFacts, part: SupplierPart | None) -> dict[str, Any]:
+    forecast, position = facts.forecast, facts.position
+    return {
+        "stock_unit": facts.item.stock_unit,
+        "service_level": str(facts.policy.service_level.value),
+        "review_period_days": facts.policy.review_period_days.value,
+        "on_hand": _text(position.on_hand),
+        "count_date": _iso(position.count_date),
+        "stock_date": _iso(_stock_date(facts)),
+        "on_order": _text(position.on_order),
+        "oldest_open_order": _iso(position.oldest_open_order),
+        "tier": forecast and forecast.tier,
+        "tier_status": forecast and forecast.tier_status,
+        "model": forecast and forecast.model_name,
+        "low_confidence": forecast and forecast.low_confidence,
+        "supplier": part and part.supplier_id,
+        "lead_time_days": part and part.lead_time_days,
+        "moq": _text(part.moq if part else None),
+        "pack_size": _text(part.pack_size if part else None),
+        "pack_unit": part and part.pack_unit,
+        "unit_cost": part and str(part.unit_cost),
+        "horizon_weeks": part and _horizon(facts, part).weeks,
+    }
+
+
+def _numbers(plan: OrderPlan, forecast: Forecast) -> dict[str, Any]:
+    numbers = plan.numbers
+    if numbers is None:
+        return {}
+    start = _planning_start(forecast)
+    return {
+        "demand_from": numbers.demand_from.isoformat(),
+        "demand_to": (start + timedelta(weeks=plan.inputs.horizon.weeks) - _DAY).isoformat(),
+        "missing_sales_weeks": (start - numbers.demand_from).days // 7,
+        "expected_demand": _text(numbers.demand.expected),
+        "reorder_point": _text(numbers.reorder_point),
+        "position": _text(numbers.position),
+        "shortage": _text(numbers.shortage),
+        "packs": numbers.packs,
+        "quantity": _text(numbers.quantity),
+    }
+
+
+def _text(quantity: Decimal | None) -> str | None:
+    return None if quantity is None else f"{quantity:.3f}"
+
+
+def _iso(day: date | None) -> str | None:
+    return None if day is None else day.isoformat()

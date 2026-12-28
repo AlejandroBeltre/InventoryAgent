@@ -598,6 +598,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/item-plans/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What was decided for every item, also when nothing is ordered. Filter by `run`. */
+        get: operations["item_plans_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/items/": {
         parameters: {
             query?: never;
@@ -744,6 +761,92 @@ export interface paths {
         head?: never;
         /** @description Service level, monthly budget cap and review period, by organisation and by category. */
         patch: operations["policy_settings_partial_update"];
+        trace?: never;
+    };
+    "/api/proposal-lines/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The lines of the proposals. Filter by `proposal`. */
+        get: operations["proposal_lines_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposal-runs/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Each run turned one forecast run into proposals. */
+        get: operations["proposal_runs_list"];
+        put?: never;
+        /** @description Propose what to order, from the latest completed forecast run. All or nothing. */
+        post: operations["proposal_runs_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposal-runs/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Each run turned one forecast run into proposals. */
+        get: operations["proposal_runs_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Draft purchase orders, one per supplier and run. Nothing is sent to a supplier. */
+        get: operations["proposals_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Draft purchase orders, one per supplier and run. Nothing is sent to a supplier. */
+        get: operations["proposals_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/purchases/": {
@@ -1089,10 +1192,11 @@ export interface components {
         /**
          * @description * `forecast_run_failed` - forecast_run_failed
          *     * `forecast_run_partial` - forecast_run_partial
+         *     * `proposal_run_partial` - proposal_run_partial
          *     * `forecast_run_without_rates` - forecast_run_without_rates
          * @enum {string}
          */
-        AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial" | "forecast_run_without_rates";
+        AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial" | "proposal_run_partial" | "forecast_run_without_rates";
         /** @enum {unknown} */
         BlankEnum: "";
         Category: {
@@ -1117,18 +1221,12 @@ export interface components {
             /** Format: email */
             email: string;
             locale: components["schemas"]["LocaleEnum"];
-            state: components["schemas"]["CurrentUserStateEnum"];
+            state: components["schemas"]["StateEnum"];
             denial_reason: (components["schemas"]["DenialReasonEnum"] | components["schemas"]["NullEnum"]) | null;
             tenant: components["schemas"]["TenantSummary"] | null;
             role: (components["schemas"]["RoleEnum"] | components["schemas"]["NullEnum"]) | null;
             can_approve_risky: boolean;
         };
-        /**
-         * @description * `active` - active
-         *     * `no_active_tenant` - no_active_tenant
-         * @enum {string}
-         */
-        CurrentUserStateEnum: "active" | "no_active_tenant";
         /**
          * @description * `0` - MANUAL
          *     * `1` - BASELINE
@@ -1604,6 +1702,38 @@ export interface components {
             /** @description The week of the run's `first_week`; null without a forecast. */
             readonly first_period: components["schemas"]["ForecastPeriod"] | null;
         };
+        ItemPlan: {
+            readonly id: number;
+            run: number;
+            item: number;
+            item_sku: string;
+            item_name: string;
+            /**
+             * @description The rule that made the plan.
+             *
+             *     * `forecast` - forecast
+             *     * `manual_rule` - manual_rule
+             */
+            source: components["schemas"]["PlanSourceEnum"];
+            status: components["schemas"]["ItemPlanStatusEnum"];
+            reason: components["schemas"]["PlanReasonEnum"];
+            /** @description The reason in words. */
+            readonly message: string;
+            readonly formula_version: string;
+            forecast: number | null;
+            supplier_part: number | null;
+            inputs: components["schemas"]["PlanInputs"];
+            /** @description Null unless the status is ORDER or NO_ORDER. */
+            readonly numbers: components["schemas"]["PlanNumbers"] | null;
+        };
+        /**
+         * @description * `ORDER` - ORDER
+         *     * `NO_ORDER` - NO_ORDER
+         *     * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+         *     * `FAILED` - FAILED
+         * @enum {string}
+         */
+        ItemPlanStatusEnum: "ORDER" | "NO_ORDER" | "INSUFFICIENT_DATA" | "FAILED";
         ItemRequest: {
             sku: string;
             name: string;
@@ -1910,6 +2040,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["ImportRowError"][];
         };
+        PaginatedItemPlanList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ItemPlan"][];
+        };
         PaginatedItemRowList: {
             /** @example 123 */
             count: number;
@@ -1969,6 +2114,51 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["PolicySettings"][];
+        };
+        PaginatedProposalLineList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ProposalLine"][];
+        };
+        PaginatedProposalList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Proposal"][];
+        };
+        PaginatedProposalRunList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["ProposalRun"][];
         };
         PaginatedPurchaseList: {
             /** @example 123 */
@@ -2244,6 +2434,76 @@ export interface components {
             name?: string;
             is_active?: boolean;
         };
+        /** @description What the plan was computed from. Quantities are in stock units. */
+        PlanInputs: {
+            stock_unit: string;
+            service_level: string;
+            review_period_days: number;
+            /** @description The last count plus the movements recorded after it. */
+            on_hand: string | null;
+            /** Format: date */
+            count_date: string | null;
+            /**
+             * Format: date
+             * @description The last day whose sales are in on_hand.
+             */
+            stock_date: string | null;
+            /** @description Ordered and not received yet. */
+            on_order: string;
+            /** Format: date */
+            oldest_open_order: string | null;
+            tier: number | null;
+            tier_status: string | null;
+            model: string | null;
+            low_confidence: boolean | null;
+            supplier: number | null;
+            lead_time_days: number | null;
+            moq: string | null;
+            pack_size: string | null;
+            pack_unit: string | null;
+            unit_cost: string | null;
+            horizon_weeks: number | null;
+        };
+        /** @description What the policy computed. Quantities are in stock units. */
+        PlanNumbers: {
+            /** Format: date */
+            demand_from: string;
+            /** Format: date */
+            demand_to: string;
+            /** @description Past weeks in the demand, because their sales are not imported. */
+            missing_sales_weeks: number;
+            expected_demand: string;
+            /** @description The demand at the service level. */
+            reorder_point: string;
+            /** @description In stock plus on order. */
+            position: string;
+            shortage: string;
+            packs: number;
+            quantity: string;
+        };
+        /**
+         * @description * `BELOW_REORDER_POINT` - BELOW_REORDER_POINT
+         *     * `ENOUGH_STOCK` - ENOUGH_STOCK
+         *     * `NO_DEMAND_EXPECTED` - NO_DEMAND_EXPECTED
+         *     * `NO_FORECAST` - NO_FORECAST
+         *     * `FORECAST_TOO_SHORT` - FORECAST_TOO_SHORT
+         *     * `STOCK_UNKNOWN` - STOCK_UNKNOWN
+         *     * `STOCK_OUTDATED` - STOCK_OUTDATED
+         *     * `FORECAST_FAILED` - FORECAST_FAILED
+         *     * `NOT_IN_RUN` - NOT_IN_RUN
+         *     * `NO_SUPPLIER` - NO_SUPPLIER
+         *     * `NEGATIVE_STOCK` - NEGATIVE_STOCK
+         *     * `BELOW_MINIMUM` - BELOW_MINIMUM
+         *     * `CALCULATION_FAILED` - CALCULATION_FAILED
+         * @enum {string}
+         */
+        PlanReasonEnum: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
+        /**
+         * @description * `forecast` - forecast
+         *     * `manual_rule` - manual_rule
+         * @enum {string}
+         */
+        PlanSourceEnum: "forecast" | "manual_rule";
         /** @description Null: not set here, so inherited. `effective` has the values that apply. */
         PolicySettings: {
             readonly id: number;
@@ -2286,6 +2546,73 @@ export interface components {
          * @enum {string}
          */
         PolicySourceEnum: "category" | "tenant" | "default";
+        Proposal: {
+            readonly id: number;
+            run: number;
+            supplier: number;
+            supplier_name: string;
+            state: components["schemas"]["ProposalStateEnum"];
+            /**
+             * @description Null when the organisation had not chosen its currency.
+             *
+             *     * `DOP` - DOP
+             *     * `USD` - USD
+             *     * `EUR` - EUR
+             */
+            currency_code: (components["schemas"]["CurrencyCodeEnum"] | components["schemas"]["NullEnum"]) | null;
+            line_count: number;
+            /**
+             * Format: decimal
+             * @description The sum of the amounts of the lines.
+             */
+            total: string;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        ProposalLine: {
+            readonly id: number;
+            proposal: number;
+            item: number;
+            item_sku: string;
+            item_name: string;
+            supplier_part: number;
+            /** Format: decimal */
+            readonly quantity: string;
+            /** Format: decimal */
+            readonly unit_cost: string;
+            /** Format: decimal */
+            amount: string;
+            /** @description In the caller's language. */
+            readonly explanation: string;
+            /** @description The numbers and versions behind the line. */
+            plan: components["schemas"]["ItemPlan"];
+        };
+        ProposalRun: {
+            readonly id: number;
+            forecast_run: number;
+            /**
+             * Format: date
+             * @description The last day whose stock and orders were read.
+             */
+            as_of: string;
+            /** @description The active items: the sum of the others. */
+            total_items: number;
+            /** @description Items that are in a proposal. */
+            order_items: number;
+            /** @description Items that need no order now. */
+            no_order_items: number;
+            /** @description Items without the data for a plan. */
+            insufficient_items: number;
+            /** @description Items that failed with an error. */
+            failed_items: number;
+            /** Format: date-time */
+            readonly created_at: string;
+        };
+        /**
+         * @description * `proposed` - proposed
+         * @enum {string}
+         */
+        ProposalStateEnum: "proposed";
         Purchase: {
             readonly id: number;
             supplier: number;
@@ -2390,6 +2717,12 @@ export interface components {
          * @enum {string}
          */
         SourceEnum: "count" | "system";
+        /**
+         * @description * `active` - active
+         *     * `no_active_tenant` - no_active_tenant
+         * @enum {string}
+         */
+        StateEnum: "active" | "no_active_tenant";
         StockAdjustment: {
             readonly id: number;
             /** Format: date */
@@ -2730,7 +3063,7 @@ export interface operations {
     alerts_list: {
         parameters: {
             query?: {
-                code?: "forecast_run_failed" | "forecast_run_partial" | "forecast_run_without_rates";
+                code?: "forecast_run_failed" | "forecast_run_partial" | "proposal_run_partial" | "forecast_run_without_rates";
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
                 ordering?: ("code" | "created_at" | "id" | "-code" | "-created_at" | "-id")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */
@@ -4220,6 +4553,42 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    item_plans_list: {
+        parameters: {
+            query?: {
+                item?: number;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
+                ordering?: ("id" | "item_sku" | "reason" | "status" | "-id" | "-item_sku" | "-reason" | "-status")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                reason?: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
+                run?: number;
+                /** @description Search terms (at most 5) over: item__sku, item__name */
+                search?: string;
+                source?: "forecast" | "manual_rule";
+                status?: "ORDER" | "NO_ORDER" | "INSUFFICIENT_DATA" | "FAILED";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedItemPlanList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     items_list: {
         parameters: {
             query?: {
@@ -4711,6 +5080,184 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    proposal_lines_list: {
+        parameters: {
+            query?: {
+                item?: number;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: id. The id is always the last key. */
+                ordering?: ("id" | "item_sku" | "quantity" | "-id" | "-item_sku" | "-quantity")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                proposal?: number;
+                /** @description Search terms (at most 5) over: item__sku, item__name */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedProposalLineList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    proposal_runs_list: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
+                ordering?: ("created_at" | "id" | "-created_at" | "-id")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description A search term. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedProposalRunList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    proposal_runs_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            /** @description no_forecast_run, forecast_run_outdated, proposals_already_generated, no_default_location, data_changed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proposal_runs_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalRun"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    proposals_list: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
+                ordering?: ("created_at" | "id" | "supplier_name" | "total" | "-created_at" | "-id" | "-supplier_name" | "-total")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                run?: number;
+                /** @description Search terms (at most 5) over: supplier__name */
+                search?: string;
+                state?: "proposed";
+                supplier?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedProposalList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    proposals_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
