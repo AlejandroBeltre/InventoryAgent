@@ -43,7 +43,8 @@ Known limits
 Coverage was measured on synthetic demand with a service level of 95% and 2, 4 and 8 weeks.
 
 * The total is taken as normal, which demand with many weeks without sales is not. Regular demand
-  was covered 91% to 98% of the time, and demand in one week of five 88% to 95%. The naive method
+  was covered 91% to 98% of the time with `auto_ets`, and demand in one week of five 88% to 95%
+  with `tsb` and `adida`. The naive method
   buys more than needed where demand only varies around a fixed level.
 * An item that sells in fewer weeks than the high quantile can see (at 90%, fewer than about one in
   ten) is covered far less, 63% to 91%. Its forecast is often zero, and then so is its reorder
