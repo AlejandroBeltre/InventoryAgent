@@ -625,7 +625,7 @@
   "forecast.status_failed": "Forecast failed",
   "forecast.title": "Forecast",
   "forecast.chart_title": "Sales per week, in {unit}",
-  "forecast.chart_summary": "Line chart. Past weekly sales from {from} to {to}, then the forecast for the next {weeks, plural, one {# week} other {# weeks}}. The same numbers are in the tables below.",
+  "forecast.chart_summary": "Line chart. Past weekly sales from {from} to {to}, then the forecast for {weeks, plural, one {# week} other {# weeks}}. The same numbers are in the tables below.",
   "forecast.history_shown": "History shown",
   "forecast.history_26": "Last 6 months",
   "forecast.history_52": "Last 12 months",
@@ -656,6 +656,8 @@
   "forecast.last_data": "Last sale or stock record",
   "forecast.made_on": "Forecast made on",
   "forecast.week_column": "Forecast",
+  "forecast.missing_title": "Sales are missing for {count, plural, one {the last week} other {the last # weeks}}",
+  "forecast.missing_body": "No sales are recorded from {first} to {last}. The forecast does not count these weeks as zero sales. Import the missing sales and run it again.",
   "forecast.old_title": "This forecast is {count, plural, one {# day} other {# days}} old",
   "forecast.old_body": "Run it again to include the latest sales and stock."
 }
