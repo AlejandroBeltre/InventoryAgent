@@ -7958,9 +7958,6 @@ components:
         email:
           type: string
           format: email
-          nullable: true
-          readOnly: true
-          description: Null for a caller who may only view.
       required:
       - email
       - id

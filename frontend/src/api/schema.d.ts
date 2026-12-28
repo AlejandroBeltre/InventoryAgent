@@ -2791,11 +2791,8 @@ export interface components {
         };
         Person: {
             id: number;
-            /**
-             * Format: email
-             * @description Null for a caller who may only view.
-             */
-            readonly email: string | null;
+            /** Format: email */
+            email: string;
         };
         /** @description What the plan was computed from. Quantities are in stock units. */
         PlanInputs: {
