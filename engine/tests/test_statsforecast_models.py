@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -21,7 +22,7 @@ from engine.forecasting import (
 )
 
 INTERMITTENT = ("adida", "croston", "imapa", "tsb")
-MODELS = ("auto_arima", "auto_ets", "naive", "seasonal_naive", *INTERMITTENT)
+MODELS = ("auto_arima", "auto_ets", "naive", "seasonal_ets", "seasonal_naive", *INTERMITTENT)
 
 
 def run(
@@ -107,6 +108,58 @@ def test_seasonal_naive_fails_when_no_year_was_observed() -> None:
     assert "stockout week in every past year" in result.message
     # A masked week outside the horizon does not matter.
     assert run("seasonal_naive", yearly((9, None), (61, None))).status is ForecastStatus.OK
+
+
+# --- seasonal ETS ----------------------------------------------------------------------------
+
+
+def wave(weeks: int, size: float = 0.6, growth: float = 0) -> list[int | None]:
+    """A mean of 1,000 with one wave per calendar year that peaks in week 0."""
+    angle = 2 * math.pi * 7 / 365.25
+    return [round(1000 * (1 + size * math.cos(angle * w)) + growth * w) for w in range(weeks)]
+
+
+def test_seasonal_ets_follows_the_season_after_its_last_turn() -> None:
+    values = wave(140)
+    expected = [value for value in values[130:] if value is not None]
+    assert medians(run("seasonal_ets", values[:130], 10)) == pytest.approx(expected, rel=0.03)
+    # Without yearly terms the turn at the end of the history is not seen.
+    assert medians(run("auto_ets", values[:130], 10)) != pytest.approx(expected, rel=0.1)
+
+
+def test_seasonal_ets_keeps_the_season_in_place_around_masked_weeks() -> None:
+    values = wave(140)
+    expected = [value for value in values[130:] if value is not None]
+    for week in (*range(20, 32), 70, 71, 72, 128, 129):
+        values[week] = None
+    assert medians(run("seasonal_ets", values[:130], 10)) == pytest.approx(expected, rel=0.03)
+
+
+def test_seasonal_ets_does_not_take_growth_for_a_season() -> None:
+    grown = [1000 + 10 * w for w in range(120)]
+    assert run("seasonal_ets", grown).periods == run("auto_ets", grown).periods
+
+
+def test_seasonal_ets_without_a_pattern_is_ets() -> None:
+    for values in ([12, 15, 11, 14, 9] * 22, [5] * 104, [None] * 3 + [0] * 101):
+        assert run("seasonal_ets", values).periods == run("auto_ets", values).periods
+
+
+def test_the_range_of_seasonal_ets_is_wider_in_the_high_season() -> None:
+    noisy = [v + (-1) ** w * v // 10 for w, v in enumerate(wave(104)) if v is not None]
+    periods = run("seasonal_ets", noisy, 26).periods
+    assert periods[1].high - periods[1].low > 2 * (periods[25].high - periods[25].low)
+
+
+def test_seasonal_ets_stays_valid_in_a_season_without_sales() -> None:
+    dead = [max(0, v - 900) for v in wave(130, 0.9) if v is not None]
+    assert run("seasonal_ets", dead, 30).status is ForecastStatus.OK
+
+
+def test_seasonal_ets_needs_observed_weeks_from_a_whole_year() -> None:
+    assert run("seasonal_ets", wave(53)).status is ForecastStatus.OK
+    result = run("seasonal_ets", wave(52))
+    assert result.status is ForecastStatus.FAILED and "a year" in result.message
 
 
 # --- intermittent demand ---------------------------------------------------------------------
