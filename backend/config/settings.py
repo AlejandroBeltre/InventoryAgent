@@ -179,6 +179,8 @@ SPECTACULAR_SETTINGS = {
         "PlanSourceEnum": "proposals.models.Source",
         "ProposalStateEnum": "proposals.models.State",
         "ProposalRefusalEnum": "proposals.decisions.REFUSALS",
+        "CancelRefusalEnum": "proposals.decisions.CANCEL_REFUSALS",
+        "ApprovedStateEnum": "proposals.models.WITH_APPROVAL",
         "RiskKindEnum": "proposals.models.RISK_KINDS",
         "RiskStatusEnum": "proposals.models.RISK_STATUSES",
         "RiskSeverityEnum": "proposals.models.RISK_SEVERITIES",

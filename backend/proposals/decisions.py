@@ -1,12 +1,13 @@
-"""Approve or reject a proposal: who may, and what must be true at that moment (FR-F2, FR-F5).
+"""Approve, reject or cancel a proposal: who may, and what must be true then (FR-F2, FR-F5).
 
-`approve_proposal` and `reject_proposal` are what the endpoints call, and nothing else approves or
-rejects. Each does everything in one transaction, under these locks (order: accounts/locking.py):
+`approve_proposal`, `reject_proposal` and `cancel_proposal` are what the endpoints call, and nothing
+else approves or rejects, or cancels what was approved. Each does everything in one transaction,
+under these locks (order: accounts/locking.py):
 
-    role of the person, tenant (to approve only), proposal,
+    role of the person, tenant (not to reject), proposal,
     then its supplier parts, items and supplier (to approve only)
 
-and then checks, in this order:
+To approve or reject, it then checks, in this order:
 
 1. a fresh MFA proof and the approver role, both read again: the request may have waited;
 2. the proposal waits for a decision and its time has not passed (FR-F6);
@@ -24,6 +25,13 @@ and then checks, in this order:
 
 HIGH RISK (FR-F4): nobody can approve such an order yet, with the elevated permission or without it.
 S5-07 adds that path, with its written justification. Rejecting one is allowed.
+
+CANCELLING (S5-14, owner decisions 2026-12-28) is for a proposal that is approved or ordered. A
+buyer or an admin may do it, also the one who created it, with a fresh MFA proof and a reason. The
+state and the contents must be the ones the person saw: cancelling an order that was placed
+meanwhile is another decision. Nothing else about the order matters, so one that is high risk or has
+something deactivated can be cancelled. Its approval becomes void and it is final. The tenant lock
+keeps generations and approvals out, which count the order as on its way or as spent.
 """
 
 from __future__ import annotations
@@ -48,7 +56,15 @@ from engine.risk import RiskSeverity
 
 from .approvals import ProposalChanged, approve
 from .contents import content_hash
-from .models import REASON_LENGTH, Proposal, ProposalEdit, Rejection, State
+from .models import (
+    REASON_LENGTH,
+    WITH_APPROVAL,
+    Cancellation,
+    Proposal,
+    ProposalEdit,
+    Rejection,
+    State,
+)
 from .risk import recheck_proposal, risk_severity, with_risk
 from .states import IllegalTransition, ProposalExpired, change_state
 
@@ -70,8 +86,18 @@ class Refusal(StrEnum):
 REFUSALS = [reason.value for reason in Refusal]
 
 
+class CancelRefusal(StrEnum):
+    """Why somebody may not cancel a proposal. The API uses the values as error codes."""
+
+    NOT_APPROVED = "proposal_not_approved"
+    ROLE = "role"
+
+
+CANCEL_REFUSALS = [reason.value for reason in CancelRefusal]
+
+
 class Refused(Exception):
-    def __init__(self, reason: Refusal) -> None:
+    def __init__(self, reason: Refusal | CancelRefusal) -> None:
         super().__init__(reason.value)
         self.reason = reason
 
@@ -110,6 +136,15 @@ def approval_refusal(proposal: Proposal, severity: RiskSeverity | None) -> Refus
     ):
         return Refusal.INACTIVE
     return Refusal.HIGH_RISK if severity is RiskSeverity.HIGH else None
+
+
+def cancel_refusal(proposal: Proposal, actions: frozenset[Action]) -> CancelRefusal | None:
+    """The first reason why a person who may do these actions cannot cancel it, or None."""
+    if proposal.state not in WITH_APPROVAL:
+        return CancelRefusal.NOT_APPROVED
+    if Action.CANCEL_PO not in actions:
+        return CancelRefusal.ROLE
+    return None
 
 
 def approve_proposal(
@@ -156,9 +191,7 @@ def reject_proposal(
     proposal_id: int, *, actor: Any, check_mfa: Callable[[], None], reason: str, seen_hash: str
 ) -> None:
     """Reject the contents that the person saw. Raises as `approve_proposal`, not RiskChanged."""
-    reason = reason.strip()
-    if not 0 < len(reason) <= REASON_LENGTH:
-        raise ValueError(f"a rejection needs a reason of at most {REASON_LENGTH} characters")
+    reason = _checked_reason(reason)
     with _decision():
         actions = lock_allowed_actions(actor)
         proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
@@ -175,6 +208,49 @@ def reject_proposal(
             actor=actor,
             details={"reason": reason, "rejection": rejection.pk, "content_hash": seen_hash},
         )
+
+
+def cancel_proposal(
+    proposal_id: int,
+    *,
+    actor: Any,
+    check_mfa: Callable[[], None],
+    reason: str,
+    seen_hash: str,
+    seen_state: str,
+) -> None:
+    """Cancel the approved or ordered proposal that the person saw. Raises as `reject_proposal`."""
+    reason = _checked_reason(reason)
+    with _decision():
+        actions = lock_allowed_actions(actor)
+        Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
+        proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
+        check_mfa()  # after the wait for the locks
+        if reason_against := cancel_refusal(proposal, actions):
+            raise Refused(reason_against)
+        if seen_state != proposal.state or seen_hash != content_hash(proposal_id):
+            raise ProposalChanged(f"proposal {proposal_id} changed after it was read")
+        cancellation = Cancellation.objects.create(
+            proposal=proposal,
+            cancelled_from=proposal.state,
+            content_hash=seen_hash,
+            cancelled_by=actor,
+            cancelled_at=timezone.now(),
+            reason=reason,
+        )
+        change_state(
+            proposal_id,
+            State.CANCELLED,
+            actor=actor,
+            details={"reason": reason, "cancellation": cancellation.pk, "content_hash": seen_hash},
+        )
+
+
+def _checked_reason(reason: str) -> str:
+    reason = reason.strip()
+    if not 0 < len(reason) <= REASON_LENGTH:
+        raise ValueError(f"a decision needs a reason of at most {REASON_LENGTH} characters")
+    return reason
 
 
 @contextmanager

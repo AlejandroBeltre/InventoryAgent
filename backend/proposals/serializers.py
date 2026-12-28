@@ -11,7 +11,14 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tenants.models import Currency
 
-from .decisions import REFUSALS, Refusal, approval_refusal, refusal
+from .decisions import (
+    CANCEL_REFUSALS,
+    REFUSALS,
+    Refusal,
+    approval_refusal,
+    cancel_refusal,
+    refusal,
+)
 from .messages import reason_message, risk_message
 from .models import (
     REASON_LENGTH,
@@ -20,7 +27,9 @@ from .models import (
     RISK_SEVERITIES,
     RISK_STATUSES,
     STATUSES,
+    WITH_APPROVAL,
     Approval,
+    Cancellation,
     ItemPlan,
     Proposal,
     ProposalLine,
@@ -160,6 +169,18 @@ class RejectionSerializer(serializers.ModelSerializer[Rejection]):
         read_only_fields = fields
 
 
+class CancellationSerializer(serializers.ModelSerializer[Cancellation]):
+    cancelled_by = serializers.IntegerField(source="cancelled_by_id", help_text="Id of the person.")
+    cancelled_from = serializers.ChoiceField(
+        choices=WITH_APPROVAL, help_text="Its state before: ordered when it had been placed."
+    )
+
+    class Meta:
+        model = Cancellation
+        fields = ["cancelled_by", "cancelled_at", "cancelled_from", "reason", "content_hash"]
+        read_only_fields = fields
+
+
 class ReasonField(StrictCharField):
     """Text that a person wrote: trimmed, and it may have several lines."""
 
@@ -181,6 +202,12 @@ class RejectSerializer(serializers.Serializer[Any]):
 class ApproveSerializer(RejectSerializer):
     revision = StrictIntegerField(
         min_value=1, help_text="revision of the risk checks that the person saw."
+    )
+
+
+class CancelSerializer(RejectSerializer):
+    state = serializers.ChoiceField(
+        choices=WITH_APPROVAL, help_text="state of the proposal that the person saw."
     )
 
 
@@ -212,6 +239,13 @@ class ProposalDetailSerializer(ProposalSerializer):
     reject_refusal = serializers.SerializerMethodField(
         help_text="Why the caller cannot reject it. Null when they can, after a fresh MFA check."
     )
+    cancellation = serializers.SerializerMethodField(
+        help_text="Null unless somebody cancelled it after its approval. When a proposal run "
+        "cancelled it, see replaced_by_run."
+    )
+    cancel_refusal = serializers.SerializerMethodField(
+        help_text="Why the caller cannot cancel it. Null when they can, after a fresh MFA check."
+    )
 
     class Meta(ProposalSerializer.Meta):
         fields = [
@@ -224,6 +258,8 @@ class ProposalDetailSerializer(ProposalSerializer):
             "rejection",
             "approve_refusal",
             "reject_refusal",
+            "cancellation",
+            "cancel_refusal",
         ]
         read_only_fields = fields
 
@@ -250,6 +286,15 @@ class ProposalDetailSerializer(ProposalSerializer):
     @extend_schema_field(_REFUSAL)
     def get_reject_refusal(self, proposal: Proposal) -> str | None:
         return self._refusal(proposal)
+
+    @extend_schema_field(CancellationSerializer(allow_null=True))
+    def get_cancellation(self, proposal: Proposal) -> Any:
+        cancellation = proposal.cancellations.first()
+        return CancellationSerializer(cancellation).data if cancellation else None
+
+    @extend_schema_field(serializers.ChoiceField(choices=CANCEL_REFUSALS, allow_null=True))
+    def get_cancel_refusal(self, proposal: Proposal) -> str | None:
+        return cancel_refusal(proposal, allowed_actions(self.context["request"]))
 
     def _refusal(self, proposal: Proposal) -> Refusal | None:
         request = self.context["request"]
