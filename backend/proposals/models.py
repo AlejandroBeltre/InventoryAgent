@@ -20,6 +20,8 @@ A stored proposal and its lines change in two ways only, and every other write i
 * `edits.edit_proposal` changes the contents. It voids an approval first (FR-F3), and the database
   refuses other contents in any state but `proposed`.
 
+`decisions.py` says who may approve or reject, and is the only way to do it (FR-F2).
+
 Lines and proposals are not deletable, by support either: they are the record of what was proposed.
 """
 
@@ -52,7 +54,7 @@ from engine.policy import PolicyReason, PolicyStatus
 from engine.risk import STATUS_OF_REASON, RiskKind, RiskReason, RiskSeverity, RiskStatus
 
 CENT = Decimal("0.01")
-REASON_LENGTH = 1000  # of an approval
+REASON_LENGTH = 1000  # of an approval or a rejection
 
 
 def line_amount(quantity: Decimal, unit_cost: Decimal) -> Decimal:
@@ -232,7 +234,7 @@ class OrderManager(TenantManager[_M]):
         return UnscopedOrderQuerySet(self.model, using=self._db)
 
     def checked_write(self, pk: int, **values: Any) -> None:
-        """For states.py and edits.py only, which lock, check and audit.
+        """For states.py, edits.py and risk.py only, which lock, check and audit.
         tests/test_proposal_states.py lists the modules that name it."""
         TenantQuerySet.update(self.get_queryset().filter(pk=pk), **values)
 
@@ -269,7 +271,8 @@ class Proposal(OrderRecord):
     replaced_by = models.ForeignKey(
         ProposalRun, null=True, editable=False, on_delete=models.PROTECT, related_name="replaced"
     )
-    # Goes up with every edit (edits.py). The risk checks of an earlier revision no longer count.
+    # Goes up with every edit (edits.py), and when the risk checks have another outcome at the
+    # moment of an approval (risk.recheck_proposal). Those of an earlier revision do not count.
     revision = models.PositiveIntegerField(default=1, editable=False)
     # The currency of the tenant at that moment. Null when the tenant had chosen none.
     currency_code = models.CharField(  # noqa: DJ001
@@ -439,6 +442,33 @@ class Approval(OrderRecord):
         return f"approval {self.pk} of proposal {self.proposal_id}"
 
 
+class Rejection(OrderRecord):
+    """Who rejected a proposal, when and why (FR-F2). It never changes: rejected is final.
+
+    A trigger refuses an approval and a rejection by the creator or an editor of the proposal.
+    """
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="rejections")
+    content_hash = models.CharField(max_length=80)  # of the contents that the person saw
+    rejected_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    rejected_at = models.DateTimeField()
+    reason = models.TextField(max_length=REASON_LENGTH)
+
+    class Meta(OrderRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "proposal"], name="uniq_rejection_proposal"),
+            models.CheckConstraint(
+                condition=~Q(content_hash="") & ~Q(reason=""), name="rejection_hash_and_reason"
+            ),
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"rejection of proposal {self.proposal_id}"
+
+
 RISK_KINDS = [kind.value for kind in RiskKind]
 RISK_STATUSES = [status.value for status in RiskStatus]
 RISK_SEVERITIES = [severity.value for severity in RiskSeverity]
@@ -464,10 +494,10 @@ class RiskCheck(TenantOwnedModel):
     """The outcome of one risk check of a proposal, or of one of its lines (FR-E1, FR-E2).
 
     A check that passed has a row too, so a missing check cannot look like a passed one. `severity`
-    is null only then. Only the rows of the current revision of the proposal count: an edit runs the
-    checks again (edits.py) and the earlier outcomes stay. A row never changes: a database trigger
-    refuses it. The application's database role cannot delete one either
-    (.github/scripts/db-grants.sql).
+    is null only then. Only the rows of the current revision of the proposal count: an edit and an
+    approval run the checks again (edits.py, decisions.py) and the earlier outcomes stay. A row
+    never changes: a database trigger refuses it. The application's database role cannot
+    delete one either (.github/scripts/db-grants.sql).
     """
 
     proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="risk_checks")

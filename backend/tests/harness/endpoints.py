@@ -25,7 +25,17 @@ from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, Stoc
 from imports import views as import_views
 from imports.models import ImportFile, ImportJob, ImportRowError
 from policies.models import PolicySettings, RiskSettings
-from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun, RiskCheck
+from proposals.contents import content_hash
+from proposals.models import (
+    Approval,
+    ItemPlan,
+    Proposal,
+    ProposalEdit,
+    ProposalLine,
+    ProposalRun,
+    Rejection,
+    RiskCheck,
+)
 from proposals.serializers import PlanInputsSerializer, PlanNumbersSerializer
 from tenants.context import tenant_context
 from tenants.models import Tenant
@@ -1154,6 +1164,39 @@ def _seed_risk_check(tenant: Tenant) -> RiskCheck:
     return check
 
 
+def _secret_reason(proposal: Proposal) -> str:
+    return f"secret-reason-{proposal.supplier.name}"
+
+
+def _seed_decided(tenant: Tenant) -> Proposal:
+    """With the people and texts that the detail nests: an editor, a void approval, a rejection."""
+    proposal: Proposal = _seed_line(tenant).proposal
+    token, now = _fresh(), timezone.now()
+    people = [
+        member(User.objects.create_user(f"{name}-{token}@example.com", PASSWORD), tenant, role).user
+        for name, role in (("editor", "buyer"), ("approver", "approver"))
+    ]
+    seen = content_hash(proposal.pk)
+    ProposalEdit.objects.create(proposal=proposal, revision=2, edited_by=people[0], edited_at=now)
+    Approval.objects.create(
+        proposal=proposal,
+        content_hash=seen,
+        approved_by=people[1],
+        approved_at=now,
+        reason=_secret_reason(proposal),
+        voided_at=now,
+        voided_by=people[0],
+    )
+    Rejection.objects.create(
+        proposal=proposal,
+        content_hash=seen,
+        rejected_by=people[1],
+        rejected_at=now,
+        reason=_secret_reason(proposal),
+    )
+    return proposal
+
+
 _PROPOSAL_ROUTES: tuple[tuple[str, type[Any], Any, Any, tuple[Kind, ...], str], ...] = (
     (
         "proposalrun",
@@ -1168,7 +1211,15 @@ _PROPOSAL_ROUTES: tuple[tuple[str, type[Any], Any, Any, tuple[Kind, ...], str], 
         Proposal,
         lambda t: _seed_line(t).proposal,
         lambda o: o.supplier.name,
-        ("list", "detail"),
+        ("list",),
+        _GENERATED,
+    ),
+    (
+        "proposal",
+        Proposal,
+        _seed_decided,
+        _secret_reason,
+        ("detail",),
         _GENERATED,
     ),
     ("proposalline", ProposalLine, _seed_line, lambda o: o.item.sku, ("list",), _GENERATED),
@@ -1205,3 +1256,23 @@ for _name, _model, _seed, _marker, _kinds, _reason in _PROPOSAL_ROUTES:
                 max_page_size=100 if _kind == "list" else None,
             )
         )
+
+for _name in ("proposals:proposal-approve", "proposals:proposal-reject"):
+    REGISTRY.register(
+        Endpoint(
+            url_name=_name,
+            kind="detail",
+            model=Proposal,
+            seed=lambda t: _seed_line(t).proposal,
+            marker=lambda o: o.supplier.name,
+            also_snapshot=(Approval, Rejection, RiskCheck),
+            readable=False,
+            writable=False,
+            read_only_reason=(
+                "An action: only POST is routed. The own-tenant success, the roles, and POST "
+                "answering a foreign id exactly like a missing one, are in "
+                "tests/test_proposal_decisions.py."
+            ),
+            no_foreign_keys_reason="The body has a reason, a hash and a revision, and no id.",
+        )
+    )

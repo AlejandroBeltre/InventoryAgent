@@ -85,6 +85,13 @@ ALLOWED_SERVICE_NAMES = {
     "reactivate_membership",
     "remove_membership",
 }
+# S5-03: made for the approval endpoints. They only check, and never write.
+ALLOWED_STEP_UP_NAMES = {
+    "FreshMfa",
+    "ensure_step_up",
+    "step_up_permission",
+    "step_up_required",
+}
 _USERISH = ("user", "request", "membership", "actor")
 
 
@@ -245,6 +252,8 @@ def account_ban_offenders(source: str, rel: str) -> list[str]:
                     if alias.name in _MODEL_NAMES or alias.name.startswith("_"):
                         found.append(f"{rel}:{line} imports {module}.{alias.name}")
                     elif module in ALLOWED_MODULES:
+                        continue
+                    elif module == "accounts.step_up" and alias.name in ALLOWED_STEP_UP_NAMES:
                         continue
                     elif module == "accounts.services" and alias.name in ALLOWED_SERVICE_NAMES:
                         continue

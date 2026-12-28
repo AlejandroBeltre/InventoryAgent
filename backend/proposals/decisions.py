@@ -1,0 +1,222 @@
+"""Approve or reject a proposal: who may, and what must be true at that moment (FR-F2, FR-F5).
+
+`approve_proposal` and `reject_proposal` are what the endpoints call, and nothing else approves or
+rejects. Each does everything in one transaction, under these locks (order: accounts/locking.py):
+
+    role of the person, tenant (to approve only), proposal,
+    then its supplier parts, items and supplier (to approve only)
+
+and then checks, in this order:
+
+1. a fresh MFA proof and the approver role, both read again: the request may have waited;
+2. the proposal waits for a decision and its time has not passed (FR-F6);
+3. the person neither created nor edited it. A trigger refuses those too;
+4. its contents are the ones the person saw (FR-F3);
+5. to approve: its supplier, items and supplier parts are still active. One that was deactivated
+   after the order was proposed stops the approval, as it stops a new purchase;
+6. to approve: its risk outcomes are the ones the person saw, and still the same when every check is
+   run again now. A stored outcome gets old: purchases are recorded, other orders are approved, a
+   month ends, a limit is lowered. The tenant lock keeps other approvals, edits and generations out,
+   and each of two orders that wait counts the other (risk.py), so two approvals cannot pass one cap
+   together. When the outcome differs, it is stored as a new revision of the proposal and the
+   approval is refused, so that the person decides on what is true now;
+7. to approve: the order is not high risk.
+
+HIGH RISK (FR-F4): nobody can approve such an order yet, with the elevated permission or without it.
+S5-07 adds that path, with its written justification. Rejecting one is allowed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from enum import StrEnum
+from typing import Any
+
+from accounts.permissions import lock_allowed_actions
+from accounts.roles import Action
+from catalog.models import Item, Supplier, SupplierPart
+from catalog.services import InactiveReference, lock_active_rows
+from django.db import OperationalError, transaction
+from django.db.models import Q
+from django.utils import timezone
+from tenants.context import get_current_tenant
+from tenants.models import Tenant
+
+from core.lock_timeout import is_lock_timeout, set_lock_timeout
+from engine.risk import RiskSeverity
+
+from .approvals import ProposalChanged, approve
+from .contents import content_hash
+from .models import REASON_LENGTH, Proposal, ProposalEdit, Rejection, State
+from .risk import recheck_proposal, risk_severity, with_risk
+from .states import IllegalTransition, ProposalExpired, change_state
+
+LOCK_TIMEOUT = 5000  # milliseconds: a generation holds the tenant for as long as it takes
+
+
+class Refusal(StrEnum):
+    """Why somebody may not decide on a proposal. The API uses the values as error codes."""
+
+    DECIDED = "proposal_not_waiting"
+    EXPIRED = "proposal_expired"
+    CREATOR = "creator"
+    EDITOR = "editor"
+    ROLE = "role"
+    INACTIVE = "proposal_inactive"
+    HIGH_RISK = "high_risk"
+
+
+REFUSALS = [reason.value for reason in Refusal]
+
+
+class Refused(Exception):
+    def __init__(self, reason: Refusal) -> None:
+        super().__init__(reason.value)
+        self.reason = reason
+
+
+class RiskChanged(Exception):
+    """The risk checks have another outcome than the one the person saw. The new one is stored."""
+
+
+class Busy(Exception):
+    """Another change of the tenant's proposals took too long. Nothing was changed."""
+
+
+def refusal(proposal: Proposal, user_id: int, actions: frozenset[Action]) -> Refusal | None:
+    """The first reason why a person who may do these actions cannot decide on it, or None."""
+    if proposal.state == State.EXPIRED:
+        return Refusal.EXPIRED
+    if proposal.state != State.PROPOSED:
+        return Refusal.DECIDED
+    if proposal.is_overdue():
+        return Refusal.EXPIRED
+    if proposal.created_by_id == user_id:
+        return Refusal.CREATOR
+    if ProposalEdit.objects.filter(proposal=proposal, edited_by=user_id).exists():
+        return Refusal.EDITOR
+    if Action.APPROVE_PO not in actions:
+        return Refusal.ROLE
+    return None
+
+
+def approval_refusal(proposal: Proposal, severity: RiskSeverity | None) -> Refusal | None:
+    """Why nobody can approve it as it is now, or None. It can still be rejected."""
+    inactive_line = Q(item__is_active=False) | Q(supplier_part__is_active=False)
+    if (
+        not proposal.supplier.is_active
+        or proposal.lines.filter(inactive_line, removed_at__isnull=True).exists()
+    ):
+        return Refusal.INACTIVE
+    return Refusal.HIGH_RISK if severity is RiskSeverity.HIGH else None
+
+
+def approve_proposal(
+    proposal_id: int,
+    *,
+    actor: Any,
+    check_mfa: Callable[[], None],
+    reason: str,
+    seen_hash: str,
+    seen_revision: int,
+) -> None:
+    """Approve the contents and the risk outcomes that the person saw, or nothing.
+
+    `check_mfa` raises unless the login has a fresh MFA proof. Raises Refused, ProposalChanged,
+    RiskChanged, Busy, Proposal.DoesNotExist, or ValueError for a bad reason.
+    """
+    with _decision():
+        actions = lock_allowed_actions(actor)
+        Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
+        proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
+        _lock_references(proposal)
+        check_mfa()  # again: that may have waited too
+        risk_changed = proposal.revision != seen_revision or recheck_proposal(proposal, actor)
+        if not risk_changed:
+            severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
+            if reason_against := approval_refusal(proposal, severity):
+                raise Refused(reason_against)
+            approve(
+                proposal_id,
+                actor=actor,
+                reason=reason,
+                seen_hash=seen_hash,
+                details={
+                    "revision": proposal.revision,
+                    "risk_severity": severity.value if severity else None,
+                },
+            )
+    # Only now, so that the new outcomes are committed.
+    if risk_changed:
+        raise RiskChanged(f"the risk checks of proposal {proposal_id} have another outcome")
+
+
+def reject_proposal(
+    proposal_id: int, *, actor: Any, check_mfa: Callable[[], None], reason: str, seen_hash: str
+) -> None:
+    """Reject the contents that the person saw. Raises as `approve_proposal`, not RiskChanged."""
+    reason = reason.strip()
+    if not 0 < len(reason) <= REASON_LENGTH:
+        raise ValueError(f"a rejection needs a reason of at most {REASON_LENGTH} characters")
+    with _decision():
+        actions = lock_allowed_actions(actor)
+        proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
+        rejection = Rejection.objects.create(
+            proposal=proposal,
+            content_hash=seen_hash,
+            rejected_by=actor,
+            rejected_at=timezone.now(),
+            reason=reason,
+        )
+        change_state(
+            proposal_id,
+            State.REJECTED,
+            actor=actor,
+            details={"reason": reason, "rejection": rejection.pk, "content_hash": seen_hash},
+        )
+
+
+@contextmanager
+def _decision() -> Iterator[None]:
+    """One transaction that does not wait for ever, with the refusals of the states in ours."""
+    try:
+        with transaction.atomic():
+            set_lock_timeout(LOCK_TIMEOUT)
+            yield
+    except OperationalError as exc:
+        if not is_lock_timeout(exc):
+            raise
+        raise Busy("the proposals of the tenant are locked") from exc
+    except ProposalExpired as exc:  # its time passed after our own check
+        raise Refused(Refusal.EXPIRED) from exc
+    except IllegalTransition as exc:
+        expired = exc.current is State.EXPIRED
+        raise Refused(Refusal.EXPIRED if expired else Refusal.DECIDED) from exc
+
+
+def _lock_proposal(
+    proposal_id: int,
+    actor: Any,
+    actions: frozenset[Action],
+    check_mfa: Callable[[], None],
+    seen_hash: str,
+) -> Proposal:
+    proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
+    check_mfa()  # after the wait for the locks
+    if reason_against := refusal(proposal, actor.pk, actions):
+        raise Refused(reason_against)
+    if seen_hash != content_hash(proposal_id):
+        raise ProposalChanged(f"proposal {proposal_id} changed after it was read")
+    return proposal
+
+
+def _lock_references(proposal: Proposal) -> None:
+    """A deactivation of what is ordered either is seen here or waits for the approval."""
+    lines = list(proposal.lines.filter(removed_at__isnull=True))
+    try:
+        lock_active_rows(SupplierPart, {line.supplier_part_id for line in lines})
+        lock_active_rows(Item, {line.item_id for line in lines})
+        lock_active_rows(Supplier, {proposal.supplier_id})
+    except InactiveReference as exc:
+        raise Refused(Refusal.INACTIVE) from exc

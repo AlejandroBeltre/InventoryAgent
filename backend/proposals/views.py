@@ -3,20 +3,24 @@
     POST proposal-runs/                        plan every active item from the current forecasts
     GET  proposal-runs/, proposal-runs/<id>/   what was generated, with counts
     GET  proposals/?run=<id>, proposals/<id>/  one draft purchase order per supplier
+    POST proposals/<id>/approve/, .../reject/  decide on it (decisions.py has the rules)
     GET  proposal-lines/?proposal=<id>         its lines, with explanation, inputs and versions
     GET  item-plans/?run=<id>&status=NO_ORDER  the outcome of every item, ordered or not
     GET  risk-checks/?proposal=<id>            what the risk checks found, passed ones included
 
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW, another
-tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO.
+tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO. Approving and
+rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5).
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from accounts.permissions import require
 from accounts.roles import Action
+from accounts.step_up import FreshMfa, ensure_step_up
 from catalog.api_errors import api_error
 from catalog.filters import QueryFilter, parse_id_param
 from catalog.services import InactiveReference
@@ -28,12 +32,15 @@ from drf_spectacular.utils import OpenApiResponse, extend_schema
 from history.filters import choice_param
 from history.services import DefaultLocationMissing
 from rest_framework import status
+from rest_framework.decorators import action
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from . import services
+from . import decisions, services
+from .approvals import ProposalChanged
 from .contents import content_hash
+from .decisions import Refusal
 from .models import (
     RISK_KINDS,
     RISK_SEVERITIES,
@@ -50,15 +57,73 @@ from .models import (
 )
 from .risk import with_risk
 from .serializers import (
+    ApproveSerializer,
     ItemPlanSerializer,
     ProposalDetailSerializer,
     ProposalLineSerializer,
     ProposalRunSerializer,
     ProposalSerializer,
+    RejectSerializer,
     RiskCheckSerializer,
 )
 
 CAN_CREATE_PO = require(Action.CREATE_PO)
+CAN_DECIDE = require(Action.APPROVE_PO)
+
+_DECISION_REFUSALS: dict[Refusal, tuple[int, Any]] = {
+    Refusal.DECIDED: (409, _("This proposal no longer waits for a decision.")),
+    Refusal.EXPIRED: (
+        409,
+        _("This proposal expired. Generate new proposals to order these items."),
+    ),
+    Refusal.CREATOR: (
+        403,
+        _("You created this proposal, so you cannot approve or reject it."),
+    ),
+    Refusal.EDITOR: (403, _("You edited this proposal, so you cannot approve or reject it.")),
+    Refusal.ROLE: (403, _("Only the Approver role can approve or reject a proposal.")),
+    Refusal.INACTIVE: (
+        409,
+        _(
+            "The supplier, an item or a supplier part of this order is no longer active, so the "
+            "order cannot be approved. Activate it again or reject the proposal."
+        ),
+    ),
+    Refusal.HIGH_RISK: (
+        403,
+        _("This order is high risk, so it cannot be approved in the normal way."),
+    ),
+}
+_APPROVE_ONLY = (Refusal.INACTIVE, Refusal.HIGH_RISK)
+_DECISION_CONFLICTS: dict[type[Exception], tuple[str, Any]] = {
+    ProposalChanged: (
+        "proposal_changed",
+        _("The proposal changed after you opened it. Look at the current version."),
+    ),
+    decisions.RiskChanged: (
+        "risk_changed",
+        _("The risk checks have a new result. Look at it before you decide."),
+    ),
+    decisions.Busy: (
+        "proposal_busy",
+        _("Another change is in progress. Nothing was decided. Try again in a moment."),
+    ),
+}
+
+
+def _decision_errors(
+    *conflicts: type[Exception], never: tuple[Refusal, ...] = ()
+) -> dict[int, OpenApiResponse]:
+    codes: dict[int, list[str]] = {403: ["permission_denied", "step_up_required"], 409: []}
+    for reason, (status_code, _text) in _DECISION_REFUSALS.items():
+        if reason not in never:
+            codes[status_code].append(reason.value)
+    codes[409] += [_DECISION_CONFLICTS[kind][0] for kind in conflicts]
+    return {
+        status_code: OpenApiResponse({"$ref": "#/components/schemas/Error"}, ", ".join(names) + ".")
+        for status_code, names in codes.items()
+    }
+
 
 _REFUSALS: dict[type[Exception], tuple[str, Any]] = {
     services.NoForecastRun: (
@@ -152,7 +217,63 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         )
 
     def get_serializer_class(self) -> Any:
-        return ProposalDetailSerializer if self.action == "retrieve" else ProposalSerializer
+        return ProposalSerializer if self.action == "list" else ProposalDetailSerializer
+
+    def get_permissions(self) -> list[BasePermission]:
+        if self.request.method in SAFE_METHODS:
+            return super().get_permissions()
+        return [CAN_DECIDE(), FreshMfa()]
+
+    @extend_schema(
+        request=ApproveSerializer,
+        responses={
+            200: ProposalDetailSerializer,
+            **_decision_errors(ProposalChanged, decisions.RiskChanged, decisions.Busy),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def approve(self, request: Request, pk: str = "") -> Response:
+        """Approve exactly what the caller saw. Nothing is sent to the supplier.
+
+        With `risk_changed` the current risk checks are stored, and the proposal has a new
+        `revision`: read both again. A high-risk order is refused, and so is
+        one whose supplier, item or supplier part was deactivated."""
+        return self._decide(decisions.approve_proposal, ApproveSerializer)
+
+    @extend_schema(
+        request=RejectSerializer,
+        responses={
+            200: ProposalDetailSerializer,
+            **_decision_errors(ProposalChanged, decisions.Busy, never=_APPROVE_ONLY),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def reject(self, request: Request, pk: str = "") -> Response:
+        """Reject what the caller saw, for good."""
+        return self._decide(decisions.reject_proposal, RejectSerializer)
+
+    def _decide(self, decide: Callable[..., None], body: type[RejectSerializer]) -> Response:
+        request = self.request
+        proposal = self.get_object()
+        data = body(data=request.data)
+        data.is_valid(raise_exception=True)
+        seen = dict(data.validated_data)
+        seen["seen_hash"] = seen.pop("content_hash")
+        if "revision" in seen:
+            seen["seen_revision"] = seen.pop("revision")
+        try:
+            decide(
+                proposal.pk, actor=request.user, check_mfa=lambda: ensure_step_up(request), **seen
+            )
+        except decisions.Refused as exc:
+            status_code, message = _DECISION_REFUSALS[exc.reason]
+            raise api_error(exc.reason.value, message, status_code=status_code) from None
+        except tuple(_DECISION_CONFLICTS) as exc:
+            code, message = next(
+                text for kind, text in _DECISION_CONFLICTS.items() if isinstance(exc, kind)
+            )
+            raise api_error(code, message, status_code=status.HTTP_409_CONFLICT) from None
+        return self.retrieve(request)
 
     def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         # The hash is read before what is shown with it. After an edit in between, the approval of

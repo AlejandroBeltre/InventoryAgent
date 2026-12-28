@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 from accounts.models import User
+from accounts.step_up import FreshMfa
 from alerts.models import Alert
 from audit.models import AuditEvent
 from catalog.models import Item, Location, Supplier, SupplierPart
@@ -32,7 +33,7 @@ from proposals.messages import REASON_MESSAGES
 from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun, Reason
 from proposals.positions import StockPosition, read_positions
 from proposals.sourcing import choose_part
-from proposals.views import CAN_CREATE_PO
+from proposals.views import CAN_CREATE_PO, CAN_DECIDE
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -496,13 +497,17 @@ def test_every_route_names_its_permission() -> None:
         for method in seen[route.name]:
             view = view_class()
             view.request = RequestFactory().generic(method.upper(), "/")
-            needed = CAN_VIEW if method == "get" else CAN_CREATE_PO
-            assert [type(p) for p in view.get_permissions()] == [needed]
+            needed: list[Any] = [CAN_VIEW if method == "get" else CAN_CREATE_PO]
+            if route.name in ("proposals:proposal-approve", "proposals:proposal-reject"):
+                needed = [CAN_DECIDE, FreshMfa]
+            assert [type(p) for p in view.get_permissions()] == needed
     assert seen == {
         "proposals:proposalrun-list": {"get", "post"},
         "proposals:proposalrun-detail": {"get"},
         "proposals:proposal-list": {"get"},
         "proposals:proposal-detail": {"get"},
+        "proposals:proposal-approve": {"post"},
+        "proposals:proposal-reject": {"post"},
         "proposals:proposalline-list": {"get"},
         "proposals:itemplan-list": {"get"},
         "proposals:riskcheck-list": {"get"},

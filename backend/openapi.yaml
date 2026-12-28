@@ -2840,6 +2840,107 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/proposals/{id}/approve/:
+    post:
+      operationId: proposals_approve_create
+      description: |-
+        Approve exactly what the caller saw. Nothing is sent to the supplier.
+
+        With `risk_changed` the current risk checks are stored, and the proposal has a new
+        `revision`: read both again. A high-risk order is refused, and so is
+        one whose supplier, item or supplier part was deactivated.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - proposals
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApproveRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalDetail'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: permission_denied, step_up_required, creator, editor, role,
+            high_risk.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: proposal_not_waiting, proposal_expired, proposal_inactive,
+            proposal_changed, risk_changed, proposal_busy.
+  /api/proposals/{id}/reject/:
+    post:
+      operationId: proposals_reject_create
+      description: Reject what the caller saw, for good.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - proposals
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RejectRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalDetail'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: permission_denied, step_up_required, creator, editor, role.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: proposal_not_waiting, proposal_expired, proposal_changed, proposal_busy.
   /api/purchases/:
     get:
       operationId: purchases_list
@@ -4827,6 +4928,26 @@ components:
       - reason
       - voided_at
       - voided_by
+    ApproveRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        content_hash:
+          type: string
+          minLength: 1
+          description: content_hash of the proposal that the person saw.
+          maxLength: 80
+        revision:
+          type: integer
+          minimum: 1
+          description: revision of the risk checks that the person saw.
+      required:
+      - content_hash
+      - reason
+      - revision
     BlankEnum:
       enum:
       - ''
@@ -8045,9 +8166,14 @@ components:
           description: Null while its state never changed.
         revision:
           type: integer
-          description: 1, and one more with every edit.
+          description: 1, and one more with every edit, and with every approval that
+            was refused because the risk checks had another outcome by then.
+        created_by_me:
+          type: boolean
+          readOnly: true
       required:
       - created_at
+      - created_by_me
       - currency_code
       - expires_at
       - high_risk_checks
@@ -8129,7 +8255,11 @@ components:
           description: Null while its state never changed.
         revision:
           type: integer
-          description: 1, and one more with every edit.
+          description: 1, and one more with every edit, and with every approval that
+            was refused because the risk checks had another outcome by then.
+        created_by_me:
+          type: boolean
+          readOnly: true
         created_by:
           $ref: '#/components/schemas/Person'
         editors:
@@ -8154,11 +8284,35 @@ components:
           readOnly: true
           description: The latest approval, void or not. Null when nobody approved
             it.
+        rejection:
+          allOf:
+          - $ref: '#/components/schemas/Rejection'
+          nullable: true
+          readOnly: true
+          description: Null unless somebody rejected it.
+        approve_refusal:
+          description: Why the caller cannot approve it. Null when they can, after
+            a fresh MFA check. The checks run again at that moment.
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/ProposalRefusalEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        reject_refusal:
+          description: Why the caller cannot reject it. Null when they can, after
+            a fresh MFA check.
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/ProposalRefusalEnum'
+          - $ref: '#/components/schemas/NullEnum'
       required:
       - approval
+      - approve_refusal
       - content_hash
       - created_at
       - created_by
+      - created_by_me
       - currency_code
       - editors
       - expires_at
@@ -8166,6 +8320,8 @@ components:
       - id
       - line_count
       - medium_risk_checks
+      - reject_refusal
+      - rejection
       - replaced_by_run
       - revision
       - risk_checked
@@ -8245,6 +8401,16 @@ components:
       - stock_unit
       - supplier_part
       - unit_cost
+    ProposalRefusalEnum:
+      enum:
+      - proposal_not_waiting
+      - proposal_expired
+      - creator
+      - editor
+      - role
+      - proposal_inactive
+      - high_risk
+      type: string
     ProposalRun:
       type: object
       properties:
@@ -8419,6 +8585,42 @@ components:
         * `found` - Found
         * `correction` - Correction
         * `other` - Other
+    RejectRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        content_hash:
+          type: string
+          minLength: 1
+          description: content_hash of the proposal that the person saw.
+          maxLength: 80
+      required:
+      - content_hash
+      - reason
+    Rejection:
+      type: object
+      properties:
+        rejected_by:
+          type: integer
+          description: Id of the person.
+        rejected_at:
+          type: string
+          format: date-time
+          readOnly: true
+        reason:
+          type: string
+          readOnly: true
+        content_hash:
+          type: string
+          readOnly: true
+      required:
+      - content_hash
+      - reason
+      - rejected_at
+      - rejected_by
     RequiredReasonEnum:
       enum:
       - role_approver

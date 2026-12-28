@@ -1081,3 +1081,33 @@ msgstr "categoría %(category)s: %(total)s de %(cap)s"
 
 msgid "The medium limit cannot be above the high limit."
 msgstr "El límite medio no puede ser mayor que el límite alto."
+
+msgid "This proposal no longer waits for a decision."
+msgstr "Esta propuesta ya no espera una decisión."
+
+msgid "This proposal expired. Generate new proposals to order these items."
+msgstr "Esta propuesta venció. Genere nuevas propuestas para pedir estos artículos."
+
+msgid "You created this proposal, so you cannot approve or reject it."
+msgstr "Usted creó esta propuesta, así que no puede aprobarla ni rechazarla."
+
+msgid "You edited this proposal, so you cannot approve or reject it."
+msgstr "Usted editó esta propuesta, así que no puede aprobarla ni rechazarla."
+
+msgid "Only the Approver role can approve or reject a proposal."
+msgstr "Solo el rol Aprobador puede aprobar o rechazar una propuesta."
+
+msgid "The supplier, an item or a supplier part of this order is no longer active, so the order cannot be approved. Activate it again or reject the proposal."
+msgstr "El proveedor, un artículo o una relación proveedor-artículo de este pedido ya no está activo, así que el pedido no se puede aprobar. Actívelo de nuevo o rechace la propuesta."
+
+msgid "This order is high risk, so it cannot be approved in the normal way."
+msgstr "Este pedido es de alto riesgo, así que no se puede aprobar de la forma normal."
+
+msgid "The proposal changed after you opened it. Look at the current version."
+msgstr "La propuesta cambió después de que usted la abrió. Revise la versión actual."
+
+msgid "The risk checks have a new result. Look at it before you decide."
+msgstr "Los controles de riesgo tienen un resultado nuevo. Revíselo antes de decidir."
+
+msgid "Another change is in progress. Nothing was decided. Try again in a moment."
+msgstr "Hay otro cambio en curso. No se decidió nada. Inténtelo de nuevo en un momento."

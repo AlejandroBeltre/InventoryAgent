@@ -57,7 +57,7 @@ ALLOWED = {
     ("approved", "cancelled"),
     ("approved", "proposed"),
 }
-REASON = {"reason": "no longer needed"}
+REASON: dict[str, Any] = {"reason": "no longer needed"}
 
 
 def a_proposal(
@@ -76,6 +76,11 @@ def a_proposal(
 
 def approve_now(proposal: Proposal, actor: Any) -> Approval:
     return approve(proposal.pk, actor=actor, seen_hash=content_hash(proposal.pk), **REASON)
+
+
+def an_approver(tenant: Tenant) -> User:
+    user = User.objects.create_user("second@example.com", PASSWORD)
+    return member(user, tenant, "approver").user
 
 
 def move(world: World, proposal: Proposal, state: State) -> Proposal:
@@ -296,6 +301,7 @@ def test_another_tenant_cannot_change_a_state(world: World, tenant: Tenant) -> N
 def test_every_caller_that_changes_a_state_is_listed() -> None:
     """CLAUDE.md rule 1: only the approve endpoint may approve. Each caller is reviewed here."""
     writers: set[tuple[str, str]] = set()
+    deciding: set[str] = set()
     raw: set[str] = set()
     named: set[str] = set()  # also finds an alias or a partial
     approving: set[str] = set()  # the modules that import approvals.py, in whatever way
@@ -320,6 +326,8 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
                     approving.add(name)
                 if "edits" in parts:
                     editing.add(name)
+                if parts & {"approve_proposal", "reject_proposal", "decisions"}:
+                    deciding.add(name)
             if not isinstance(node, ast.Call):
                 continue
             called = getattr(node.func, "id", getattr(node.func, "attr", ""))
@@ -330,15 +338,24 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
         ("proposals/services.py", "State.CANCELLED"),
         ("proposals/expiry.py", "State.EXPIRED"),
         ("proposals/approvals.py", "State.APPROVED"),
+        ("proposals/decisions.py", "State.REJECTED"),
         ("proposals/edits.py", "State.PROPOSED"),
     }
-    assert raw == {"proposals/models.py", "proposals/states.py", "proposals/edits.py"}
+    # risk.py raises the revision when an approval finds another outcome.
+    files = ("models", "states", "edits", "risk")
+    assert raw == {f"proposals/{name}.py" for name in files}
     # The other three only mention it in a comment.
     comments = {"accounts/locking.py", "proposals/models.py", "proposals/contents.py"}
     assert named == comments | {name for name, _state in writers} | {"proposals/states.py"}
-    # No endpoint approves or edits yet. S5-03 adds the first, with its rules.
-    assert approving == set()
+    # Only decisions.py approves, and views.py has the endpoints that call it (S5-03). The
+    # serializers ask it who may decide. No endpoint edits yet.
+    assert approving == {"proposals/decisions.py", "proposals/views.py"}
+    assert deciding == {"proposals/serializers.py", "proposals/views.py"}
     assert editing == set()
+    views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
+    assert "from .approvals import ProposalChanged\n" in views and "approvals." not in views
+    serializers = (BACKEND / "proposals/serializers.py").read_text(encoding="utf-8")
+    assert "from .decisions import REFUSALS, Refusal, approval_refusal, refusal\n" in serializers
 
 
 # ---- a new generation replaces the earlier proposals (owner decision 2026-12-28) ----------------
@@ -428,13 +445,14 @@ def test_a_state_that_changes_during_a_generation_is_seen_by_it(
     """The change holds its row first. The generation waits, and then plans with the new state."""
     tenant = Tenant.objects.create(name="Race", slug="race")
     buyer = member(User.objects.create_user("race@example.com", PASSWORD), tenant, "buyer").user
+    approver = an_approver(tenant)
     with tenant_context(tenant):
         forecast_run(buyer)
         item = make_item("A")
         services.generate(buyer)
         first = Proposal.objects.get()
         if before is State.APPROVED:
-            approve_now(first, buyer)
+            approve_now(first, approver)
         forecast_run(buyer)
     waiting = threading.Event()
     real = states.lock_proposed
@@ -459,7 +477,7 @@ def test_a_state_that_changes_during_a_generation_is_seen_by_it(
     with tenant_context(tenant):
         with transaction.atomic():
             if during is State.APPROVED:
-                approve_now(first, buyer)
+                approve_now(first, approver)
             else:
                 change_state(first.pk, during, actor=buyer)
             thread.start()

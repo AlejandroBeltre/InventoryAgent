@@ -4,13 +4,17 @@ from __future__ import annotations
 
 from typing import Any
 
+from accounts.permissions import allowed_actions
+from catalog.serializers import StrictCharField, StrictIntegerField
 from django.utils.translation import get_language
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tenants.models import Currency
 
+from .decisions import REFUSALS, Refusal, approval_refusal, refusal
 from .messages import reason_message, risk_message
 from .models import (
+    REASON_LENGTH,
     RISK_KINDS,
     RISK_REASONS,
     RISK_SEVERITIES,
@@ -22,6 +26,7 @@ from .models import (
     ProposalLine,
     ProposalRun,
     Reason,
+    Rejection,
     RiskCheck,
     Source,
     State,
@@ -82,7 +87,11 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     state_changed_at = serializers.DateTimeField(
         allow_null=True, help_text="Null while its state never changed."
     )
-    revision = serializers.IntegerField(help_text="1, and one more with every edit.")
+    revision = serializers.IntegerField(
+        help_text="1, and one more with every edit, and with every approval that was refused "
+        "because the risk checks had another outcome by then."
+    )
+    created_by_me = serializers.SerializerMethodField()
 
     class Meta:
         model = Proposal
@@ -103,8 +112,12 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
             "created_at",
             "state_changed_at",
             "revision",
+            "created_by_me",
         ]
         read_only_fields = fields
+
+    def get_created_by_me(self, proposal: Any) -> bool:
+        return bool(proposal.created_by_id == self.context["request"].user.pk)
 
     @extend_schema_field(serializers.ChoiceField(choices=RISK_SEVERITIES, allow_null=True))
     def get_risk_severity(self, proposal: Any) -> str | None:
@@ -138,6 +151,42 @@ class ApprovalSerializer(serializers.ModelSerializer[Approval]):
         read_only_fields = fields
 
 
+class RejectionSerializer(serializers.ModelSerializer[Rejection]):
+    rejected_by = serializers.IntegerField(source="rejected_by_id", help_text="Id of the person.")
+
+    class Meta:
+        model = Rejection
+        fields = ["rejected_by", "rejected_at", "reason", "content_hash"]
+        read_only_fields = fields
+
+
+class ReasonField(StrictCharField):
+    """Text that a person wrote: trimmed, and it may have several lines."""
+
+    def run_validation(self, data: Any = serializers.empty) -> Any:
+        if not isinstance(data, str):
+            return super().run_validation(data)
+        text = data.strip()
+        super().run_validation(text.replace("\n", " "))
+        return text
+
+
+class RejectSerializer(serializers.Serializer[Any]):
+    reason = ReasonField(max_length=REASON_LENGTH)
+    content_hash = StrictCharField(
+        max_length=80, help_text="content_hash of the proposal that the person saw."
+    )
+
+
+class ApproveSerializer(RejectSerializer):
+    revision = StrictIntegerField(
+        min_value=1, help_text="revision of the risk checks that the person saw."
+    )
+
+
+_REFUSAL = serializers.ChoiceField(choices=REFUSALS, allow_null=True)
+
+
 class ProposalDetailSerializer(ProposalSerializer):
     created_by = PersonSerializer()
     editors = serializers.SerializerMethodField(
@@ -155,6 +204,14 @@ class ProposalDetailSerializer(ProposalSerializer):
     approval = serializers.SerializerMethodField(
         help_text="The latest approval, void or not. Null when nobody approved it."
     )
+    rejection = serializers.SerializerMethodField(help_text="Null unless somebody rejected it.")
+    approve_refusal = serializers.SerializerMethodField(
+        help_text="Why the caller cannot approve it. Null when they can, after a fresh MFA check. "
+        "The checks run again at that moment."
+    )
+    reject_refusal = serializers.SerializerMethodField(
+        help_text="Why the caller cannot reject it. Null when they can, after a fresh MFA check."
+    )
 
     class Meta(ProposalSerializer.Meta):
         fields = [
@@ -164,6 +221,9 @@ class ProposalDetailSerializer(ProposalSerializer):
             "replaced_by_run",
             "content_hash",
             "approval",
+            "rejection",
+            "approve_refusal",
+            "reject_refusal",
         ]
         read_only_fields = fields
 
@@ -177,6 +237,23 @@ class ProposalDetailSerializer(ProposalSerializer):
     def get_approval(self, proposal: Proposal) -> Any:
         latest = proposal.approvals.select_related("approved_by", "voided_by").last()
         return ApprovalSerializer(latest).data if latest else None
+
+    @extend_schema_field(RejectionSerializer(allow_null=True))
+    def get_rejection(self, proposal: Proposal) -> Any:
+        rejection = proposal.rejections.first()
+        return RejectionSerializer(rejection).data if rejection else None
+
+    @extend_schema_field(_REFUSAL)
+    def get_approve_refusal(self, proposal: Proposal) -> str | None:
+        return self._refusal(proposal) or approval_refusal(proposal, risk_severity(proposal))
+
+    @extend_schema_field(_REFUSAL)
+    def get_reject_refusal(self, proposal: Proposal) -> str | None:
+        return self._refusal(proposal)
+
+    def _refusal(self, proposal: Proposal) -> Refusal | None:
+        request = self.context["request"]
+        return refusal(proposal, request.user.pk, allowed_actions(request))
 
 
 class PlanInputsSerializer(serializers.Serializer[Any]):
