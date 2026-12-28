@@ -505,6 +505,7 @@ def test_every_route_names_its_permission() -> None:
         "proposals:proposal-detail": {"get"},
         "proposals:proposalline-list": {"get"},
         "proposals:itemplan-list": {"get"},
+        "proposals:riskcheck-list": {"get"},
     }
 
 

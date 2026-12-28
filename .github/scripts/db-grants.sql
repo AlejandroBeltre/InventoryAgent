@@ -16,7 +16,8 @@
 --
 -- NO-DELETE TABLES (S2-37): the client records that only support may mark deleted (S2-22). The
 -- app role keeps SELECT, INSERT and UPDATE, so the soft delete works, but it cannot erase a row.
--- A new model based on SoftDeletableModel needs its table in that list.
+-- A new model based on SoftDeletableModel needs its table in that list. The risk checks of a
+-- proposal (S5-05) are in it too: a flag must not disappear, and a trigger refuses to change one.
 --
 -- Every other table gets full DML.
 --
@@ -33,7 +34,7 @@
 
 -- Edit these lists (comma separated, no spaces). Tables that do not exist yet are skipped.
 \set append_only_tables 'audit_auditevent,audit_platformauditevent'
-\set no_delete_tables 'catalog_item,catalog_supplier,catalog_supplierpart,history_sale,history_purchase,history_stockrecord,history_stockadjustment,history_stockoutperiod,forecasts_forecast,forecasts_backtest,proposals_itemplan'
+\set no_delete_tables 'catalog_item,catalog_supplier,catalog_supplierpart,history_sale,history_purchase,history_stockrecord,history_stockadjustment,history_stockoutperiod,forecasts_forecast,forecasts_backtest,proposals_itemplan,proposals_riskcheck'
 
 BEGIN;
 

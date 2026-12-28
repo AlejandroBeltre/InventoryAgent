@@ -1,11 +1,18 @@
-"""Why an item has its plan, in the reader's language. Every reason needs a text."""
+"""Why an item has its plan, and what a risk check found, in the reader's language.
+
+Every reason needs a text.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
 
+from engine.risk import RiskReason
+
+from .formats import date_text, number_text
 from .models import ItemPlan, Reason, Source
 
 REASON_MESSAGES: dict[str, Any] = {
@@ -60,3 +67,73 @@ def reason_message(plan: ItemPlan) -> str:
     if plan.source == Source.MANUAL_RULE:
         message = _MANUAL_RULE_MESSAGES.get(plan.reason, message)
     return str(message)
+
+
+RISK_MESSAGES: dict[str, Any] = {
+    RiskReason.PRICE_IN_RANGE: _(
+        "The unit cost of %(unit_cost)s is close to the typical %(typical_cost)s "
+        "(purchases in the last %(history_days)s days: %(purchases)s)."
+    ),
+    RiskReason.PRICE_ABOVE_HISTORY: _(
+        "The unit cost of %(unit_cost)s is %(change_size)s%% above the typical %(typical_cost)s "
+        "(purchases in the last %(history_days)s days: %(purchases)s)."
+    ),
+    RiskReason.PRICE_BELOW_HISTORY: _(
+        "The unit cost of %(unit_cost)s is %(change_size)s%% below the typical %(typical_cost)s "
+        "(purchases in the last %(history_days)s days: %(purchases)s). Check the unit and the "
+        "pack size."
+    ),
+    RiskReason.PRICE_HISTORY_SHORT: _(
+        "The unit cost of %(unit_cost)s could not be checked: there are too few purchases of this "
+        "item in the last %(history_days)s days (found: %(purchases)s, needed: "
+        "%(min_purchases)s)."
+    ),
+    RiskReason.QUANTITY_IN_RANGE: _(
+        "With this order of %(quantity)s the stock is %(stock_after)s. The forecast needs "
+        "%(needed)s."
+    ),
+    RiskReason.QUANTITY_ABOVE_FORECAST: _(
+        "With this order of %(quantity)s the stock is %(stock_after)s, which is %(times_needed)s "
+        "times the %(needed)s that the forecast needs."
+    ),
+    RiskReason.QUANTITY_BELOW_FORECAST: _(
+        "With this order of %(quantity)s the stock is %(stock_after)s, which is less than the "
+        "%(needed)s that the forecast needs."
+    ),
+    RiskReason.NO_FORECAST: _(
+        "The quantity of %(quantity)s could not be checked: this item has no forecast."
+    ),
+    RiskReason.SUPPLIER_KNOWN: _(
+        "This supplier has earlier purchases (%(purchases)s, the first on %(first_purchase)s)."
+    ),
+    RiskReason.SUPPLIER_NEW: _(
+        "This is the first order to this supplier: it has no recorded purchases."
+    ),
+    RiskReason.NO_PURCHASE_HISTORY: _(
+        "It could not be checked whether this supplier is new: no purchase from any supplier "
+        "is recorded."
+    ),
+    RiskReason.NO_DUPLICATE: _("This item has no other order in the last %(days)s days."),
+    RiskReason.SAME_ORDER_AGAIN: _(
+        "Possible duplicate: this item was already ordered from the same supplier, or "
+        "approved for it, on %(other_date)s, with a quantity of %(other_quantity)s. This order "
+        "has %(quantity)s."
+    ),
+    RiskReason.ITEM_ORDERED_RECENTLY: _(
+        "This item was already ordered or approved on %(other_date)s, with another quantity or "
+        "from another supplier (%(other_quantity)s). This order has %(quantity)s."
+    ),
+    RiskReason.CHECK_FAILED: _("This check failed with an error. Check it by hand."),
+}
+_DATES = ("first_purchase", "other_date")
+
+
+def risk_message(reason: str, numbers: Mapping[str, Any]) -> str:
+    values = {
+        name: date_text(value) if name in _DATES else number_text(value)
+        for name, value in numbers.items()
+        if value is not None
+    }
+    # The text says "above" or "below" itself.
+    values["change_size"] = values.get("change_percent", "").lstrip("-")
+    return str(RISK_MESSAGES[reason]) % values
