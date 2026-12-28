@@ -140,9 +140,10 @@ def _filter_schema(param: str, parse: Callable[[str, str], Any]) -> dict[str, An
     """The schema of one exact-match list filter, from the parser the view uses."""
     from catalog.filters import parse_bool_param, parse_id_param, parse_unit_param
     from catalog.units import ALL_CODES
+    from forecasts.filters import parse_completed
     from history.filters import ChoiceParser, parse_date_param, parse_not_received
 
-    if parse in (parse_bool_param, parse_not_received):
+    if parse in (parse_bool_param, parse_not_received, parse_completed):
         return {"type": "boolean"}
     if parse is parse_unit_param:
         return {"type": "string", "enum": list(ALL_CODES)}

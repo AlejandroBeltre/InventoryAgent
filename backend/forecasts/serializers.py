@@ -9,9 +9,9 @@ from rest_framework import serializers
 
 from engine.forecasting import ForecastStatus
 from engine.selection import ChoiceReason
-from engine.tiers import NeedCode, TierReason, TierStatus
+from engine.tiers import NeedCode, Tier, TierReason, TierStatus
 
-from .messages import ITEM_MESSAGES, RUN_MESSAGES
+from .messages import ITEM_MESSAGES, RUN_MESSAGES, need_message
 from .models import Forecast, ForecastRun, RunError, RunStatus
 
 
@@ -59,6 +59,10 @@ class TierNeedSerializer(serializers.Serializer[Any]):
     code = serializers.ChoiceField(choices=[code.value for code in NeedCode])
     have = serializers.IntegerField(allow_null=True)
     required = serializers.IntegerField(allow_null=True)  # type: ignore[assignment]
+    message = serializers.SerializerMethodField(help_text="What to add or correct.")
+
+    def get_message(self, need: dict[str, Any]) -> str:
+        return need_message(need)
 
 
 class ForecastPeriodSerializer(serializers.Serializer[Any]):
@@ -147,3 +151,35 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
 
     def get_message(self, forecast: Forecast) -> str:
         return str(ITEM_MESSAGES.get(forecast.status, ""))
+
+
+class TierCountSerializer(serializers.Serializer[Any]):
+    tier = serializers.ChoiceField(choices=[tier.value for tier in Tier])
+    name = serializers.CharField()
+    items = serializers.IntegerField()
+
+
+class NeedCountSerializer(serializers.Serializer[Any]):
+    code = serializers.ChoiceField(choices=[code.value for code in NeedCode])
+    label = serializers.CharField()  # type: ignore[assignment]
+    items = serializers.IntegerField()
+
+
+class TierReportSerializer(serializers.Serializer[Any]):
+    """The items that are active now, by the tier that the run gave them."""
+
+    run = serializers.IntegerField()
+    data_cutoff = serializers.DateField()
+    total_items = serializers.IntegerField(
+        help_text="The active items: the sum of the tiers, failed_items and not_covered_items."
+    )
+    tiers = TierCountSerializer(many=True, help_text="Every tier, also those without items.")
+    failed_items = serializers.IntegerField(help_text="Items that failed before they had a tier.")
+    not_covered_items = serializers.IntegerField(
+        help_text="Items that are not in the run: added or activated after it started."
+    )
+    needs = NeedCountSerializer(
+        many=True,
+        help_text="How many items need each kind of data to rise one tier, the most common first. "
+        "An item can need several.",
+    )

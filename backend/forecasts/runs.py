@@ -37,7 +37,7 @@ from engine.forecasting import ForecastStatus
 
 from .batches import BatchForecaster, log_failure
 from .histories import read_records
-from .models import WORKING, ForecastRun, RunError, RunStatus
+from .models import COMPLETED, WORKING, ForecastRun, RunError, RunStatus
 from .services import save_forecasts
 
 logger = logging.getLogger(__name__)
@@ -92,6 +92,17 @@ def create_run(user: Any) -> ForecastRun:
         )
         with _scope(run):
             _event(run, "requested", user, data_cutoff=run.data_cutoff)
+    return run
+
+
+def latest_completed_run() -> ForecastRun | None:
+    """The run whose tiers and forecasts are the current ones of the tenant, or None.
+
+    A run that failed after it is not used: it can lack items. Its alert says that it failed.
+    """
+    run: ForecastRun | None = (
+        ForecastRun.objects.filter(status__in=COMPLETED).order_by("-id").first()
+    )
     return run
 
 
