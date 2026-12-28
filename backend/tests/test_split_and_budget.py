@@ -6,7 +6,7 @@ the same supplier and as spending of the month, and about the settings."""
 from __future__ import annotations
 
 from collections import deque
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from importlib import import_module
 from typing import Any
@@ -16,13 +16,16 @@ from audit.models import AuditEvent
 from catalog.models import Category, Item, Supplier
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
+from history.models import Sale
 from policies.models import RISK_LIMITS, PolicySettings, RiskSettings
 from policies.services import DEFAULT_SPLIT_AMOUNTS, load_risk_thresholds
 from proposals import risk
 from proposals.edits import LineEdit, edit_proposal
 from proposals.models import Proposal, ProposalLine, RiskCheck, State
-from proposals.spending import _not_recorded, read_spending
+from proposals.spending import _not_recorded, _Purchase, read_spending
 from proposals.states import change_state
 from tenants.context import tenant_context
 from tenants.models import Currency, Tenant
@@ -31,7 +34,7 @@ from engine.risk import DEFAULT_THRESHOLDS
 from tests.harness.world import World
 from tests.test_policies import call, code
 from tests.test_proposal_states import approve_now
-from tests.test_proposals import TODAY, generate, get, make_item, tenant
+from tests.test_proposals import TODAY, at, generate, get, make_item, tenant
 from tests.test_risk_checks import bought, new_generation, outcomes
 
 __all__ = ["tenant"]  # the fixture
@@ -191,7 +194,7 @@ def test_which_proposals_count(
                     details={"reason": "x"},
                 )
         assert spent() == expected
-        # In a later month only an approved order that was never ordered is still open.
+        # In a later month an ordered one is over. One that was never ordered is still open.
         later = spent(TODAY + timedelta(days=60))
         assert later == ({} if moves[-1:] == ["ordered"] else expected)
 
@@ -223,11 +226,116 @@ def test_a_recorded_order_counts_once(
 
 def test_each_purchase_records_one_approval() -> None:
     """The oldest first, and only purchases from its own day on."""
-    day = date(2026, 1, 1)
-    purchases = deque([(day, D(50)), (day + WEEK, D(70)), (day + 2 * WEEK, D(5))])
+    day = date(2026, 1, 10)
+    rows = [
+        _Purchase(1, None, amount, on, left=amount)
+        for on, amount in ((day, D(50)), (day + WEEK, D(70)), (day + 2 * WEEK, D(5)))
+    ]
+    purchases = deque(rows)
     assert _not_recorded(D(100), purchases, day) == 0
     assert _not_recorded(D(100), purchases, day + 2 * WEEK) == 95
     assert not purchases
+
+
+def move_times(proposal: Proposal, **times: datetime) -> None:
+    """The database refuses it otherwise."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL session_replication_role = replica")
+        for name, value in times.items():
+            cursor.execute(
+                f"UPDATE proposals_proposal SET {name} = %s WHERE id = %s",  # noqa: S608
+                [value, proposal.pk],
+            )
+        cursor.execute("SET LOCAL session_replication_role = origin")
+
+
+POSTGRES = pytest.mark.skipif(connection.vendor != "postgresql", reason="needs PostgreSQL")
+
+
+@POSTGRES
+def test_an_order_counts_on_the_day_it_was_ordered_not_approved(
+    world: World, tenant: Tenant
+) -> None:
+    """Security review F1. The approval is from an earlier month."""
+    approver = world.a.users["approver"]
+    now = timezone.now()
+    with tenant_context(tenant):
+        item = make_item("A")
+        first = order(world, approve=True)
+        change_state(first.pk, State.ORDERED, actor=approver)
+        move_times(first, approved_at=now - timedelta(days=40))
+        assert spent() == {("Main", False): D(60)}
+        assert risk._item_facts(Proposal(pk=first.pk + 1), [item.pk], TODAY, DEFAULT_THRESHOLDS)[
+            item.pk
+        ].orders == [(first.supplier_id, TODAY, D(24), False)]
+
+        # Its purchase is recorded: that is not the record of a newer approval.
+        bought(item, quantity=24, ordered=TODAY)
+        assert spent() == {("Main", False): D(60)}
+        Sale.objects.create(date=TODAY, quantity=25, **at(item))
+        second = new_generation(world)
+        assert second != first
+        approve_now(second, approver)
+        line = ProposalLine.objects.get(proposal=second)
+        assert spent() == {("Main", False): D(60) + line.amount}
+        # Also when the first was ordered before the days that count.
+        move_times(first, state_changed_at=now - timedelta(days=35))
+        assert spent() == {("Main", False): D(60) + line.amount}
+
+
+def test_an_order_on_the_first_day_does_not_fall_between_two_months(
+    world: World, tenant: Tenant
+) -> None:
+    """Security review F6: its purchase has the local day, which is the last of the month before."""
+    with tenant_context(tenant):
+        item = make_item("A")
+        order(world, approve=True)
+        bought(item, quantity=24, ordered=TODAY - timedelta(days=1))
+        assert spent(TODAY) == {("Main", False): D(60)}
+
+
+def test_an_edit_waits_for_the_other_edits_of_the_tenant(world: World, tenant: Tenant) -> None:
+    """Security review F3: otherwise two at once pass a cap together and neither check sees it."""
+    with tenant_context(tenant):
+        make_item("A")
+        proposal = order(world)
+        line = ProposalLine.objects.get()
+        with CaptureQueriesContext(connection) as queries:
+            edit_proposal(
+                proposal.pk,
+                actor=world.a.users["buyer"],
+                lines={line.pk: LineEdit(quantity=D(36))},
+            )
+    tables = [
+        query["sql"].split('FROM "')[1].split('"')[0]
+        for query in queries
+        if " FOR NO KEY UPDATE" in query["sql"]
+    ]
+    if connection.vendor == "postgresql":
+        assert tables[:2] == ["tenants_tenant", "proposals_proposal"]
+
+
+def test_the_orders_are_read_at_one_moment(world: World, tenant: Tenant) -> None:
+    """Security review F2: a proposal approved between two queries would be in neither."""
+    with tenant_context(tenant):
+        make_item("A")
+        order(world)
+        with CaptureQueriesContext(connection) as queries:
+            read_spending(MONTH)
+    assert len([q for q in queries if "proposals_proposal" in q["sql"]]) == 1
+
+
+def test_only_a_waiting_proposal_can_be_checked(world: World, tenant: Tenant) -> None:
+    """Security review F5: any other would have no spending of its own and pass."""
+    with tenant_context(tenant):
+        make_item("A")
+        proposal = order(world, approve=True)
+        facts = risk._read_facts([proposal], TODAY, 7)
+        checks = risk._order_checks(proposal, facts, DEFAULT_THRESHOLDS)
+    assert [(check.kind, check.status) for check in checks[1:]] == [
+        ("SPLIT_ORDER", "FAILED"),
+        ("BUDGET_CAP", "FAILED"),
+    ]
 
 
 # ---- budget caps ---------------------------------------------------------------------------------

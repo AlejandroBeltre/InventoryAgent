@@ -10,9 +10,9 @@ in `engine.risk`; this module only decides what they see:
              forecast; a forecast plan without its reorder point is an error.
 * supplier   every recorded purchase from it. A purchase order made here does not count until its
              purchase is recorded.
-* duplicate  recorded purchases by the day they were ordered, and proposals with an approval by the
-             day they got it. One that is approved and not ordered yet counts whatever its age. The
-             unapproved ones do not count: `services.generate` cancelled them just before.
+* duplicate  recorded purchases by the day they were ordered, and proposals by the day they were
+             marked as ordered. One that is approved and not ordered yet counts whatever its age.
+             The unapproved ones do not count: `services.generate` cancelled them just before.
 * split      what was ordered from the supplier in the last `split_days`, and every order to it that
              is still open or waits for a decision (spending.py). Purchases have no order number, so
              those of one day count as one order.
@@ -212,6 +212,14 @@ def _first_day(as_of: date, days: int) -> date:
     return as_of - timedelta(days=days - 1)
 
 
+def _own_spending(proposal: Proposal, facts: _Facts) -> list[Spending]:
+    """Of the proposal itself. Without any the order checks would pass, so that is an error."""
+    own = [row for row in facts.spending[proposal.supplier_id] if row.proposal_id == proposal.pk]
+    if not own or not all(row.waiting for row in own):
+        raise ValueError(f"proposal {proposal.pk} does not wait for a decision")
+    return own
+
+
 def _order_checks(proposal: Proposal, facts: _Facts, limits: RiskThresholds) -> list[RiskCheck]:
     def new_supplier() -> Finding:
         count, first = facts.suppliers.get(proposal.supplier_id, (0, None))
@@ -219,12 +227,10 @@ def _order_checks(proposal: Proposal, facts: _Facts, limits: RiskThresholds) -> 
 
     def split_order() -> Finding:
         first_day = _first_day(facts.as_of, limits.split_days)
-        own = Decimal(0)
+        own = sum((row.amount for row in _own_spending(proposal, facts)), Decimal(0))
         others: defaultdict[tuple[int | None, date | None], Decimal] = defaultdict(Decimal)
         for row in facts.spending[proposal.supplier_id]:
-            if row.proposal_id == proposal.pk:
-                own += row.amount
-            elif row.since(first_day):
+            if row.proposal_id != proposal.pk and row.since(first_day):
                 others[row.proposal_id, row.day] += row.amount
         return check_split_order(own, list(others.values()), limits)
 
@@ -240,9 +246,7 @@ def _order_checks(proposal: Proposal, facts: _Facts, limits: RiskThresholds) -> 
 
 def _budgets(proposal: Proposal, facts: _Facts) -> list[Budget]:
     """The caps that cover a line of the proposal, the tenant's first."""
-    order = _by_category(
-        row for row in facts.spending[proposal.supplier_id] if row.proposal_id == proposal.pk
-    )
+    order = _by_category(_own_spending(proposal, facts))
     return [
         Budget(
             cap=facts.caps[category_id],
@@ -367,7 +371,7 @@ def _item_facts(
         ProposalLine.objects.filter(
             item_id__in=item_ids, proposal__state__in=WITH_APPROVAL, removed_at__isnull=True
         )
-        .filter(Q(proposal__state=State.APPROVED) | Q(proposal__approved_at__date__gt=after))
+        .filter(Q(proposal__state=State.APPROVED) | Q(proposal__state_changed_at__date__gt=after))
         .exclude(proposal=proposal)
         .select_related("proposal")
     )
@@ -376,7 +380,7 @@ def _item_facts(
         facts[line.item_id].orders.append(
             (
                 other.supplier_id,
-                other.approved_at.date(),
+                other.state_changed_at.date(),  # to approved or to ordered
                 line.quantity,
                 other.state == State.APPROVED,
             )

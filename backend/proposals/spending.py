@@ -1,8 +1,9 @@
 """What was ordered since a day and what is still open, for the split order and budget checks.
 
     committed = purchases by the day they were ordered
-              + proposals with an approval by the day they got it, without what is recorded as a
-                purchase already. One that is approved and not ordered yet counts whatever its age.
+              + approved proposals that are not ordered yet, whatever their age
+              + ordered proposals by the day they were marked as ordered
+              without what is recorded as a purchase already
     waiting   = proposals that wait for a decision
 
 A purchase does not name the proposal it came from. So a purchase of the same item and supplier that
@@ -23,7 +24,6 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import Q
 from history.models import Purchase
 
 from .models import WITH_APPROVAL, ProposalLine, State, line_amount
@@ -38,72 +38,75 @@ class Spending:
     supplier_id: int
     category_id: int | None  # of the item, as it is now
     amount: Decimal
-    day: date | None  # when it was ordered or approved. None: still open, so it always counts
+    day: date | None  # when it was ordered. None: still open, so it always counts
     waiting: bool = False
 
     def since(self, day: date) -> bool:
         return self.day is None or self.day >= day
 
 
+@dataclass
+class _Purchase:
+    supplier_id: int
+    category_id: int | None
+    amount: Decimal
+    day: date
+    left: Decimal  # what no approval has used
+
+
 def read_spending(since: date) -> list[Spending]:
     """Every order of the current tenant from this day on, and every open one."""
-    approved = ProposalLine.objects.filter(
-        proposal__state__in=WITH_APPROVAL, removed_at__isnull=True
-    )
-    wanted = approved.filter(
-        Q(proposal__state=State.APPROVED) | Q(proposal__approved_at__date__gte=since)
-    )
-    oldest = (
-        wanted.order_by("proposal__approved_at")
-        .values_list("proposal__approved_at", flat=True)
-        .first()
-    )
-    # Every approval from the oldest one that counts: each takes the purchases that record it.
-    lines = [] if oldest is None else _lines(approved.filter(proposal__approved_at__gte=oldest))
-    start = since if oldest is None else min(since, oldest.date() - TIME_ZONES)
-
-    found: list[Spending] = []
-    recorded: defaultdict[tuple[int, int], deque[tuple[date, Decimal]]] = defaultdict(deque)
-    purchases = Purchase.objects.filter(ordered_date__gte=start).order_by("ordered_date", "pk")
-    for item, supplier, category, day, quantity, cost in purchases.values_list(
+    # One query for all the states: between two, a proposal could go from one to the other unseen.
+    # Then the purchases, so that one recorded meanwhile is there itself.
+    lines = _lines()
+    waiting = [line for line in lines if line.proposal.state == State.PROPOSED]
+    # The old ones too: each takes the purchases that record it, and leaves the others.
+    approved = [line for line in lines if line.proposal.state != State.PROPOSED]
+    start = min([since, *(line.proposal.approved_at.date() - TIME_ZONES for line in approved)])
+    purchases: defaultdict[tuple[int, int], deque[_Purchase]] = defaultdict(deque)
+    every: list[_Purchase] = []
+    rows = Purchase.objects.filter(ordered_date__gte=start).order_by("ordered_date", "pk")
+    for item, supplier, category, day, quantity, cost in rows.values_list(
         "item_id", "supplier_id", "item__category_id", "ordered_date", "quantity", "unit_cost"
     ):
         amount = line_amount(quantity, cost)
-        recorded[item, supplier].append((day, amount))
-        if day >= since:
-            found.append(Spending(None, supplier, category, amount, day))
+        purchase = _Purchase(supplier, category, amount, day, left=amount)
+        purchases[item, supplier].append(purchase)
+        every.append(purchase)
 
-    for line in lines:
+    found = [
+        Spending(proposal.pk, proposal.supplier_id, line.item.category_id, line.amount, None, True)
+        for line in waiting
+        for proposal in [line.proposal]
+    ]
+    for line in approved:
         proposal = line.proposal
-        approval = proposal.approved_at.date()
         left = _not_recorded(
-            line.amount, recorded[line.item_id, proposal.supplier_id], approval - TIME_ZONES
-        )
-        open_day = None if proposal.state == State.APPROVED else approval
-        if left and (open_day is None or open_day >= since):
-            found.append(
-                Spending(proposal.pk, proposal.supplier_id, line.item.category_id, left, open_day)
-            )
-    waiting = ProposalLine.objects.filter(proposal__state=State.PROPOSED, removed_at__isnull=True)
-    found += [
-        Spending(
-            line.proposal_id,
-            line.proposal.supplier_id,
-            line.item.category_id,
             line.amount,
-            None,
-            waiting=True,
+            purchases[line.item_id, proposal.supplier_id],
+            proposal.approved_at.date(),
         )
-        for line in _lines(waiting)
+        day = None if proposal.state == State.APPROVED else proposal.state_changed_at.date()
+        if left and (day is None or day >= since):
+            found.append(
+                Spending(proposal.pk, proposal.supplier_id, line.item.category_id, left, day)
+            )
+    found += [
+        Spending(None, purchase.supplier_id, purchase.category_id, purchase.amount, purchase.day)
+        for purchase in every
+        if purchase.day >= since
     ]
     return found
 
 
-def _lines(lines: Any) -> list[Any]:
-    """By the time of the approval, without the texts and numbers that nothing here reads."""
+def _lines() -> list[Any]:
+    """Of every order that waits, is approved or is ordered, by the time of the approval."""
     return list(
-        lines.select_related("proposal", "item")
-        .only(
+        ProposalLine.objects.filter(
+            proposal__state__in=[State.PROPOSED, *WITH_APPROVAL], removed_at__isnull=True
+        )
+        .select_related("proposal", "item")
+        .only(  # not the texts and numbers that nothing here reads
             "quantity",
             "unit_cost",
             "item",
@@ -111,20 +114,24 @@ def _lines(lines: Any) -> list[Any]:
             "item__category_id",
             "proposal__supplier_id",
             "proposal__state",
+            "proposal__state_changed_at",
             "proposal__approved_at",
         )
         .order_by("proposal__approved_at", "pk")
     )
 
 
-def _not_recorded(amount: Decimal, purchases: deque[tuple[date, Decimal]], start: date) -> Decimal:
-    """What is left of the amount after the purchases from `start` on, which are used up."""
-    while purchases and purchases[0][0] < start:
+def _not_recorded(amount: Decimal, purchases: deque[_Purchase], approval: date) -> Decimal:
+    """What is left of the amount after the purchases from the approval on, which are used up."""
+    while purchases and purchases[0].day < approval - TIME_ZONES:
         purchases.popleft()  # too early for the later approvals too
     while amount and purchases:
-        day, available = purchases.popleft()
-        used = min(amount, available)
+        purchase = purchases[0]
+        used = min(amount, purchase.left)
         amount -= used
-        if available > used:
-            purchases.appendleft((day, available - used))
+        purchase.left -= used
+        # Its local day can be the one before. The order must not fall between two months.
+        purchase.day = max(purchase.day, approval)
+        if not purchase.left:
+            purchases.popleft()
     return amount
