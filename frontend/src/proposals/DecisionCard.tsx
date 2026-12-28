@@ -8,7 +8,7 @@ import { Banner } from "../components/Banner";
 import { formatDateTime, formatDay, formatNumber } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
 import { Expiry, RiskPills, Total, type ProposalState } from "./parts";
-import type { Verdict } from "./useDecision";
+import { needsJustification, type Verdict } from "./useDecision";
 
 interface DecisionCardProps {
   proposal: ProposalDetail;
@@ -87,9 +87,9 @@ function Taken({ proposal: { rejection, approval } }: { proposal: ProposalDetail
   const { language } = useLanguage();
   const taken =
     rejection !== null
-      ? { by: "proposal.decided_by.rejected" as const, person: rejection.rejected_by, at: rejection.rejected_at, reason: rejection.reason }
+      ? { by: "proposal.decided_by.rejected" as const, person: rejection.rejected_by, at: rejection.rejected_at, reason: rejection.reason, justification: "" }
       : approval !== null && approval.voided_at === null
-        ? { by: "proposal.decided_by.approved" as const, person: approval.approved_by, at: approval.approved_at, reason: approval.reason }
+        ? { by: "proposal.decided_by.approved" as const, person: approval.approved_by, at: approval.approved_at, reason: approval.reason, justification: approval.justification }
         : null;
   if (taken === null) {
     return null;
@@ -104,8 +104,8 @@ function Taken({ proposal: { rejection, approval } }: { proposal: ProposalDetail
       )}
       <dt>{t("proposal.decided_on")}</dt>
       <dd>{formatDateTime(taken.at, language)}</dd>
-      <dt>{t("proposal.reason")}</dt>
-      <dd className="written">{taken.reason}</dd>
+      <dt>{t(taken.justification === "" ? "proposal.reason" : "proposal.justification")}</dt>
+      <dd className="written">{taken.justification === "" ? taken.reason : taken.justification}</dd>
     </>
   );
 }
@@ -135,6 +135,6 @@ function Limits({ proposal }: { proposal: ProposalDetail }): React.JSX.Element |
     case "proposal_expired":
       return null; // the banner of the state says it
     case null:
-      return proposal.risk_severity === "HIGH" ? note("warning", t("proposal.risky_note")) : null;
+      return needsJustification(proposal) ? note("warning", t("proposal.risky_note")) : null;
   }
 }

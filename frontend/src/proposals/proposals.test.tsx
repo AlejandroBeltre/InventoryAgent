@@ -310,7 +310,7 @@ describe("who may decide", () => {
 });
 
 describe("approve and reject", () => {
-  const decided = { state: "approved", approve_refusal: "proposal_not_waiting", reject_refusal: "proposal_not_waiting", approval: { id: 1, approved_by: APPROVER, approved_at: "2026-12-28T14:02:00Z", reason: "Needed\nfor March", content_hash: "v1:abc", voided_at: null, voided_by: null } } as const;
+  const decided = { state: "approved", approve_refusal: "proposal_not_waiting", reject_refusal: "proposal_not_waiting", approval: { id: 1, approved_by: APPROVER, approved_at: "2026-12-28T14:02:00Z", reason: "Needed\nfor March", justification: "", revision: 1, risk_severity: null, content_hash: "v1:abc", voided_at: null, voided_by: null } } as const;
 
   test("approving needs a reason and a code, names what was shown, and then shows the result", async () => {
     const { calls, count } = server("approver", { [READ]: [detail({}), detail(decided)], [APPROVE]: [() => apiError(403, "step_up_required"), detail(decided)] });
@@ -344,12 +344,28 @@ describe("approve and reject", () => {
   });
 
   test("a high-risk order repeats what makes it one, and asks for a justification", async () => {
-    server("approver", HIGH);
+    const risky = { risk_severity: "HIGH", high_risk_checks: 1 } as const;
+    const approved = detail({ ...decided, ...risky, approval: { ...decided.approval, reason: "", justification: "Agreed with finance", risk_severity: "HIGH" } });
+    const { calls } = server("approver", {
+      ...HIGH,
+      [READ]: [detail(risky), approved],
+      [APPROVE]: [() => apiError(400, "invalid_request", "x", { errors: { justification: [{ message: "Write why it is right.", code: "invalid" }] } }), approved],
+    });
     const u = await open("/proposals/1042");
     await u.click(await screen.findByRole("button", { name: text("proposal.approve") }));
     expect(reason()).toHaveAccessibleName(expect.stringContaining(text("proposal.justification")));
     expect(within(dialog()).getAllByRole("listitem")).toHaveLength(1);
     expect(dialog()).toHaveTextContent("This order exceeds the monthly budget");
+    await u.type(reason(), "Agreed with finance");
+    await u.click(within(dialog()).getByRole("button", { name: text("proposal.approve") }));
+    expect(await within(dialog()).findByText("Write why it is right.")).toBeInTheDocument();
+    await u.click(within(dialog()).getByRole("button", { name: text("proposal.approve") }));
+    const region = screen.getByRole("region", { name: text("proposal.decision_title") });
+    await waitFor(() => {
+      expect(region).toHaveTextContent("JustificationAgreed with finance");
+    });
+    const sent = { justification: "Agreed with finance", content_hash: "v1:abc", revision: 1 };
+    expect(bodies(calls, APPROVE)).toEqual([sent, sent]);
   });
 
   test("closing a dialog decides nothing and keeps its text, one for each verdict", async () => {
@@ -429,7 +445,7 @@ describe("approve and reject", () => {
 
 describe("states", () => {
   const NOT_WAITING = { approve_refusal: "proposal_not_waiting", reject_refusal: "proposal_not_waiting" } as const;
-  const approval = { id: 1, approved_by: APPROVER, approved_at: "2026-12-28T14:02:00Z", reason: "Needed", content_hash: "v1:abc", voided_at: null, voided_by: null };
+  const approval = { id: 1, approved_by: APPROVER, approved_at: "2026-12-28T14:02:00Z", reason: "Needed", justification: "", revision: 1, risk_severity: null, content_hash: "v1:abc", voided_at: null, voided_by: null };
   const rejection = { rejected_by: APPROVER, rejected_at: "2026-12-28T14:02:00Z", reason: "Too much", content_hash: "v1:abc" };
 
   test.each<[string, Partial<ProposalDetail>, Key, string[]]>([

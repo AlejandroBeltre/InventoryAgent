@@ -19,6 +19,11 @@ export const OUTDATED_CODES: ReadonlySet<string> = new Set(["proposal_changed", 
 /** Nothing about the proposal changed: another try may work. */
 const RETRY_CODES: ReadonlySet<string> = new Set(["proposal_busy", "rate_limited"]);
 
+/** The API takes one text to approve: a justification for a high-risk order, a reason for any other. */
+export function needsJustification(proposal: ProposalDetail): boolean {
+  return proposal.risk_severity === "HIGH";
+}
+
 export interface Decision {
   /** What is being decided: its dialog is open. */
   verdict: Verdict | null;
@@ -63,11 +68,11 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
   }, [restarts]);
 
   const send = async (chosen: Verdict): Promise<void> => {
-    const reason = texts[chosen].trim();
+    const written = texts[chosen].trim();
     const { id, content_hash, revision } = proposal;
     setBusy(true);
     try {
-      await (chosen === "approve" ? approveProposal(id, { reason, content_hash, revision }) : rejectProposal(id, { reason, content_hash }));
+      await (chosen === "approve" ? approveProposal(id, { ...(needsJustification(proposal) ? { justification: written } : { reason: written }), content_hash, revision }) : rejectProposal(id, { reason: written, content_hash }));
       setVerdict(null);
       setTexts({ approve: "", reject: "" });
       toast(chosen === "approve" ? "proposal.approved_toast" : "proposal.rejected_toast");
@@ -145,6 +150,6 @@ function fieldMessage(error: unknown): string | null {
     return null;
   }
   const errors = error.body["errors"] as Record<string, { message?: unknown }[] | undefined> | undefined;
-  const message = errors?.["reason"]?.[0]?.message;
+  const message = (errors?.["reason"] ?? errors?.["justification"])?.[0]?.message;
   return typeof message === "string" ? message : null;
 }

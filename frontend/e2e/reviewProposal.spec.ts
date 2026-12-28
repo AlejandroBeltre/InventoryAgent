@@ -62,7 +62,7 @@ class FakeApi {
           state_changed_at: NOW,
           approve_refusal: "proposal_not_waiting",
           reject_refusal: "proposal_not_waiting",
-          approval: { id: 1, approved_by: APPROVER, approved_at: NOW, reason: body.reason, content_hash: body.content_hash, voided_at: null, voided_by: null },
+          approval: { id: 1, approved_by: APPROVER, approved_at: NOW, reason: body.reason, justification: "", revision: 1, risk_severity: null, content_hash: body.content_hash, voided_at: null, voided_by: null },
         };
         return ok(this.proposal);
       }

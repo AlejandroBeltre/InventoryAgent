@@ -12,7 +12,7 @@ import { useLanguage } from "../i18n/useLanguage";
 import { Total } from "./parts";
 import type { Flag } from "./risk";
 import { FlagList } from "./RiskChecks";
-import type { Decision } from "./useDecision";
+import { needsJustification, type Decision } from "./useDecision";
 
 const REASON_ID = "decision-reason";
 
@@ -36,7 +36,7 @@ function Question({ proposal, flags, decision, approving }: DecideDialogProps & 
   const { language } = useLanguage();
   const online = useOnline();
   const { text, setText, problem, busy, submit, cancel } = decision;
-  const risky = approving && proposal.risk_severity === "HIGH";
+  const risky = approving && needsJustification(proposal);
   const off = busy || !online;
 
   useEffect(() => {
