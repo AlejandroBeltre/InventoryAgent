@@ -106,7 +106,8 @@ def test_half_a_stored_rule_cannot_be_removed_or_crossed(world: World, item: Ite
 def test_the_model_and_the_database_refuse_a_wrong_rule(
     world: World, item: Item, low: str | None, high: str | None
 ) -> None:
-    item.min_stock, item.max_stock = (None if v is None else D(v) for v in (low, high))
+    item.min_stock = None if low is None else D(low)
+    item.max_stock = None if high is None else D(high)
     with tenant_context(world.a.tenant):
         with pytest.raises(ValidationError):
             item.full_clean(exclude=["tenant"])
