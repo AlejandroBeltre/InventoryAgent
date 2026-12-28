@@ -23,7 +23,14 @@ from forecasts.models import ForecastRun
 from proposals import services, states
 from proposals.approvals import approve
 from proposals.contents import content_hash
-from proposals.models import Approval, Cancellation, DirectWriteForbidden, Proposal, State
+from proposals.models import (
+    Approval,
+    Cancellation,
+    DirectWriteForbidden,
+    Proposal,
+    Rejection,
+    State,
+)
 from proposals.positions import StockPosition, read_positions
 from proposals.risk import risk_severity, with_risk
 from proposals.states import TRANSITIONS, IllegalTransition, change_state
@@ -99,6 +106,18 @@ def record_cancellation(proposal: Proposal, actor: Any) -> Cancellation:
     return cancellation
 
 
+def record_rejection(proposal: Proposal, actor: Any) -> Rejection:
+    """What the database asks for before a transaction that rejects a proposal ends."""
+    rejection: Rejection = Rejection.objects.create(
+        proposal=proposal,
+        content_hash=content_hash(proposal.pk),
+        rejected_by=actor,
+        rejected_at=timezone.now(),
+        **REASON,
+    )
+    return rejection
+
+
 def an_approver(tenant: Tenant) -> User:
     user = User.objects.create_user("second@example.com", PASSWORD)
     return member(user, tenant, "approver").user
@@ -110,6 +129,8 @@ def move(world: World, proposal: Proposal, state: State) -> Proposal:
         approve_now(proposal, actor)
     if state is State.CANCELLED and Approval.objects.filter(proposal=proposal).exists():
         record_cancellation(proposal, actor)
+    if state is State.REJECTED:
+        record_rejection(proposal, actor)
     if state not in (State.PROPOSED, State.APPROVED):
         change_state(proposal.pk, state, actor=actor, details=REASON)
     proposal.refresh_from_db()
@@ -147,6 +168,8 @@ def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: Sta
             else:
                 if new is State.CANCELLED and old is not State.PROPOSED:
                     record_cancellation(proposal, user)
+                if new is State.REJECTED:
+                    record_rejection(proposal, user)
                 change_state(proposal.pk, new, actor=user, details=REASON)
             if approval := Approval.objects.first():
                 expected["approval"] = approval.pk

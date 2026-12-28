@@ -228,7 +228,7 @@ def cancel_proposal(
 ) -> None:
     """Cancel the approved or ordered proposal that the person saw. Raises as `reject_proposal`."""
     reason = _checked_reason(reason)
-    with _decision():
+    with _decision(moved=CancelRefusal.NOT_APPROVED):
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
@@ -261,8 +261,9 @@ def _checked_reason(reason: str) -> str:
 
 
 @contextmanager
-def _decision() -> Iterator[None]:
-    """One transaction that does not wait for ever, with the refusals of the states in ours."""
+def _decision(moved: Refusal | CancelRefusal = Refusal.DECIDED) -> Iterator[None]:
+    """One transaction that does not wait for ever, with the refusals of the states in ours.
+    `moved` is the one for a proposal in a state that this decision is not for."""
     try:
         with transaction.atomic():
             set_lock_timeout(LOCK_TIMEOUT)
@@ -274,8 +275,8 @@ def _decision() -> Iterator[None]:
     except ProposalExpired as exc:  # its time passed after our own check
         raise Refused(Refusal.EXPIRED) from exc
     except IllegalTransition as exc:
-        expired = exc.current is State.EXPIRED
-        raise Refused(Refusal.EXPIRED if expired else Refusal.DECIDED) from exc
+        late = moved is Refusal.DECIDED and exc.current is State.EXPIRED
+        raise Refused(Refusal.EXPIRED if late else moved) from exc
 
 
 def _lock_proposal(

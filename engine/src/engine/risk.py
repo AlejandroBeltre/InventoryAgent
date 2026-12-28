@@ -35,7 +35,7 @@ from statistics import median
 from engine.policy import PRECISION, check_quantity
 
 # Stored with every finding. Change it with every change that can alter one; never reuse one.
-RULES_VERSION = "risk-2"
+RULES_VERSION = "risk-3"
 
 Number = Decimal | int | date | None
 # `check_budget` has a list: one entry for each cap that applies to the order.

@@ -25,7 +25,13 @@ from tenants.models import Tenant
 
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
-from tests.test_proposal_states import a_proposal, an_approver, approve_now, raw_state
+from tests.test_proposal_states import (
+    a_proposal,
+    an_approver,
+    approve_now,
+    raw_state,
+    record_rejection,
+)
 from tests.test_proposals import forecast_run, generate, get, make_item, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -136,7 +142,9 @@ def test_the_database_refuses_a_late_approval_too(world: World, tenant: Tenant) 
             proposal = a_proposal(world)
         with pytest.raises(IntegrityError, match="expired proposal cannot be approved"):
             raw_state(proposal, "approved")
-        raw_state(proposal, "rejected")
+        with transaction.atomic():
+            raw_state(proposal, "rejected")
+            transaction.set_rollback(True)
 
 
 def test_a_voided_approval_keeps_its_time(
@@ -233,6 +241,7 @@ def test_a_decision_that_comes_first_wins(
         proposal = a_proposal(world, overdue=True)
 
         def after_a_rejection(*args: Any, **kwargs: Any) -> Any:
+            record_rejection(proposal, world.a.users["approver"])
             real(proposal.pk, State.REJECTED, actor=world.a.users["approver"])
             return real(*args, **kwargs)
 

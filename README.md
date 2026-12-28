@@ -107,6 +107,7 @@ cd backend && python manage.py set_tenant_exchange_rate --tenant <slug> --curren
 
 ```
 make test    # engine, backend and frontend tests
+make test-approval  # only the approval integrity suite, which is a CI check of its own
 make lint    # ruff, mypy, eslint, tsc
 make up      # docker compose up --build
 ```

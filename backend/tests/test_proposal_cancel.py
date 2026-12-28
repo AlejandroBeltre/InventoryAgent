@@ -409,12 +409,14 @@ def test_the_database_asks_for_the_record_of_that_state(
                 Cancellation.objects.create(**values)
         with pytest.raises(IntegrityError, match="only with a record"), transaction.atomic():
             change_state(order.pk, State.CANCELLED, actor=buyer, details={"reason": "x"})
-        Cancellation.objects.create(cancelled_from="approved", reason="x", **common)
-        change_state(order.pk, State.ORDERED, actor=buyer)
-        with pytest.raises(IntegrityError, match="only with a record"), transaction.atomic():
-            change_state(order.pk, State.CANCELLED, actor=buyer, details={"reason": "x"})
-        order.refresh_from_db()
-        assert order.state == "ordered"
+        with transaction.atomic():
+            Cancellation.objects.create(cancelled_from="approved", reason="x", **common)
+            change_state(order.pk, State.ORDERED, actor=buyer)
+            with pytest.raises(IntegrityError, match="only with a record"), transaction.atomic():
+                change_state(order.pk, State.CANCELLED, actor=buyer, details={"reason": "x"})
+            order.refresh_from_db()
+            assert order.state == "ordered"
+            transaction.set_rollback(True)  # a commit would refuse the record that is left
 
 
 # ---- at the same time ---------------------------------------------------------------------------
