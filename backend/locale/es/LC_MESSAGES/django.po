@@ -1037,11 +1037,11 @@ msgstr "No se pudo comprobar si este proveedor es nuevo: no hay compras registra
 msgid "This item has no other order in the last %(days)s days."
 msgstr "Este artículo no tiene otro pedido en los últimos %(days)s días."
 
-msgid "Possible duplicate: this item was already ordered from the same supplier on %(other_date)s, with a quantity of %(other_quantity)s. This order has %(quantity)s."
-msgstr "Posible duplicado: este artículo ya se pidió al mismo proveedor el %(other_date)s, con una cantidad de %(other_quantity)s. Este pedido tiene %(quantity)s."
+msgid "Possible duplicate: this item was already ordered from the same supplier, or approved for it, on %(other_date)s, with a quantity of %(other_quantity)s. This order has %(quantity)s."
+msgstr "Posible duplicado: este artículo ya se pidió al mismo proveedor, o se aprobó su pedido, el %(other_date)s, con una cantidad de %(other_quantity)s. Este pedido tiene %(quantity)s."
 
-msgid "This item was already ordered on %(other_date)s, with another quantity or from another supplier (%(other_quantity)s). This order has %(quantity)s."
-msgstr "Este artículo ya se pidió el %(other_date)s, con otra cantidad o a otro proveedor (%(other_quantity)s). Este pedido tiene %(quantity)s."
+msgid "This item was already ordered or approved on %(other_date)s, with another quantity or from another supplier (%(other_quantity)s). This order has %(quantity)s."
+msgstr "Este artículo ya se pidió, o se aprobó su pedido, el %(other_date)s, con otra cantidad o a otro proveedor (%(other_quantity)s). Este pedido tiene %(quantity)s."
 
 msgid "This check failed with an error. Check it by hand."
 msgstr "Este control falló con un error. Compruébelo a mano."

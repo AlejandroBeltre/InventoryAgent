@@ -115,12 +115,13 @@ RISK_MESSAGES: dict[str, Any] = {
     ),
     RiskReason.NO_DUPLICATE: _("This item has no other order in the last %(days)s days."),
     RiskReason.SAME_ORDER_AGAIN: _(
-        "Possible duplicate: this item was already ordered from the same supplier on "
-        "%(other_date)s, with a quantity of %(other_quantity)s. This order has %(quantity)s."
+        "Possible duplicate: this item was already ordered from the same supplier, or "
+        "approved for it, on %(other_date)s, with a quantity of %(other_quantity)s. This order "
+        "has %(quantity)s."
     ),
     RiskReason.ITEM_ORDERED_RECENTLY: _(
-        "This item was already ordered on %(other_date)s, with another quantity or from another "
-        "supplier (%(other_quantity)s). This order has %(quantity)s."
+        "This item was already ordered or approved on %(other_date)s, with another quantity or "
+        "from another supplier (%(other_quantity)s). This order has %(quantity)s."
     ),
     RiskReason.CHECK_FAILED: _("This check failed with an error. Check it by hand."),
 }
