@@ -280,6 +280,15 @@
         "2026-03-09": [68.275, 92.0, 115.725]
       }
     },
+    "seasonal_ets": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [74.555, 84.499, 94.443],
+        "2026-03-02": [74.555, 84.499, 94.443],
+        "2026-03-09": [74.555, 84.499, 94.443]
+      }
+    },
     "seasonal_naive": {
       "status": "OK",
       "parameters": {},
@@ -420,6 +429,20 @@
         "relative_pinball": 1.000336,
         "missed": {}
       },
+      "seasonal_ets": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.2165,
+          "pinball_median": 3.687625,
+          "pinball_high": 2.045569,
+          "pinball": 2.316565,
+          "mase": 0.949656,
+          "scaled_pinball": 0.298287
+        },
+        "relative_pinball": 0.826867,
+        "missed": {}
+      },
       "seasonal_naive": {
         "status": "PARTIAL",
         "accuracy": {
@@ -532,6 +555,11 @@
         "2024-08-05": [61.534, 82.0, 102.466],
         "2024-08-12": [56.934, 82.0, 107.066]
       }
+    },
+    "seasonal_ets": {
+      "status": "INSUFFICIENT_DATA",
+      "parameters": {},
+      "weeks": {}
     },
     "seasonal_naive": {
       "status": "INSUFFICIENT_DATA",

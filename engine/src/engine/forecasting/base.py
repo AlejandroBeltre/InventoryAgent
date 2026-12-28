@@ -166,6 +166,9 @@ class Forecaster(ABC):
     # False: the other series in a call can move a quantile by its last digits (see the model's
     # documentation). Only a call with the same requests in the same order repeats exactly.
     batch_invariant: ClassVar[bool] = True
+    # True: the model has terms for the time of the year. It may forecast only items of the SEASONAL
+    # tier (FR-C5); `engine.selection` holds that gate.
+    seasonal: ClassVar[bool] = False
     # The distributions (names as in pip) whose version can change the numbers, also those that
     # the model's own library uses. Their installed versions are stored with every forecast.
     libraries: ClassVar[tuple[str, ...]] = ()

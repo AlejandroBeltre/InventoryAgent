@@ -61,13 +61,15 @@ def make_item(
     weeks: int = 20,
     every: int = 1,
     lead_time: int | None = 7,
+    silent: int = 0,
     behind: int = 0,
 ) -> Item:
-    """One stock count a week up to the last complete one. The sales stop `behind` weeks earlier."""
+    """One stock count a week. The last one is `silent` weeks before the last complete week, and the
+    sales stop `behind` weeks earlier."""
     with tenant_context(tenant):
         item: Item = Item.objects.create(sku=sku, name=sku, stock_unit="unit")
         at = {"item": item, "location": Location.objects.get(is_default=True)}
-        days = [MONDAY - timedelta(days=7 * back) for back in range(weeks, 0, -1)]
+        days = [MONDAY - timedelta(days=7 * back) for back in range(weeks + silent, silent, -1)]
         Sale.objects.bulk_create(
             Sale(date=day, quantity=3 + i % 4, **at)
             for i, day in enumerate(days[: weeks - behind])
