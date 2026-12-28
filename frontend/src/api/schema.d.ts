@@ -915,6 +915,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proposals/{id}/edit/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Change quantities or remove lines of a proposal that waits for a decision.
+         *
+         *     Every risk check runs again, and the caller cannot approve or reject it afterwards. A
+         *     removed line cannot be put back. A new quantity must be whole packs and at least the
+         *     minimum order of the supplier: it is refused with the nearest ones, never rounded.
+         */
+        post: operations["proposals_edit_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proposals/{id}/reject/": {
         parameters: {
             query?: never;
@@ -1454,6 +1477,16 @@ export interface components {
          * @enum {string}
          */
         DenialReasonEnum: "user_inactive" | "no_membership" | "membership_inactive" | "tenant_inactive";
+        /** @enum {string} */
+        EditRefusalEnum: "proposal_not_waiting" | "proposal_expired" | "role";
+        /** @description Name only what changes. A line is changed or removed, not both. */
+        EditRequest: {
+            lines?: components["schemas"]["LineQuantityRequest"][];
+            /** @description Ids of the lines to remove. At least one line has to stay. */
+            remove?: number[];
+            /** @description content_hash of the proposal that the person saw. */
+            content_hash: string;
+        };
         EffectiveBudgetCap: {
             /**
              * Format: decimal
@@ -1527,6 +1560,14 @@ export interface components {
             param?: string;
             /** @description Seconds to wait (429); also sent as the Retry-After header. */
             retry_after?: number;
+            /** @description quantities_refused: why the supplier does not accept the quantity of a line, and the nearest quantities that it accepts, ascending. */
+            lines?: {
+                line: number;
+                /** @enum {string} */
+                code: "below_minimum_order" | "not_whole_packs";
+                message: string;
+                nearest: string[];
+            }[];
             /** @description mfa_required and mfa_enrollment_required: the token for the next step (MFA verify, or the enrolment endpoints). */
             challenge?: string;
             /** @description Seconds until `challenge` expires. */
@@ -2026,6 +2067,20 @@ export interface components {
             is_active?: boolean;
             /** @description From the last completed run; null when that run did not cover the item. */
             readonly forecast: components["schemas"]["ItemForecast"] | null;
+        };
+        LastEdit: {
+            edited_by: components["schemas"]["Person"];
+            /** Format: date-time */
+            readonly edited_at: string;
+        };
+        LineQuantityRequest: {
+            /** @description Id of a line of the proposal. */
+            line: number;
+            /**
+             * Format: decimal
+             * @description The new quantity, in stock units.
+             */
+            quantity: string;
         };
         /**
          * @description * `en` - en
@@ -3042,6 +3097,12 @@ export interface components {
             readonly cancellation: components["schemas"]["Cancellation"] | null;
             /** @description Why the caller cannot cancel it. Null when they can, after a fresh MFA check. */
             readonly cancel_refusal: (components["schemas"]["CancelRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Why the caller cannot edit it. Null when they can. */
+            readonly edit_refusal: (components["schemas"]["EditRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Null when nobody edited it. */
+            readonly last_edit: components["schemas"]["LastEdit"] | null;
+            /** @description The items that people took out of it. The order does not include them. */
+            readonly removed_lines: components["schemas"]["RemovedLine"][];
             /** @description Its items that were in an order somebody cancelled after its approval, at most 30 days before this proposal was made, or since. That order may still arrive. Newest first. Empty once the proposal does not wait for a decision. */
             readonly recent_cancellations: components["schemas"]["RecentCancellation"][];
         };
@@ -3190,6 +3251,21 @@ export interface components {
             readonly rejected_at: string;
             readonly reason: string;
             readonly content_hash: string;
+        };
+        /** @description An item that a person took out of the order. */
+        RemovedLine: {
+            readonly id: number;
+            item: number;
+            /** @description As it was when the order was made. */
+            item_sku: string;
+            /** @description As it was when the order was made. */
+            item_name: string;
+            /** @description The unit of the quantity. */
+            stock_unit: string;
+            /** @description What the system had proposed. */
+            proposed_quantity: string;
+            /** Format: date-time */
+            readonly removed_at: string | null;
         };
         /**
          * @description * `role_approver` - role_approver
@@ -6108,6 +6184,61 @@ export interface operations {
             };
             404: components["responses"]["NotFound"];
             /** @description proposal_not_approved, proposal_changed, proposal_busy. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proposals_edit_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EditRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalDetail"];
+                };
+            };
+            /** @description invalid_request, unknown_lines, no_lines_left, quantities_refused (see `lines`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied, role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description proposal_not_waiting, proposal_expired, proposal_changed, proposal_busy. */
             409: {
                 headers: {
                     [name: string]: unknown;

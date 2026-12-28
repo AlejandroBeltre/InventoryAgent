@@ -12,7 +12,8 @@ test:
 test-approval:
 	cd backend && $(PY) -m pytest tests/test_approval_integrity.py tests/test_proposal_states.py \
 		tests/test_proposal_approvals.py tests/test_proposal_expiry.py \
-		tests/test_proposal_decisions.py tests/test_proposal_cancel.py
+		tests/test_proposal_decisions.py tests/test_proposal_cancel.py \
+		tests/test_proposal_edit.py
 
 lint:
 	$(PY) -m ruff check backend engine

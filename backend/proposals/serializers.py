@@ -7,7 +7,7 @@ from typing import Any
 
 from accounts.permissions import allowed_actions
 from accounts.roles import Action
-from catalog.serializers import StrictCharField, StrictIntegerField
+from catalog.serializers import StrictCharField, StrictIntegerField, StrictQuantityField
 from django.db.models import F
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
@@ -17,10 +17,12 @@ from tenants.models import Currency
 
 from .decisions import (
     CANCEL_REFUSALS,
+    EDIT_REFUSALS,
     REFUSALS,
     Refusal,
     approval_refusal,
     cancel_refusal,
+    edit_refusal,
     refusal,
 )
 from .messages import reason_message, risk_message
@@ -36,6 +38,7 @@ from .models import (
     Cancellation,
     ItemPlan,
     Proposal,
+    ProposalEdit,
     ProposalLine,
     ProposalRun,
     Reason,
@@ -282,6 +285,72 @@ class CancelSerializer(RejectSerializer):
     )
 
 
+class LineQuantitySerializer(serializers.Serializer[Any]):
+    line = StrictIntegerField(min_value=1, help_text="Id of a line of the proposal.")
+    quantity = StrictQuantityField(help_text="The new quantity, in stock units.")
+
+
+class EditSerializer(serializers.Serializer[Any]):
+    """Name only what changes. A line is changed or removed, not both."""
+
+    lines = LineQuantitySerializer(many=True, required=False)
+    remove = serializers.ListField(
+        child=StrictIntegerField(min_value=1),
+        required=False,
+        help_text="Ids of the lines to remove. At least one line has to stay.",
+    )
+    content_hash = StrictCharField(
+        max_length=80, help_text="content_hash of the proposal that the person saw."
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        remove = attrs.get("remove", [])
+        named = [change["line"] for change in attrs.get("lines", [])] + remove
+        if not named:
+            raise serializers.ValidationError(_("Change or remove at least one line."))
+        if len(set(named)) != len(named):
+            raise serializers.ValidationError(_("Name each line only once."))
+        return {
+            "content_hash": attrs["content_hash"],
+            "quantities": {change["line"]: change["quantity"] for change in attrs.get("lines", [])},
+            "remove": remove,
+        }
+
+
+class LastEditSerializer(serializers.ModelSerializer[ProposalEdit]):
+    edited_by = PersonSerializer()
+
+    class Meta:
+        model = ProposalEdit
+        fields = ["edited_by", "edited_at"]
+        read_only_fields = fields
+
+
+class RemovedLineSerializer(serializers.ModelSerializer[ProposalLine]):
+    """An item that a person took out of the order."""
+
+    item = serializers.IntegerField(source="item_id")
+    item_sku = serializers.CharField(help_text="As it was when the order was made.")
+    item_name = serializers.CharField(help_text="As it was when the order was made.")
+    stock_unit = serializers.CharField(help_text="The unit of the quantity.")
+    proposed_quantity = serializers.CharField(
+        source="plan.numbers.quantity", help_text="What the system had proposed."
+    )
+
+    class Meta:
+        model = ProposalLine
+        fields = [
+            "id",
+            "item",
+            "item_sku",
+            "item_name",
+            "stock_unit",
+            "proposed_quantity",
+            "removed_at",
+        ]
+        read_only_fields = fields
+
+
 _REFUSAL = serializers.ChoiceField(choices=REFUSALS, allow_null=True)
 
 
@@ -319,6 +388,13 @@ class ProposalDetailSerializer(ProposalSerializer):
         help_text="Why the caller cannot cancel it. Null when they can, after a fresh MFA check."
     )
 
+    edit_refusal = serializers.SerializerMethodField(
+        help_text="Why the caller cannot edit it. Null when they can."
+    )
+    last_edit = serializers.SerializerMethodField(help_text="Null when nobody edited it.")
+    removed_lines = serializers.SerializerMethodField(
+        help_text="The items that people took out of it. The order does not include them."
+    )
     recent_cancellations = serializers.SerializerMethodField(
         help_text="Its items that were in an order somebody cancelled after its approval, at most "
         f"{RECENT_CANCELLATION_DAYS} days before this proposal was made, or since. That order may "
@@ -338,6 +414,9 @@ class ProposalDetailSerializer(ProposalSerializer):
             "reject_refusal",
             "cancellation",
             "cancel_refusal",
+            "edit_refusal",
+            "last_edit",
+            "removed_lines",
             "recent_cancellations",
         ]
         read_only_fields = fields
@@ -378,6 +457,20 @@ class ProposalDetailSerializer(ProposalSerializer):
     @extend_schema_field(serializers.ChoiceField(choices=CANCEL_REFUSALS, allow_null=True))
     def get_cancel_refusal(self, proposal: Proposal) -> str | None:
         return cancel_refusal(proposal, allowed_actions(self.context["request"]))
+
+    @extend_schema_field(serializers.ChoiceField(choices=EDIT_REFUSALS, allow_null=True))
+    def get_edit_refusal(self, proposal: Proposal) -> str | None:
+        return edit_refusal(proposal, allowed_actions(self.context["request"]))
+
+    @extend_schema_field(LastEditSerializer(allow_null=True))
+    def get_last_edit(self, proposal: Proposal) -> Any:
+        edit = proposal.edits.select_related("edited_by").last()
+        return LastEditSerializer(edit, context=self.context).data if edit else None
+
+    @extend_schema_field(RemovedLineSerializer(many=True))
+    def get_removed_lines(self, proposal: Proposal) -> Any:
+        rows = proposal.lines.filter(removed_at__isnull=False).select_related("plan")
+        return RemovedLineSerializer(rows.order_by("pk"), many=True).data
 
     @extend_schema_field(RecentCancellationSerializer(many=True))
     def get_recent_cancellations(self, proposal: Proposal) -> Any:

@@ -1272,6 +1272,7 @@ for _name in (
     "proposals:proposal-approve",
     "proposals:proposal-reject",
     "proposals:proposal-cancel",
+    "proposals:proposal-edit",
 ):
     REGISTRY.register(
         Endpoint(
@@ -1280,14 +1281,25 @@ for _name in (
             model=Proposal,
             seed=lambda t: _seed_line(t).proposal,
             marker=lambda o: o.supplier.name,
-            also_snapshot=(Approval, Rejection, Cancellation, RiskCheck),
+            also_snapshot=(
+                Approval,
+                Rejection,
+                Cancellation,
+                ProposalEdit,
+                ProposalLine,
+                RiskCheck,
+            ),
             readable=False,
             writable=False,
             read_only_reason=(
                 "An action: only POST is routed. The own-tenant success, the roles, and POST "
                 "answering a foreign id exactly like a missing one, are in "
-                "tests/test_proposal_decisions.py and tests/test_proposal_cancel.py."
+                "tests/test_proposal_decisions.py, test_proposal_cancel.py and "
+                "test_proposal_edit.py."
             ),
-            no_foreign_keys_reason="The body has a reason, a hash and a revision or state, no id.",
+            no_foreign_keys_reason=(
+                "The body has a reason, a hash and a revision or state. The line ids of an "
+                "edit are of the proposal only: tests/test_proposal_edit.py."
+            ),
         )
     )

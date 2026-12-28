@@ -5,15 +5,16 @@
     GET  proposals/?run=<id>, proposals/<id>/  one draft purchase order per supplier
     POST proposals/<id>/approve/, .../reject/  decide on it (decisions.py has the rules)
     POST proposals/<id>/cancel/                cancel it after its approval
+    POST proposals/<id>/edit/                  change quantities or remove lines before a decision
     GET  proposal-lines/?proposal=<id>         its lines, with explanation, inputs and versions
     GET  item-plans/?run=<id>&status=NO_ORDER  the outcome of every item, ordered or not
     GET  risk-checks/?proposal=<id>            what the risk checks found, passed ones included
 
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW, another
-tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO. Approving and
-rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5). Approving a high-risk order needs
-Action.APPROVE_RISKY_PO and a justification as well (FR-F4). Cancelling needs Action.CANCEL_PO
-and that proof too.
+tenant's id is a 404 like one that does not exist. Generating and editing need Action.CREATE_PO.
+Approving and rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5). Approving a high-risk
+order needs Action.APPROVE_RISKY_PO and a justification as well (FR-F4). Cancelling needs
+Action.CANCEL_PO and that proof too.
 """
 
 from __future__ import annotations
@@ -44,8 +45,10 @@ from rest_framework.response import Response
 from . import decisions, services
 from .approvals import ProposalChanged, WrongText
 from .contents import content_hash
-from .decisions import CancelRefusal, Refusal
+from .decisions import CancelRefusal, EditRefusal, Refusal
+from .edits import NoLinesLeft, QuantityProblem, QuantityRule, UnknownLines
 from .filters import parse_ordered, parse_waiting
+from .formats import number_text
 from .models import (
     RISK_KINDS,
     RISK_SEVERITIES,
@@ -64,6 +67,7 @@ from .risk import with_risk
 from .serializers import (
     ApproveSerializer,
     CancelSerializer,
+    EditSerializer,
     ItemPlanSerializer,
     ProposalDetailSerializer,
     ProposalLineSerializer,
@@ -114,6 +118,26 @@ _DECISION_REFUSALS: dict[str, tuple[int, Any]] = {
         ),
     ),
 }
+_EDIT_REFUSALS: dict[str, tuple[int, Any]] = {
+    EditRefusal.DECIDED: (
+        409,
+        _("This proposal no longer waits for a decision, so it cannot be edited."),
+    ),
+    EditRefusal.EXPIRED: _DECISION_REFUSALS[Refusal.EXPIRED],
+    EditRefusal.ROLE: (403, _("Only a buyer or an administrator can edit a proposal.")),
+}
+_QUANTITY_MESSAGES = {
+    QuantityRule.BELOW_MINIMUM: _(
+        "This is under the minimum order of the supplier. The smallest quantity in whole packs is "
+        "%(nearest)s."
+    ),
+    QuantityRule.NOT_WHOLE_PACKS: _(
+        "The supplier sells whole packs only. The nearest quantity is %(nearest)s."
+    ),
+}
+_BETWEEN_PACKS = _(
+    "The supplier sells whole packs only. The nearest quantities are %(lower)s and %(upper)s."
+)
 _WRONG_TEXT = {
     ("justification", True): _(
         "This order is high risk. To approve it you must write a justification."
@@ -143,8 +167,11 @@ def _decision_errors(
     *conflicts: type[Exception],
     never: tuple[Refusal, ...] = (),
     refusals: dict[str, tuple[int, Any]] = _DECISION_REFUSALS,
+    mfa: bool = True,
 ) -> dict[int, OpenApiResponse]:
-    codes: dict[int, list[str]] = {403: ["permission_denied", "step_up_required"], 409: []}
+    codes: dict[int, list[str]] = {403: ["permission_denied"], 409: []}
+    if mfa:
+        codes[403].append("step_up_required")
     for reason, (status_code, _text) in refusals.items():
         if reason not in never:
             codes[status_code].append(str(reason))
@@ -152,6 +179,20 @@ def _decision_errors(
     return {
         status_code: OpenApiResponse({"$ref": "#/components/schemas/Error"}, ", ".join(names) + ".")
         for status_code, names in codes.items()
+    }
+
+
+def _quantity_error(line: int, problem: QuantityProblem) -> dict[str, Any]:
+    texts = [number_text(quantity) for quantity in problem.nearest]
+    if len(texts) == 2:
+        message = _BETWEEN_PACKS % {"lower": texts[0], "upper": texts[1]}
+    else:
+        message = _QUANTITY_MESSAGES[problem.rule] % {"nearest": texts[0]}
+    return {
+        "line": line,
+        "code": problem.rule.value,
+        "message": message,
+        "nearest": [f"{quantity:.3f}" for quantity in problem.nearest],
     }
 
 
@@ -254,6 +295,8 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     def get_permissions(self) -> list[BasePermission]:
         if self.request.method in SAFE_METHODS:
             return super().get_permissions()
+        if self.action == "edit":
+            return [CAN_CREATE_PO()]
         return [CAN_CANCEL() if self.action == "cancel" else CAN_DECIDE(), FreshMfa()]
 
     @extend_schema(
@@ -300,6 +343,57 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         recorded for it still counts until it is received. Nobody tells the supplier: when the
         order was placed, a person has to."""
         return self._decide(decisions.cancel_proposal, CancelSerializer, _CANCEL_REFUSALS)
+
+    @extend_schema(
+        request=EditSerializer,
+        responses={
+            200: ProposalDetailSerializer,
+            400: OpenApiResponse(
+                {"$ref": "#/components/schemas/Error"},
+                "invalid_request, unknown_lines, no_lines_left, quantities_refused (see `lines`).",
+            ),
+            **_decision_errors(ProposalChanged, decisions.Busy, refusals=_EDIT_REFUSALS, mfa=False),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def edit(self, request: Request, pk: str = "") -> Response:
+        """Change quantities or remove lines of a proposal that waits for a decision.
+
+        Every risk check runs again, and the caller cannot approve or reject it afterwards. A
+        removed line cannot be put back. A new quantity must be whole packs and at least the
+        minimum order of the supplier: it is refused with the nearest ones, never rounded."""
+        proposal = self.get_object()  # before the body, so that a foreign id is always a 404
+        data = EditSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        seen = dict(data.validated_data)
+        seen["seen_hash"] = seen.pop("content_hash")
+        try:
+            decisions.revise_proposal(proposal.pk, actor=request.user, **seen)
+        except decisions.Refused as exc:
+            status_code, message = _EDIT_REFUSALS[exc.reason]
+            raise api_error(exc.reason.value, message, status_code=status_code) from None
+        except (ProposalChanged, decisions.Busy) as exc:
+            code, message = _DECISION_CONFLICTS[type(exc)]
+            raise api_error(code, message, status_code=status.HTTP_409_CONFLICT) from None
+        except decisions.QuantitiesRefused as exc:
+            raise api_error(
+                "quantities_refused",
+                _("The supplier does not accept some of the quantities. Nothing was changed."),
+                lines=[_quantity_error(*problem) for problem in sorted(exc.problems.items())],
+            ) from None
+        except NoLinesLeft:
+            raise api_error(
+                "no_lines_left",
+                _(
+                    "An order keeps at least one item. If you need none of them, ask an approver "
+                    "to reject the proposal."
+                ),
+            ) from None
+        except UnknownLines:
+            raise api_error(
+                "unknown_lines", _("The proposal does not have some of these lines.")
+            ) from None
+        return self.retrieve(request)
 
     def _decide(
         self,

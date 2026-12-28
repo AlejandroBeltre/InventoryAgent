@@ -124,7 +124,7 @@ ALLOWED_ROW_LOCKS = {
     # proposal, all FOR NO KEY UPDATE. An approval then calls `lock_active_rows`. Race tests:
     # tests/test_proposal_decisions.py.
     "accounts/permissions.py": 1,
-    "proposals/decisions.py": 4,
+    "proposals/decisions.py": 6,  # S5-16: an edit takes the same tenant and proposal rows
     # S5-01: the proposals that a new generation cancels, after the tenant row and in pk order, and
     # the one row that changes its state. Race test: tests/test_proposal_states.py.
     "proposals/states.py": 2,
