@@ -1,0 +1,95 @@
+import type React from "react";
+import { useEffect } from "react";
+import { useTranslation } from "react-i18next";
+
+import { useOnline } from "../api/connectivity";
+import type { ProposalDetail } from "../api/types";
+import { Dialog } from "../components/Dialog";
+import { TextAreaField } from "../components/Field";
+import { StepUpDialog } from "../components/StepUpDialog";
+import { formatNumber } from "../i18n/format";
+import { useLanguage } from "../i18n/useLanguage";
+import { Total } from "./parts";
+import type { Flag } from "./risk";
+import { FlagList } from "./RiskChecks";
+import type { Decision } from "./useDecision";
+
+const REASON_ID = "decision-reason";
+
+interface DecideDialogProps {
+  proposal: ProposalDetail;
+  flags: readonly Flag[];
+  decision: Decision;
+}
+
+/** The question, its reason, and the code when the API asks for one. Closed while nothing is decided. */
+export function DecideDialog({ proposal, flags, decision }: DecideDialogProps): React.JSX.Element | null {
+  const { verdict, proving, proved, cancel } = decision;
+  if (verdict === null) {
+    return null;
+  }
+  return proving ? <StepUpDialog onVerified={proved} onClose={cancel} /> : <Question key={verdict} proposal={proposal} flags={flags} decision={decision} approving={verdict === "approve"} />;
+}
+
+function Question({ proposal, flags, decision, approving }: DecideDialogProps & { approving: boolean }): React.JSX.Element {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const online = useOnline();
+  const { text, setText, problem, busy, submit, cancel } = decision;
+  const risky = approving && proposal.risk_severity === "HIGH";
+  const off = busy || !online;
+
+  useEffect(() => {
+    if (problem !== null) {
+      document.getElementById(REASON_ID)?.focus();
+    }
+  }, [problem]);
+
+  return (
+    <Dialog titleId="decide-title" initialFocusId={REASON_ID} onClose={cancel}>
+      <h2 id="decide-title">{t(approving ? "proposal.approve_title" : "proposal.reject_title")}</h2>
+      <dl className="facts">
+        <dt>{t("field.supplier")}</dt>
+        <dd>{proposal.supplier_name}</dd>
+        <dt>{t("proposal.total")}</dt>
+        <dd>
+          <b>
+            <Total value={proposal.total} currency={proposal.currency_code} />
+          </b>
+        </dd>
+        <dt>{t("proposal.items")}</dt>
+        <dd>{formatNumber(proposal.line_count, language)}</dd>
+      </dl>
+      {/* What makes it high risk: a check that failed or was never made does too. */}
+      {risky ? <FlagList flags={flags.filter((flag) => flag.severity === "high" || flag.severity === "failed" || flag.message === null)} /> : null}
+      <p>{t(approving ? "proposal.approve_note" : "proposal.reject_note")}</p>
+      <form
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!off) {
+            submit();
+          }
+        }}
+      >
+        <TextAreaField
+          id={REASON_ID}
+          label={t(risky ? "proposal.justification" : "proposal.reason")}
+          hint={t(risky ? "proposal.justification_hint" : "proposal.reason_hint")}
+          value={text}
+          onChange={setText}
+          error={problem}
+          required
+        />
+        <div className="actions">
+          <button type="submit" className={approving ? "btn btn-primary" : "btn btn-danger"} aria-disabled={off ? true : undefined}>
+            {t(approving ? "proposal.approve" : "proposal.reject")}
+          </button>
+          <button type="button" className="btn" aria-disabled={busy ? true : undefined} onClick={cancel}>
+            {t("common.cancel")}
+          </button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

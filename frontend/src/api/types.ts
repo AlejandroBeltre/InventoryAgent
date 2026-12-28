@@ -79,6 +79,16 @@ export type ForecastDetail = Schemas["ForecastDetail"];
 export type ForecastPeriod = Schemas["ForecastPeriod"];
 export type ForecastHistoryWeek = Schemas["ForecastHistoryWeek"];
 export type TierReport = Schemas["TierReport"];
+
+export type ProposalRun = Schemas["ProposalRun"];
+export type Proposal = Schemas["Proposal"];
+export type ProposalDetail = Schemas["ProposalDetail"];
+export type ProposalLine = Schemas["ProposalLine"];
+export type ItemPlan = Schemas["ItemPlan"];
+export type RiskCheck = Schemas["RiskCheck"];
+export type RejectRequest = Schemas["RejectRequest"];
+export type ApproveRequest = Schemas["ApproveRequest"];
+
 export type CountSource = Schemas["SourceEnum"];
 export type AdjustmentReason = Schemas["ReasonEnum"];
 

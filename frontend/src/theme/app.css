@@ -294,3 +294,28 @@ tr.nodata td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
 .split .card + .card { margin-top: var(--sp-4); }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-2) var(--sp-4); margin: 0; font-size: var(--fs-sm); }
 .facts dt { color: var(--text-muted); } .facts dd { margin: 0; }
+
+/* proposals (S5-09): review page with the decision beside the content. Reuses the existing tokens only. */
+.wraptext { padding: var(--sp-2) 0; max-width: 60ch; }
+.review { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: var(--sp-4); align-items: start; }
+.review .card { padding: var(--sp-4); } .review .card h2, .decision h2 { font-size: var(--fs-lg); }
+.decision { position: sticky; top: var(--sp-4); }
+.review .decision { margin-top: 0; }
+.decision .banner { margin: var(--sp-4) 0 0; font-size: var(--fs-sm); }
+.decision .facts dd { overflow-wrap: anywhere; } .decision .big { font-size: var(--fs-lg); }
+.decision .actions .btn { flex: 1; }
+.flags { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-2); }
+.flags li { padding: var(--sp-3); border: 1px solid; border-radius: var(--radius-md); } .flags p { margin: 0; } .flags p + p { margin-top: var(--sp-1); font-size: var(--fs-sm); }
+.flag-high, .flag-failed { background: var(--danger-subtle); border-color: var(--danger) !important; }
+.flag-medium, .flag-unchecked { background: var(--warning-subtle); border-color: var(--warning) !important; }
+.clearline { display: flex; gap: var(--sp-2); margin: 0; font-size: var(--fs-sm); } .clearline .mi { color: var(--success); }
+.lines { list-style: none; margin: 0; padding: 0; } .line { padding: var(--sp-4) 0 var(--sp-2); border-top: 1px solid var(--border); }
+.linehead { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); justify-content: space-between; }
+.linename { flex: 1 1 220px; } .linename h3 { font-size: var(--fs-md); margin: 0 0 var(--sp-1); } .linename p { margin: 0; }
+.linenums { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-5); margin: 0; } .linenums dt { font-size: var(--fs-xs); color: var(--text-muted); } .linenums dd { margin: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.line > .btn-quiet { padding: 0 var(--sp-2); margin-left: calc(-1 * var(--sp-2)); }
+.linebody { padding: var(--sp-2) 0 var(--sp-3); } .linebody h4 { font-size: var(--fs-sm); margin: var(--sp-4) 0 var(--sp-2); } .linebody > p { font-size: var(--fs-sm); max-width: 75ch; }
+.calc th { font-weight: 400; } .calc th, .calc td { height: auto; padding: var(--sp-2) 0; } .calc td { white-space: nowrap; padding-left: var(--sp-3); } .calc tr:last-child th { border-bottom: 0; } .linebody > .explain { margin: var(--sp-3) 0; } .calc .strong th, .calc .strong td { font-weight: 700; }
+dialog .facts { margin-bottom: var(--sp-3); }
+@media (max-width: 1080px) { .review { grid-template-columns: minmax(0, 1fr); } .decision { position: static; } }
+.written { white-space: pre-line; } /* as the person wrote it */

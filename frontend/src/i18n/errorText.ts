@@ -40,6 +40,7 @@ type ErrKey =
   | "err.member_not_found"
   | "err.member_inactive"
   | "err.conflict"
+  | "err.proposal_changed"
   | "mfa.link_required_body";
 
 export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
@@ -80,6 +81,7 @@ export const ERROR_KEYS: Readonly<Record<string, ErrKey>> = {
   member_not_found: "err.member_not_found",
   member_inactive: "err.member_inactive",
   conflict: "err.conflict",
+  proposal_changed: "err.proposal_changed",
 };
 
 const PASSWORD_PROBLEM_KEYS = {

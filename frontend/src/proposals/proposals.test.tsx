@@ -1,0 +1,471 @@
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
+import { setOnline } from "../api/connectivity";
+import type { ProposalDetail, RiskCheck, Role } from "../api/types";
+import { api, button, open, page, queryOf } from "../data/dataTestKit";
+import { apiError, json, mfaStatus, type Handler } from "../test/fetchMock";
+import { copy, type Key } from "../test/render";
+import { APPROVER, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, OVER_BUDGET, PROPOSAL, PROPOSAL_RUN, RICE_LINE, UNPLANNED } from "./proposalFixtures";
+
+const APPROVE = "POST /api/proposals/1042/approve/";
+const REJECT = "POST /api/proposals/1042/reject/";
+const READ = "GET /api/proposals/1042/";
+const GENERATE = "POST /api/proposal-runs/";
+const NO_RUNS = { "GET /api/proposal-runs/": () => page([]) };
+
+type Routes = Record<string, Handler | Handler[]>;
+
+/** The proposal pages, as the API answers this role. */
+function server(role: Role, routes: Routes = {}): ReturnType<typeof api> {
+  return api(
+    {
+      "GET /api/proposal-runs/": () => page([PROPOSAL_RUN]),
+      "GET /api/proposals/": () => page([{ ...PROPOSAL, created_by_me: role === "buyer" }]),
+      "GET /api/item-plans/": () => page(UNPLANNED),
+      [READ]: () => json(200, DETAIL),
+      "GET /api/proposal-lines/": () => page([RICE_LINE, OIL_LINE]),
+      "GET /api/risk-checks/": () => page(CHECKS),
+      "GET /api/forecasts/81/": () => json(200, LINE_FORECAST),
+      "GET /api/auth/mfa/status/": () => json(200, mfaStatus()),
+      "POST /api/auth/mfa/step-up/": () => json(200, { verified_at: "2026-12-28T14:00:00Z" }),
+      ...routes,
+    },
+    role,
+  );
+}
+
+const detail = (change: Partial<ProposalDetail>): Handler => () => json(200, { ...DETAIL, ...change });
+const checks = (change: (check: RiskCheck) => RiskCheck | null): Handler => () => page(CHECKS.map(change).filter((check) => check !== null));
+/** The order is over budget, so it is high risk. */
+const HIGH: Routes = { [READ]: detail({ risk_severity: "HIGH", high_risk_checks: 1 }), "GET /api/risk-checks/": checks((check) => (check.kind === "BUDGET_CAP" ? { ...check, ...OVER_BUDGET } : check)) };
+
+const text = (key: Key): string => copy("en", key);
+const card = (): Promise<HTMLElement> => screen.findByRole("region", { name: text("proposal.decision_title") });
+const risks = (): Promise<HTMLElement> => screen.findByRole("region", { name: text("proposal.risk") });
+const dialog = (): HTMLElement => screen.getByRole("dialog");
+const reason = (): HTMLElement => within(dialog()).getByRole("textbox");
+const bodies = (calls: ReturnType<typeof api>["calls"], key: string): unknown[] => calls.filter((call) => `${call.method} ${call.path}` === key).map((call) => call.body);
+
+beforeEach(() => {
+  vi.useFakeTimers({ now: new Date("2026-12-28T14:00:00Z"), toFake: ["Date"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("review queue", () => {
+  test("an approver sees what waits, the soonest to expire first, and reviews it", async () => {
+    const { calls } = server("approver");
+    await open("/proposals");
+    const row = (await screen.findByText("Molinos del Cibao")).closest("tr") as HTMLElement;
+    expect(row).toHaveTextContent("Proposal 1042");
+    expect(row).toHaveTextContent("$10,195.00 DOP");
+    expect(row).toHaveTextContent("7 days left");
+    expect(row).toHaveTextContent("1 warning");
+    expect(row).toHaveTextContent("1 check not done");
+    expect(row).not.toHaveTextContent(text("proposal.by_you"));
+    expect(within(row).getByRole("link", { name: "Review: Molinos del Cibao, Proposal 1042" })).toHaveAttribute("href", "/proposals/1042");
+    expect(queryOf(calls.find((call) => call.path.startsWith("/api/proposals/"))?.path ?? "")).toEqual({ waiting: "true", ordering: "expires_at" });
+    expect(screen.getByText(/Items checked: 16. To order: 8. No order needed: 3./)).toBeInTheDocument();
+    expect(screen.getByText("5 items could not be planned")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: text("proposal.generate") })).toBeNull();
+  });
+
+  test.each([
+    ["high risk first", { risk_severity: "HIGH", high_risk_checks: 1 }, "High risk 1 warning 1 check not done"],
+    ["nothing found", { risk_severity: null, medium_risk_checks: 0, unchecked_risk_checks: 0 }, "No warnings"],
+    ["a check that is missing is never nothing", { risk_severity: "HIGH", risk_checked: false, medium_risk_checks: 0, unchecked_risk_checks: 0 }, "High risk"],
+  ] as const)("risk column: %s", async (_name, change, shown) => {
+    server("approver", { "GET /api/proposals/": () => page([{ ...PROPOSAL, ...change }]) });
+    await open("/proposals");
+    const cell = (await screen.findByText("Molinos del Cibao")).closest("tr")?.querySelector("td:nth-child(4)") as HTMLElement;
+    cell.querySelectorAll(".mi").forEach((icon) => icon.remove());
+    expect([...(cell.querySelector(".pills")?.children ?? [cell])].map((pill) => pill.textContent).join(" ")).toBe(shown);
+  });
+
+  test("a buyer sees their own, and generating asks first and says what it cancels", async () => {
+    const { calls, count } = server("buyer", { [GENERATE]: () => json(201, { ...PROPOSAL_RUN, id: 6 }), "GET /api/proposals/": () => page([{ ...PROPOSAL, created_by_me: true }], 4) });
+    const u = await open("/proposals?tab=decided");
+    const row = (await screen.findByText("Molinos del Cibao")).closest("tr") as HTMLElement;
+    expect(row).toHaveTextContent("Created by you");
+    await u.click(button("proposal.generate"));
+    const question = screen.getByRole("alertdialog");
+    expect(question).toHaveTextContent(text("proposal.generate_body"));
+    expect(await within(question).findByText(/^4 proposals still to review will be cancelled/)).toBeInTheDocument();
+    expect(count(GENERATE)).toBe(0);
+    await u.click(within(question).getByRole("button", { name: text("proposal.generate") }));
+    expect(await screen.findByText("4 proposals generated")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(count(GENERATE)).toBe(1);
+    expect(calls.some((call) => queryOf(call.path)["run"] === "6")).toBe(true);
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: text("proposal.tab_review") })).toHaveAttribute("aria-selected", "true");
+    });
+    expect(await screen.findByRole("link", { name: /^View: Molinos/ })).toBeInTheDocument();
+  });
+
+  test("a refusal to generate is shown as the API words it, with its code", async () => {
+    server("admin", { [GENERATE]: () => apiError(409, "forecast_run_outdated", "The latest forecast is from an earlier week.") });
+    const u = await open("/proposals");
+    await u.click(await screen.findByRole("button", { name: text("proposal.generate") }));
+    const question = screen.getByRole("alertdialog");
+    const confirm = within(question).getByRole("button", { name: text("proposal.generate") });
+    await waitFor(() => {
+      expect(confirm).not.toHaveAttribute("aria-disabled");
+    });
+    await u.click(confirm);
+    const alert = await within(question).findByRole("alert");
+    expect(alert).toHaveTextContent("The latest forecast is from an earlier week.");
+    expect(alert).toHaveTextContent("Error code: forecast_run_outdated");
+    expect(alert).toHaveFocus();
+  });
+
+  test("nothing is generated while it is unknown what it would cancel", async () => {
+    const { count } = server("admin", { "GET /api/proposals/": () => apiError(500, "server_error") });
+    const u = await open("/proposals?tab=none");
+    await u.click(await screen.findByRole("button", { name: text("proposal.generate") }));
+    const question = screen.getByRole("alertdialog");
+    expect(await within(question).findByText(text("state.load_failed_title"))).toBeInTheDocument();
+    await u.click(within(question).getByRole("button", { name: text("proposal.generate") }));
+    expect(count(GENERATE)).toBe(0);
+  });
+
+  test("history has every other state, the last change first, and filters by one", async () => {
+    const { calls } = server("viewer", { "GET /api/proposals/": () => page([{ ...PROPOSAL, state: "rejected", state_changed_at: "2026-12-28T15:00:00Z" }]) });
+    const u = await open("/proposals");
+    await u.click(await screen.findByRole("tab", { name: text("proposal.tab_decided") }));
+    const table = await screen.findByRole("table", { name: text("proposal.tab_decided") });
+    expect(within(table).getByText("Rejected")).toBeInTheDocument();
+    expect(within(table).getByRole("link", { name: /^View: Molinos/ })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(text("field.status")), { target: { value: "rejected" } });
+    await waitFor(() => {
+      expect(queryOf(calls.at(-1)?.path ?? "")).toEqual({ waiting: "false", state: "rejected", ordering: "-state_changed_at" });
+    });
+  });
+
+  test("items without an order say why, in the words of the API, for the shown run", async () => {
+    const { calls } = server("approver");
+    await open("/proposals?tab=none");
+    const flour = (await screen.findByText("HAR-010")).closest("tr") as HTMLElement;
+    expect(flour).toHaveTextContent("Insufficient data");
+    expect(flour).toHaveTextContent("There is no forecast for this item.");
+    expect(screen.getByText("SAL-001").closest("tr")).toHaveTextContent("No order needed");
+    expect(queryOf(calls.at(-1)?.path ?? "")).toEqual({ run: "5", ordered: "false", ordering: "item_sku" });
+    expect(screen.queryByText("5 items could not be planned")).toBeNull();
+  });
+
+  test.each<[string, Role, Routes, string, Key, boolean]>([
+    ["nothing waits", "approver", { "GET /api/proposals/": () => page([]) }, "/proposals", "proposal.none_body", false],
+    ["no history", "buyer", { "GET /api/proposals/": () => page([]) }, "/proposals?tab=decided", "proposal.none_earlier", true],
+    ["every item ordered", "viewer", { "GET /api/item-plans/": () => page([]) }, "/proposals?tab=none", "proposal.none_unordered", false],
+    ["never generated, for a buyer", "buyer", NO_RUNS, "/proposals", "proposal.never_body", true],
+    ["never generated, for a viewer", "viewer", NO_RUNS, "/proposals", "proposal.never_read_only", false],
+  ])("empty: %s", async (_name, role, routes, route, key, generates) => {
+    server(role, routes);
+    await open(route);
+    expect(await screen.findByText(text(key))).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: text("proposal.generate") })).toHaveLength(generates ? 1 : 0);
+  });
+
+  test("a list that did not load is never an empty one", async () => {
+    server("approver", { "GET /api/proposals/": () => apiError(500, "server_error") });
+    await open("/proposals");
+    expect(await screen.findByText(text("state.load_failed_title"))).toBeInTheDocument();
+    expect(screen.queryByText(text("proposal.none_title"))).toBeNull();
+  });
+});
+
+describe("one proposal", () => {
+  test("every risk check is accounted for, the worst first, with the reasons of the API", async () => {
+    server("approver", {
+      "GET /api/risk-checks/": checks((check) =>
+        check.kind === "BUDGET_CAP" ? { ...check, ...OVER_BUDGET } : check.kind === "DUPLICATE" && check.line === RICE_LINE.id ? { ...check, status: "FAILED", severity: "HIGH", message: "This check failed with an error." } : check.kind === "NEW_SUPPLIER" ? null : check,
+      ),
+    });
+    await open("/proposals/1042");
+    const boxes = within(await risks()).getAllByRole("listitem");
+    expect(boxes.map((box) => box.className)).toEqual(["flag-high", "flag-failed", "flag-medium", "flag-unchecked", "flag-unchecked"]);
+    expect(boxes[0]).toHaveTextContent("This order exceeds the monthly budget (18,000 of 15,000).");
+    expect(boxes[1]).toHaveTextContent(/Check failed.*Possible duplicate order.*Arroz selecto/);
+    expect(boxes[2]).toHaveTextContent("The unit cost of 61.52 is 15% above the typical 53.5.");
+    expect(boxes[3]).toHaveTextContent("this item has no forecast");
+    // The API sent no outcome for this one: it says so and is never among the checks that passed.
+    expect(boxes[4]).toHaveTextContent(/Not checked.*New supplier$/);
+    expect(await risks()).toHaveTextContent("No problem found: split orders to one supplier.");
+  });
+
+  test("the first item with a flag shows its reasoning, and only one at a time", async () => {
+    const { count } = server("approver");
+    const u = await open("/proposals/1042");
+    const oil = await screen.findByRole("button", { name: "Hide reasoning: Aceite de soya" });
+    expect(oil).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText(OIL_LINE.explanation)).toBeInTheDocument();
+    expect(screen.getByRole("rowheader", { name: "Maximum set for this item" }).closest("tr")).toHaveTextContent("50 bottles");
+    expect(screen.getByRole("rowheader", { name: "Above the maximum after rounding up" }).closest("tr")).toHaveTextContent("4 bottles");
+    expect(screen.getByText("Lead time: 5 days. Formula: min-max-1.")).toBeInTheDocument();
+    expect(count("GET /api/forecasts/81/")).toBe(0); // a manual rule has no forecast
+
+    await u.click(screen.getByRole("button", { name: "Show reasoning: Arroz selecto" }));
+    expect(screen.queryByText(OIL_LINE.explanation)).toBeNull();
+    expect(screen.getByText(RICE_LINE.explanation)).toBeInTheDocument();
+    const table = screen.getByRole("table", { name: text("proposal.why_quantity") });
+    expect(within(table).getAllByRole("row").map((row) => row.textContent)).toEqual([
+      "Expected demand, Dec 28, 2026 to Jan 10, 202742.5 bags",
+      "Needed for a 95% service level58.25 bags",
+      "In stock (counted on Dec 26, 2026, plus later movements)34 bags",
+      "Already on order0 bags",
+      "Missing24.25 bags",
+      "To order: 3 \u00D7 10 (minimum order 20)30 bags",
+    ]);
+    expect(screen.getByText("Lead time: 7 days. Review period: 7 days. Model: naive. Formula: reorder-1.")).toBeInTheDocument();
+    // The chart is of the forecast that the plan names, with the same numbers in a table.
+    expect(await screen.findByRole("img", { name: /weekly sales/i })).toBeInTheDocument();
+    expect(count("GET /api/forecasts/81/")).toBe(1);
+    expect(screen.getByRole("table", { name: text("forecast.weeks_title"), hidden: true })).toHaveTextContent("Dec 28, 20261521.328");
+  });
+
+  test("the items show how they were planned and what is doubtful", async () => {
+    server("approver");
+    await open("/proposals/1042");
+    const rice = (await screen.findByRole("heading", { name: "Arroz selecto" })).closest("li") as HTMLElement;
+    expect(rice).toHaveTextContent("Tier 1: Baseline");
+    expect(rice).toHaveTextContent("Low confidence");
+    expect(rice).toHaveTextContent("$7,365.00 DOP");
+    const oil = screen.getByRole("heading", { name: "Aceite de soya" }).closest("li") as HTMLElement;
+    expect(oil).toHaveTextContent("Manual rule");
+    expect(oil).toHaveTextContent(text("forecast.status_stock"));
+    expect(oil).toHaveTextContent("$61.5217 DOP");
+    expect(oil).not.toHaveTextContent("Tier 0");
+  });
+
+  test("contents of two revisions are never mixed: they are read again", async () => {
+    const next = { ...DETAIL, revision: 2, content_hash: "v1:new" };
+    const atTwo = <T extends object>(rows: T[], name: string): Handler => () => page(rows.map((row) => ({ ...row, [name]: 2 })));
+    const { count, calls } = server("approver", {
+      [READ]: [() => json(200, DETAIL), () => json(200, next)],
+      "GET /api/proposal-lines/": atTwo([RICE_LINE, OIL_LINE], "proposal_revision"),
+      "GET /api/risk-checks/": atTwo(CHECKS, "revision"),
+      [REJECT]: () => json(200, { ...next, state: "rejected" }),
+    });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.reject") }));
+    expect(count(READ)).toBe(2);
+    await u.type(reason(), "Too much");
+    await u.click(within(dialog()).getByRole("button", { name: text("proposal.reject") }));
+    await waitFor(() => {
+      expect(bodies(calls, REJECT)).toEqual([{ reason: "Too much", content_hash: "v1:new" }]);
+    });
+  });
+
+  test("a missing one is a page that says so", async () => {
+    server("viewer", { [READ]: () => apiError(404, "not_found") });
+    await open("/proposals/1042");
+    expect(await screen.findByRole("heading", { name: text("state.not_found_title") })).toBeInTheDocument();
+  });
+
+  test("in Spanish", async () => {
+    const { calls } = server("viewer", { [READ]: detail({ approve_refusal: "role", reject_refusal: "role" }) });
+    await open("/proposals/1042", "es");
+    expect(await screen.findByText(/^Su rol \(.+\) puede leer esta propuesta/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Ver el cálculo: Arroz selecto" })).toBeInTheDocument();
+    expect(calls.find((call) => call.path === "/api/proposals/1042/")?.headers.get("Accept-Language")).toBe("es");
+  });
+});
+
+describe("who may decide", () => {
+  test.each<[string, Role, Partial<ProposalDetail>, Key | null, Key[]]>([
+    ["an approver", "approver", {}, null, ["proposal.approve", "proposal.reject"]],
+    ["an approver of high-risk orders", "approver", { risk_severity: "HIGH" }, "proposal.risky_note", ["proposal.approve", "proposal.reject"]],
+    ["an approver without that permission", "approver", { risk_severity: "HIGH", approve_refusal: "high_risk" }, "proposal.why.elevated", ["proposal.reject"]],
+    ["something was deactivated", "approver", { approve_refusal: "proposal_inactive" }, "proposal.why.inactive", ["proposal.reject"]],
+    ["the creator", "buyer", { approve_refusal: "creator", reject_refusal: "creator" }, "proposal.why.creator", []],
+    ["an editor", "approver", { approve_refusal: "editor", reject_refusal: "editor" }, "proposal.why.editor", []],
+    ["another role", "viewer", { approve_refusal: "role", reject_refusal: "role" }, "proposal.why.role", []],
+  ])("%s", async (_name, role, change, note, buttons) => {
+    server(role, { [READ]: detail(change) });
+    await open("/proposals/1042");
+    const region = await card();
+    expect(within(region).queryAllByRole("button").map((each) => each.textContent)).toEqual(buttons.map(text));
+    const status = within(region).queryByRole("status");
+    if (note === null) {
+      expect(status).toBeNull();
+    } else {
+      expect(status).toHaveTextContent(text(note).replace("{role}", text(`role.${role}`)));
+    }
+  });
+
+  test("offline, nothing can be decided", async () => {
+    server("approver");
+    const u = await open("/proposals/1042");
+    const approve = await screen.findByRole("button", { name: text("proposal.approve") });
+    act(() => {
+      setOnline(false);
+    });
+    expect(approve).toHaveAttribute("aria-disabled", "true");
+    await u.click(approve);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("approve and reject", () => {
+  const decided = { state: "approved", approve_refusal: "proposal_not_waiting", reject_refusal: "proposal_not_waiting", approval: { id: 1, approved_by: APPROVER, approved_at: "2026-12-28T14:02:00Z", reason: "Needed\nfor March", content_hash: "v1:abc", voided_at: null, voided_by: null } } as const;
+
+  test("approving needs a reason and a code, names what was shown, and then shows the result", async () => {
+    const { calls, count } = server("approver", { [READ]: [detail({}), detail(decided)], [APPROVE]: [() => apiError(403, "step_up_required"), detail(decided)] });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.approve") }));
+    expect(dialog()).toHaveTextContent("Molinos del Cibao");
+    expect(dialog()).toHaveTextContent(text("proposal.approve_note"));
+    expect(reason()).toHaveFocus();
+    const submit = within(dialog()).getByRole("button", { name: text("proposal.approve") });
+    await u.click(submit);
+    expect(reason()).toHaveAccessibleDescription(expect.stringContaining(text("val.required")));
+    expect(count(APPROVE)).toBe(0);
+
+    await u.type(reason(), "  Needed{Enter}for March ");
+    await u.click(submit);
+    const code = await screen.findByLabelText(new RegExp(`^${text("mfa.code")}`));
+    await u.type(code, "123456");
+    await u.click(button("stepup.submit"));
+
+    const region = await card();
+    await waitFor(() => {
+      expect(region).toHaveTextContent(APPROVER.email);
+    });
+    const sent = { reason: "Needed\nfor March", content_hash: "v1:abc", revision: 1 };
+    expect(bodies(calls, APPROVE)).toEqual([sent, sent]);
+    expect(within(region).queryByRole("button")).toBeNull();
+    expect(screen.getByText(text("proposal.approved_toast"))).toBeInTheDocument();
+    expect(screen.getByText(text("proposal.approved_body"))).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.getElementById("main")).toHaveFocus();
+  });
+
+  test("a high-risk order repeats what makes it one, and asks for a justification", async () => {
+    server("approver", HIGH);
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.approve") }));
+    expect(reason()).toHaveAccessibleName(expect.stringContaining(text("proposal.justification")));
+    expect(within(dialog()).getAllByRole("listitem")).toHaveLength(1);
+    expect(dialog()).toHaveTextContent("This order exceeds the monthly budget");
+  });
+
+  test("closing a dialog decides nothing and keeps its text, one for each verdict", async () => {
+    const { calls } = server("approver", { [REJECT]: () => apiError(403, "step_up_required") });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.reject") }));
+    await u.type(reason(), "Price too high");
+    await u.click(within(dialog()).getByRole("button", { name: text("proposal.reject") }));
+    await screen.findByLabelText(new RegExp(`^${text("mfa.code")}`));
+    await u.click(button("common.cancel"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await u.click(button("proposal.approve"));
+    expect(reason()).toHaveValue("");
+    await u.click(button("common.cancel"));
+    await u.click(button("proposal.reject"));
+    expect(reason()).toHaveValue("Price too high");
+    expect(bodies(calls, REJECT)).toHaveLength(1);
+  });
+
+  test("a text that is too long is not sent, and what the API says about it is shown", async () => {
+    const { count } = server("approver", { [REJECT]: () => apiError(400, "invalid_request", "x", { errors: { reason: [{ message: "Control characters are not allowed.", code: "invalid" }] } }) });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.reject") }));
+    fireEvent.change(reason(), { target: { value: "x".repeat(1001) } });
+    const submit = within(dialog()).getByRole("button", { name: text("proposal.reject") });
+    await u.click(submit);
+    expect(dialog()).toHaveTextContent("Use 1,000 characters or fewer.");
+    expect(count(REJECT)).toBe(0);
+    fireEvent.change(reason(), { target: { value: "\u{1F4E6}".repeat(1000) } });
+    await u.click(submit);
+    expect(await within(dialog()).findByText("Control characters are not allowed.")).toBeInTheDocument();
+  });
+
+  test.each([
+    ["proposal_changed", text("err.proposal_changed")],
+    ["risk_changed", "The risk checks have a new result."],
+  ])("%s: nothing is decided until the current version is on the screen", async (code, shown) => {
+    const { calls, count } = server("approver", {
+      [READ]: [detail({}), detail({ content_hash: "v1:new", revision: 2 })],
+      "GET /api/proposal-lines/": [() => page([RICE_LINE, OIL_LINE]), () => page([RICE_LINE, OIL_LINE].map((line) => ({ ...line, proposal_revision: 2 })))],
+      "GET /api/risk-checks/": [() => page(CHECKS), () => page(CHECKS.map((check) => ({ ...check, revision: 2 })))],
+      [APPROVE]: [() => apiError(409, code, "The risk checks have a new result."), detail(decided)],
+    });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.approve") }));
+    await u.type(reason(), "Fine");
+    await u.click(within(dialog()).getByRole("button", { name: text("proposal.approve") }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveFocus();
+    expect(alert).toHaveTextContent(shown);
+    expect(alert).toHaveTextContent(`Error code: ${code}`);
+    expect(count(READ)).toBe(1);
+    await u.click(button("proposal.reload"));
+    await waitFor(() => {
+      expect(button("proposal.approve")).not.toHaveAttribute("aria-disabled");
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await u.click(button("proposal.approve"));
+    expect(reason()).toHaveValue("Fine");
+    await u.click(within(dialog()).getByRole("button", { name: text("proposal.approve") }));
+    await waitFor(() => {
+      expect(bodies(calls, APPROVE).at(-1)).toEqual({ reason: "Fine", content_hash: "v1:new", revision: 2 });
+    });
+  });
+
+  test("decided by a colleague in the meantime: the API's words, and the page shows the new state", async () => {
+    server("approver", { [READ]: [detail({}), detail(decided)], [APPROVE]: () => apiError(409, "proposal_not_waiting", "This proposal no longer waits for a decision.") });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.approve") }));
+    await u.type(reason(), "Fine");
+    await u.click(within(dialog()).getByRole("button", { name: text("proposal.approve") }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("This proposal no longer waits for a decision.");
+    expect(await screen.findByText(text("proposal.approved_body"))).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Error code: proposal_not_waiting");
+  });
+});
+
+describe("states", () => {
+  const NOT_WAITING = { approve_refusal: "proposal_not_waiting", reject_refusal: "proposal_not_waiting" } as const;
+  const approval = { id: 1, approved_by: APPROVER, approved_at: "2026-12-28T14:02:00Z", reason: "Needed", content_hash: "v1:abc", voided_at: null, voided_by: null };
+  const rejection = { rejected_by: APPROVER, rejected_at: "2026-12-28T14:02:00Z", reason: "Too much", content_hash: "v1:abc" };
+
+  test.each<[string, Partial<ProposalDetail>, Key, string[]]>([
+    ["rejected", { ...NOT_WAITING, state: "rejected", rejection }, "proposal.state.rejected", ["Rejected by", APPROVER.email, "Too much"]],
+    ["ordered", { ...NOT_WAITING, state: "ordered", approval }, "proposal.state.ordered", ["Approved by", APPROVER.email, "Needed"]],
+    ["expired", { ...NOT_WAITING, state: "expired" }, "proposal.state.expired", ["It expired on Jan 4, 2027 without a decision"]],
+    ["overdue, before the job ran", { approve_refusal: "proposal_expired", reject_refusal: "proposal_expired" }, "proposal.state.expired", ["It expired on Jan 4, 2027 without a decision"]],
+    ["replaced", { ...NOT_WAITING, state: "cancelled", replaced_by_run: 6, state_changed_at: "2026-12-29T14:00:00Z" }, "proposal.state.cancelled", ["newer proposals were generated on Dec 29, 2026"]],
+    ["edited after its approval", { approval: { ...approval, voided_at: "2026-12-28T15:00:00Z", voided_by: APPROVER } }, "proposal.state.proposed", ["An earlier approval no longer counts", `${APPROVER.email} approved this proposal on Dec 28, 2026`]],
+  ])("%s", async (_name, change, pill, shown) => {
+    server("approver", { [READ]: detail(change) });
+    await open("/proposals/1042");
+    const region = await card();
+    expect(screen.getByText(text(pill), { selector: ".badge" })).toBeInTheDocument();
+    shown.forEach((part) => {
+      expect(document.getElementById("main")).toHaveTextContent(part);
+    });
+    expect(within(region).queryAllByRole("button")).toHaveLength(change.approve_refusal === undefined ? 2 : 0);
+    // A void approval is not the decision of the order.
+    expect(within(region).queryByText("Approved by") !== null).toBe(change.state === "ordered");
+  });
+
+  test("cancelled, but not by newer proposals: it does not say so", async () => {
+    server("approver", { [READ]: detail({ ...NOT_WAITING, state: "cancelled", state_changed_at: "2026-12-29T14:00:00Z" }) });
+    await open("/proposals/1042");
+    await card();
+    expect(document.getElementById("main")).not.toHaveTextContent("newer proposals");
+  });
+
+  test("without the emails, nobody is named", async () => {
+    const hidden = { id: 7, email: null };
+    server("viewer", { [READ]: detail({ ...NOT_WAITING, created_by: { id: 8, email: null }, state: "rejected", rejection: { ...rejection, rejected_by: hidden }, approval: { ...approval, approved_by: hidden, voided_by: hidden, voided_at: "2026-12-28T14:01:00Z" } }) });
+    await open("/proposals/1042");
+    const region = await card();
+    expect(region).toHaveTextContent("Too much");
+    expect(region).not.toHaveTextContent("Rejected by");
+    expect(document.getElementById("main")).not.toHaveTextContent(/null|undefined|@/);
+  });
+});
