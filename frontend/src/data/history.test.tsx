@@ -188,6 +188,35 @@ describe("stock", () => {
     expect((await rowOf("Dec 4, 2026")).getByText("Ongoing")).toBeInTheDocument();
   });
 
+  test.each<[string, string, Language]>([
+    ["overview", "/api/stock-overview/", "en"],
+    ["counts", "/api/stock-records/", "en"],
+    ["adjustments", "/api/stock-adjustments/", "es"],
+    ["stockouts", "/api/stockout-periods/", "es"],
+  ])("the %s tab can be searched by item, and another tab starts without the search", async (tab, path, language) => {
+    const { calls } = api();
+    const u = await open(`/stock?tab=${tab}`, language);
+    const box = await screen.findByRole("searchbox", { name: copy(language, "common.search") });
+    expect(box).toHaveAttribute("placeholder", copy(language, "items.search_placeholder"));
+    await u.type(box, "arroz");
+    await waitFor(() => {
+      expect(queryOf(calls.at(-1)?.path ?? "")).toMatchObject({ search: "arroz" });
+    });
+    expect(calls.at(-1)?.path).toContain(path);
+    expect(await screen.findByRole("button", { name: copy(language, "common.clear_filters") })).toBeInTheDocument();
+    await u.click(screen.getByRole("tab", { name: copy(language, tab === "counts" ? "stock.tab_stockouts" : "stock.tab_counts") }));
+    expect(await screen.findByRole("searchbox")).toHaveValue("");
+    expect(queryOf(calls.at(-1)?.path ?? "")).not.toHaveProperty("search");
+  });
+
+  test("a search without a match keeps the box, and is not the empty state", async () => {
+    api({ "GET /api/stock-records/": () => page([]) });
+    await open("/stock?tab=counts&q=zzz");
+    expect(await screen.findByText(copy("en", "common.no_results"))).toBeInTheDocument();
+    expect(screen.getByRole("searchbox")).toHaveValue("zzz");
+    expect(screen.queryByText(copy("en", "stock.empty_title"))).toBeNull();
+  });
+
   test("a second count on the same date goes under the date, and saving returns to the tab", async () => {
     const taken = "A stock count for this item, location and date already exists.";
     const { calls } = api({ "POST /api/stock-records/": [() => invalid({ non_field_errors: [{ message: taken, code: "unique" }] }), () => json(201, COUNT)] });

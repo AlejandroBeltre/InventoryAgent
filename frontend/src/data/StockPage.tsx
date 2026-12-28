@@ -60,7 +60,8 @@ export function StockPage(): React.JSX.Element {
   );
 }
 
-const EMPTY = { title: "stock.title", emptyTitle: "stock.empty_title", emptyBody: "stock.empty_body" } as const;
+/** The same on every tab. Changing tab clears the search, because each tab has its own address. */
+const COPY = { title: "stock.title", searchPlaceholder: "items.search_placeholder", emptyTitle: "stock.empty_title", emptyBody: "stock.empty_body" } as const;
 
 const OVERVIEW: ListDefinition<StockOverviewRow, OrderingOf<OverviewQuery>> = {
   path: "/stock",
@@ -98,7 +99,7 @@ function Overview(): React.JSX.Element {
     <ListScreen<StockOverviewRow, OrderingOf<OverviewQuery>>
       embedded
       definition={OVERVIEW}
-      copy={{ ...EMPTY, caption: "stock.tab_overview" }}
+      copy={{ ...COPY, caption: "stock.tab_overview" }}
       columns={columns}
       rowName={(row) => row.name}
       notice={<div className="notes"><p className="hint">{t("stock.overview_note")}</p></div>}
@@ -145,7 +146,7 @@ function Counts(): React.JSX.Element {
     <ListScreen<StockCount, OrderingOf<CountQuery>>
       embedded
       definition={COUNTS}
-      copy={{ ...EMPTY, caption: "stock.tab_counts", create: "stock.new_count" }}
+      copy={{ ...COPY, caption: "stock.tab_counts", create: "stock.new_count" }}
       columns={columns}
       rowName={(row) => `${row.item_name}, ${formatDate(row.as_of_date, language)}`}
     />
@@ -181,7 +182,7 @@ function Adjustments(): React.JSX.Element {
     <ListScreen<StockAdjustment, OrderingOf<AdjustmentQuery>>
       embedded
       definition={ADJUSTMENTS}
-      copy={{ ...EMPTY, caption: "stock.tab_adjustments", create: "stock.new_adjustment" }}
+      copy={{ ...COPY, caption: "stock.tab_adjustments", create: "stock.new_adjustment" }}
       columns={columns}
       rowName={(row) => `${row.item_name}, ${formatDate(row.date, language)}`}
     />
@@ -220,7 +221,7 @@ function Stockouts(): React.JSX.Element {
     <ListScreen<Stockout, OrderingOf<StockoutQuery>>
       embedded
       definition={STOCKOUTS}
-      copy={{ ...EMPTY, caption: "stock.tab_stockouts", create: "stock.new_stockout" }}
+      copy={{ ...COPY, caption: "stock.tab_stockouts", create: "stock.new_stockout" }}
       columns={columns}
       rowName={(row) => `${row.item_name}, ${formatDate(row.start_date, language)}`}
     />
