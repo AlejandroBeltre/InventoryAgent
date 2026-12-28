@@ -200,6 +200,7 @@ def test_user_locale_choices_match_the_configured_languages() -> None:
 TRANSLATED_SOURCES = [
     *sorted((BACKEND / "accounts").glob("*.py")),
     *sorted((BACKEND / "catalog").glob("*.py")),
+    *sorted((BACKEND / "policies").glob("*.py")),
     *sorted((BACKEND / "history").glob("*.py")),
     *sorted((BACKEND / "imports").glob("*.py")),
     *sorted((BACKEND / "forecasts").glob("*.py")),

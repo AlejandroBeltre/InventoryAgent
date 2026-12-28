@@ -78,6 +78,7 @@ class ForecastRun(TenantOwnedModel):
     data_cutoff = models.DateField()
     # The last sale of any item up to the cutoff. Null until a worker starts, and without any sale.
     last_sales_date = models.DateField(null=True)
+    # The tenant's. A category with its own review period uses that one (policies/).
     review_period_days = models.PositiveSmallIntegerField()
 
     total_items = models.PositiveIntegerField(null=True)  # null until a worker starts

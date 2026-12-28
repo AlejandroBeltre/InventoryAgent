@@ -726,6 +726,202 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: rate_limited.
+  /api/categories/:
+    get:
+      operationId: categories_list
+      description: 'Item categories. No delete: deactivate with PATCH {"is_active":
+        false}.'
+      parameters:
+      - in: query
+        name: is_active
+        schema:
+          type: boolean
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - id
+            - is_active
+            - name
+            - -id
+            - -is_active
+            - -name
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: name. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: name'
+      tags:
+      - categories
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedCategoryList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: categories_create
+      description: 'Item categories. No delete: deactivate with PATCH {"is_active":
+        false}.'
+      tags:
+      - categories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/categories/{id}/:
+    get:
+      operationId: categories_retrieve
+      description: 'Item categories. No delete: deactivate with PATCH {"is_active":
+        false}.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - categories
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      operationId: categories_update
+      description: 'Item categories. No delete: deactivate with PATCH {"is_active":
+        false}.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - categories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CategoryRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: categories_partial_update
+      description: 'Item categories. No delete: deactivate with PATCH {"is_active":
+        false}.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - categories
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedCategoryRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Category'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/forecast-runs/:
     get:
       operationId: forecast_runs_list
@@ -1498,6 +1694,12 @@ paths:
       description: 'Items. No delete: deactivate with PATCH {"is_active": false}.'
       parameters:
       - in: query
+        name: category
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
         name: is_active
         schema:
           type: boolean
@@ -1985,6 +2187,202 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
           description: account_locked.
+  /api/policy-settings/:
+    get:
+      operationId: policy_settings_list
+      description: Service level, monthly budget cap and review period, by organisation
+        and by category.
+      parameters:
+      - in: query
+        name: category
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - category_name
+            - id
+            - -category_name
+            - -id
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: search
+        schema:
+          type: string
+          maxLength: 100
+        description: 'Search terms (at most 5) over: category__name'
+      tags:
+      - policy-settings
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedPolicySettingsList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    post:
+      operationId: policy_settings_create
+      description: Service level, monthly budget cap and review period, by organisation
+        and by category.
+      tags:
+      - policy-settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicySettingsRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '201':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySettings'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+  /api/policy-settings/{id}/:
+    get:
+      operationId: policy_settings_retrieve
+      description: Service level, monthly budget cap and review period, by organisation
+        and by category.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - policy-settings
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySettings'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    put:
+      operationId: policy_settings_update
+      description: Service level, monthly budget cap and review period, by organisation
+        and by category.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - policy-settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PolicySettingsRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySettings'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      operationId: policy_settings_partial_update
+      description: Service level, monthly budget cap and review period, by organisation
+        and by category.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - policy-settings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PatchedPolicySettingsRequest'
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySettings'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/purchases/:
     get:
       operationId: purchases_list
@@ -3648,6 +4046,31 @@ components:
     BlankEnum:
       enum:
       - ''
+    Category:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        name:
+          type: string
+          maxLength: 200
+        is_active:
+          type: boolean
+      required:
+      - id
+      - name
+    CategoryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        is_active:
+          type: boolean
+      required:
+      - name
     CurrencyCodeEnum:
       enum:
       - DOP
@@ -3721,6 +4144,56 @@ components:
         * `no_membership` - no_membership
         * `membership_inactive` - membership_inactive
         * `tenant_inactive` - tenant_inactive
+    EffectiveBudgetCap:
+      type: object
+      properties:
+        value:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,12}(?:\.\d{0,2})?$
+          nullable: true
+          description: 'Null: no cap.'
+        source:
+          $ref: '#/components/schemas/PolicySourceEnum'
+      required:
+      - source
+      - value
+    EffectivePolicy:
+      type: object
+      description: The values that apply, and where each one comes from.
+      properties:
+        service_level:
+          $ref: '#/components/schemas/EffectiveServiceLevel'
+        monthly_budget_cap:
+          $ref: '#/components/schemas/EffectiveBudgetCap'
+        review_period_days:
+          $ref: '#/components/schemas/EffectiveReviewPeriod'
+      required:
+      - monthly_budget_cap
+      - review_period_days
+      - service_level
+    EffectiveReviewPeriod:
+      type: object
+      properties:
+        value:
+          type: integer
+        source:
+          $ref: '#/components/schemas/PolicySourceEnum'
+      required:
+      - source
+      - value
+    EffectiveServiceLevel:
+      type: object
+      properties:
+        value:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,1}(?:\.\d{0,3})?$
+        source:
+          $ref: '#/components/schemas/PolicySourceEnum'
+      required:
+      - source
+      - value
     EntityEnum:
       enum:
       - items
@@ -4460,6 +4933,14 @@ components:
         name:
           type: string
           maxLength: 200
+        category:
+          type: integer
+          minimum: 1
+          nullable: true
+        category_name:
+          type: string
+          readOnly: true
+          nullable: true
         stock_unit:
           $ref: '#/components/schemas/StockUnitEnum'
         net_content_quantity:
@@ -4478,6 +4959,7 @@ components:
         is_active:
           type: boolean
       required:
+      - category_name
       - id
       - name
       - net_content_label
@@ -4494,6 +4976,10 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        category:
+          type: integer
+          minimum: 1
+          nullable: true
         stock_unit:
           $ref: '#/components/schemas/StockUnitEnum'
         net_content_quantity:
@@ -4934,6 +5420,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Alert'
+    PaginatedCategoryList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/Category'
     PaginatedForecastList:
       type: object
       required:
@@ -5095,6 +5604,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Member'
+    PaginatedPolicySettingsList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/PolicySettings'
     PaginatedPurchaseList:
       type: object
       required:
@@ -5359,6 +5891,15 @@ components:
           maxLength: 512
       required:
       - email
+    PatchedCategoryRequest:
+      type: object
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 200
+        is_active:
+          type: boolean
     PatchedItemRequest:
       type: object
       properties:
@@ -5370,6 +5911,10 @@ components:
           type: string
           minLength: 1
           maxLength: 200
+        category:
+          type: integer
+          minimum: 1
+          nullable: true
         stock_unit:
           $ref: '#/components/schemas/StockUnitEnum'
         net_content_quantity:
@@ -5383,6 +5928,34 @@ components:
           nullable: true
         is_active:
           type: boolean
+    PatchedPolicySettingsRequest:
+      type: object
+      description: 'Null: not set here, so inherited. `effective` has the values that
+        apply.'
+      properties:
+        category:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: 'Null: the settings of the whole organisation, which always
+            exist.'
+        service_level:
+          type: string
+          format: decimal
+          pattern: ^\d{1,1}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'A fraction: "0.950" is 95%.'
+        monthly_budget_cap:
+          type: string
+          format: decimal
+          pattern: ^\d{1,12}(?:\.\d{1,2})?$
+          nullable: true
+          description: For one calendar month, in the currency of the organisation.
+        review_period_days:
+          type: integer
+          maximum: 365
+          minimum: 1
+          nullable: true
     PatchedPurchaseRequest:
       type: object
       properties:
@@ -5551,6 +6124,90 @@ components:
           maxLength: 200
         is_active:
           type: boolean
+    PolicySettings:
+      type: object
+      description: 'Null: not set here, so inherited. `effective` has the values that
+        apply.'
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        category:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: 'Null: the settings of the whole organisation, which always
+            exist.'
+        category_name:
+          type: string
+          readOnly: true
+          nullable: true
+        service_level:
+          type: string
+          format: decimal
+          pattern: ^\d{1,1}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'A fraction: "0.950" is 95%.'
+        monthly_budget_cap:
+          type: string
+          format: decimal
+          pattern: ^\d{1,12}(?:\.\d{1,2})?$
+          nullable: true
+          description: For one calendar month, in the currency of the organisation.
+        review_period_days:
+          type: integer
+          maximum: 365
+          minimum: 1
+          nullable: true
+        effective:
+          allOf:
+          - $ref: '#/components/schemas/EffectivePolicy'
+          readOnly: true
+      required:
+      - category
+      - category_name
+      - effective
+      - id
+    PolicySettingsRequest:
+      type: object
+      description: 'Null: not set here, so inherited. `effective` has the values that
+        apply.'
+      properties:
+        category:
+          type: integer
+          minimum: 1
+          nullable: true
+          description: 'Null: the settings of the whole organisation, which always
+            exist.'
+        service_level:
+          type: string
+          format: decimal
+          pattern: ^\d{1,1}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'A fraction: "0.950" is 95%.'
+        monthly_budget_cap:
+          type: string
+          format: decimal
+          pattern: ^\d{1,12}(?:\.\d{1,2})?$
+          nullable: true
+          description: For one calendar month, in the currency of the organisation.
+        review_period_days:
+          type: integer
+          maximum: 365
+          minimum: 1
+          nullable: true
+      required:
+      - category
+    PolicySourceEnum:
+      enum:
+      - category
+      - tenant
+      - default
+      type: string
+      description: |-
+        * `category` - category
+        * `tenant` - tenant
+        * `default` - default
     Purchase:
       type: object
       properties:

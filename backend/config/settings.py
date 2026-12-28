@@ -31,6 +31,7 @@ INSTALLED_APPS = [
     "accounts",
     "audit",
     "catalog",
+    "policies",
     "history",
     "imports",
     "alerts",
@@ -153,6 +154,8 @@ SPECTACULAR_SETTINGS = {
     ],
     "ENUM_NAME_OVERRIDES": {
         "ImportStatusEnum": "imports.models.Status",
+        "SourceEnum": "history.models.StockRecord.Source",
+        "PolicySourceEnum": "policies.serializers.SOURCES",
         "TierNeedCodeEnum": "engine.tiers.NeedCode",
     },
 }
@@ -203,8 +206,6 @@ if not 1 <= IMPORT_DETAILS_RETENTION_DAYS <= 3650:
     raise RuntimeError("IMPORT_DETAILS_RETENTION_DAYS must be between 1 and 3650")
 
 # ---- Forecast runs (S3-07). Every value is a proposed default, not a decision: see the PR. ---
-# The planning horizon is the lead time plus this, until it is a setting of the tenant (FR-D2).
-FORECAST_REVIEW_PERIOD_DAYS = 7
 FORECAST_RUN_MAX_MINUTES = 120  # a run that takes longer ends as failed (`timed_out`)
 # A run saves its progress every few seconds. Silence for this long means that its worker is gone.
 FORECAST_STALLED_MINUTES = 30

@@ -109,7 +109,8 @@ ALLOWED_ROW_LOCKS = {
     # part update already holds its own part row first, so the order is part, item, supplier.
     # S2-05: `lock_active_rows` takes the same locks for a bulk load, whole sets in pk order: all
     # supplier parts, then all items, then all suppliers. Race test: tests/test_import_races.py.
-    "catalog/services.py": 3,
+    # S4-06: putting an item in a category locks the category after the item, and nothing after it.
+    "catalog/services.py": 4,
     # S2-36: the tenant row, FOR NO KEY UPDATE, before an import job is created or queued. Nothing
     # else is locked before it. Race test: tests/test_import_races.py.
     "imports/services.py": 1,

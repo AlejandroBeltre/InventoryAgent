@@ -1,11 +1,11 @@
-"""Master data: locations, items, suppliers and supplier parts (FR-B1, FR-B5).
+"""Master data: locations, categories, items, suppliers and supplier parts (FR-B1, FR-B5).
 
 All models are tenant-owned. Money is single-currency in the MVP (multi-currency is
 phase 2), so there is deliberately no currency field. Every rule is enforced twice:
 validators (full_clean paths) and DB CheckConstraints (every other write path).
 
 Items, suppliers and supplier parts are soft-deletable by support only (tenants/soft_delete.py);
-locations are not, because every tenant needs its default one.
+locations and categories are not.
 """
 
 from __future__ import annotations
@@ -47,6 +47,29 @@ class Location(TenantOwnedModel):
         return self.code
 
 
+class Category(TenantOwnedModel):
+    """A group of items that can have its own policy settings (FR-D2, policies/).
+
+    Never deleted. An inactive category takes no new items; those it has keep its settings.
+    """
+
+    name = models.CharField(max_length=200)
+    is_active = models.BooleanField(default=True)
+
+    class Meta(TenantOwnedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "name"],
+                name="uniq_category_tenant_name",
+                violation_error_code="unique",
+                violation_error_message=_("A category with this name already exists."),
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class Item(SoftDeletableModel):
     """A stock-keeping unit.
 
@@ -57,6 +80,9 @@ class Item(SoftDeletableModel):
 
     sku = models.CharField(max_length=100)
     name = models.CharField(max_length=200)
+    category = models.ForeignKey(
+        Category, null=True, blank=True, on_delete=models.PROTECT, related_name="items"
+    )
     stock_unit = models.CharField(max_length=20, choices=choices_of(ALL_CODES))
     net_content_quantity = models.DecimalField(
         max_digits=NET_CONTENT_MAX_DIGITS,

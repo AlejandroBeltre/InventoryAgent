@@ -18,12 +18,13 @@ from accounts.models import Membership, MfaEnrolmentLink, User
 from accounts.roles import Role
 from alerts.models import Alert, Code
 from catalog import views as catalog_views
-from catalog.models import Item, Location, Supplier, SupplierPart
+from catalog.models import Category, Item, Location, Supplier, SupplierPart
 from django.utils import timezone
 from forecasts.models import Forecast, ForecastRun
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from imports import views as import_views
 from imports.models import ImportFile, ImportJob, ImportRowError
+from policies.models import PolicySettings
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -32,7 +33,7 @@ from core.schema_view import ApiSchemaView
 from tests.membership_helpers import member
 from tests.mfa_helpers import enable_mfa
 
-from .registry import Allowlist, Endpoint, Registry
+from .registry import Allowlist, Endpoint, Kind, Registry
 from .world import PASSWORD
 
 REGISTRY = Registry()
@@ -127,6 +128,11 @@ def _seed_item(tenant: Tenant) -> Item:
     return item
 
 
+def _seed_category(tenant: Tenant) -> Category:
+    category: Category = Category.objects.create(name=f"secret-category-{tenant.slug}-{_fresh()}")
+    return category
+
+
 def _seed_supplier(tenant: Tenant) -> Supplier:
     supplier: Supplier = Supplier.objects.create(name=f"secret-supplier-{tenant.slug}-{_fresh()}")
     return supplier
@@ -163,6 +169,15 @@ def _item_payload(_: Any) -> dict[str, Any]:
         "net_content_unit": "lb",
         "is_active": True,
     }
+
+
+def _item_payload_naming_victims_category(victim_item: Item) -> dict[str, Any]:
+    with tenant_context(victim_item.tenant):
+        return {**_item_payload(None), "category": _seed_category(victim_item.tenant).pk}
+
+
+def _item_payload_missing_category(_: Any) -> dict[str, Any]:
+    return {**_item_payload(None), "category": 10**9}
 
 
 def _supplier_payload(_: Any) -> dict[str, Any]:
@@ -213,6 +228,8 @@ REGISTRY.register(
         seed=_seed_item,
         marker=lambda o: o.name,
         payload=_item_payload,
+        foreign_fk_payload=_item_payload_naming_victims_category,
+        missing_fk_payload=_item_payload_missing_category,
         page_size_param="page_size",
         max_page_size=100,
     )
@@ -225,6 +242,8 @@ REGISTRY.register(
         seed=_seed_item,
         marker=lambda o: o.name,
         payload=_item_payload,
+        foreign_fk_payload=_item_payload_naming_victims_category,
+        missing_fk_payload=_item_payload_missing_category,
         deletable=False,
         not_deletable_reason=_NO_DELETE,
     )
@@ -556,6 +575,7 @@ REGISTRY.register(
             "no write method is routed (405). tests/test_history_api.py checks that a count of "
             "another tenant never reaches it."
         ),
+        no_foreign_keys_reason="Read only: no request body names the category of an item.",
         also_snapshot=(StockRecord,),
         page_size_param="page_size",
         max_page_size=100,
@@ -930,3 +950,74 @@ REGISTRY.register(
         max_page_size=100,
     )
 )
+
+
+# ---- S4-06: categories and policy settings -------------------------------------------------------
+
+
+def _category_payload(_: Any) -> dict[str, Any]:
+    return {"name": f"new category {_fresh()}", "is_active": True}
+
+
+def _seed_policy_settings(tenant: Tenant) -> PolicySettings:
+    row: PolicySettings = PolicySettings.objects.create(
+        category=_seed_category(tenant), service_level="0.900"
+    )
+    return row
+
+
+def _policy_body(category_id: int | None) -> dict[str, Any]:
+    return {
+        "category": category_id,
+        "service_level": f"0.{600 + uuid.uuid4().int % 300}",
+        "monthly_budget_cap": "1500.00",
+        "review_period_days": 14,
+    }
+
+
+def _policy_payload_own_new(own_row: PolicySettings) -> dict[str, Any]:
+    with tenant_context(own_row.tenant):
+        return _policy_body(_seed_category(own_row.tenant).pk)
+
+
+_KINDS: tuple[Kind, ...] = ("list", "detail")
+for _kind in _KINDS:
+    _is_list = _kind == "list"
+    _options: dict[str, Any] = (
+        {"page_size_param": "page_size", "max_page_size": 100}
+        if _is_list
+        else {
+            "deletable": False,
+            "not_deletable_reason": "No delete: deactivate a category, set a setting to null.",
+        }
+    )
+    REGISTRY.register(
+        Endpoint(
+            url_name=f"catalog:category-{_kind}",
+            kind=_kind,
+            model=Category,
+            seed=_seed_category,
+            marker=lambda o: o.name,
+            payload=_category_payload,
+            **_options,
+        )
+    )
+    REGISTRY.register(
+        Endpoint(
+            url_name=f"policies:policysettings-{_kind}",
+            kind=_kind,
+            model=PolicySettings,
+            seed=_seed_policy_settings,
+            # The row of the tenant itself has no category and is the same for every new tenant.
+            marker=lambda o: o.category.name if o.category else "",
+            payload=lambda o: _policy_body(o.category_id),
+            own_payload=(
+                _policy_payload_own_new if _is_list else lambda o: _policy_body(o.category_id)
+            ),
+            foreign_fk_payload=lambda o: _policy_body(o.category_id),
+            missing_fk_payload=lambda _: _policy_body(10**9),
+            also_snapshot=(Category,),
+            writer_roles=frozenset({Role.ADMIN}),
+            **_options,
+        )
+    )
