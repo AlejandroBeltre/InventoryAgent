@@ -4458,6 +4458,14 @@ components:
           type: string
           format: date
           readOnly: true
+        missing_sales:
+          allOf:
+          - $ref: '#/components/schemas/MissingSales'
+          nullable: true
+          readOnly: true
+          description: The latest complete weeks without a sale of any item, taken
+            as not imported. The forecasts cover them first. Null when there are none,
+            and until a worker starts.
         review_period_days:
           type: integer
           readOnly: true
@@ -4517,6 +4525,7 @@ components:
       - holiday_country
       - id
       - insufficient_items
+      - missing_sales
       - review_period_days
       - started_at
       - status
@@ -5355,6 +5364,26 @@ components:
       required:
       - challenge
       - code
+    MissingSales:
+      type: object
+      properties:
+        first_day:
+          type: string
+          format: date
+          description: 'A Monday: also where the forecasts start.'
+        last_day:
+          type: string
+          format: date
+          description: A Sunday.
+        weeks:
+          type: integer
+        message:
+          type: string
+      required:
+      - first_day
+      - last_day
+      - message
+      - weeks
     ModelChoiceEnum:
       enum:
       - TIER_DEFAULT

@@ -901,3 +901,6 @@ msgstr "Run the forecast again."
 
 msgid "Nothing. This is the highest tier."
 msgstr "Nothing. This is the highest tier."
+
+msgid "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
+msgstr "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
