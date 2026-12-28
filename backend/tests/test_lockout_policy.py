@@ -393,8 +393,8 @@ def test_a_proxy_that_appends_ports_keeps_the_per_network_lock(world: World, set
         ("AUTH_LOGIN_FAILURE_FLUSH_BATCH = 50", "AUTH_LOGIN_FAILURE_FLUSH_BATCH = -1"),
         ("AUTH_LOGIN_FAILURE_WINDOW_SECONDS = 15 * 60", "AUTH_LOGIN_FAILURE_WINDOW_SECONDS = 0"),
         (
-            '"refresh_ip": {"limit": 60, "window": 15 * 60}',
-            '"refresh_ip": {"limit": 60, "window": 0}',
+            '"refresh_ip": {"limit": 600, "window": 15 * 60}',
+            '"refresh_ip": {"limit": 600, "window": 0}',
         ),
     ],
 )

@@ -6,6 +6,7 @@ from . import views
 app_name = "catalog"
 
 router = SimpleRouter()
+router.register("categories", views.CategoryViewSet, basename="category")
 router.register("items", views.ItemViewSet, basename="item")
 router.register("suppliers", views.SupplierViewSet, basename="supplier")
 router.register("supplier-parts", views.SupplierPartViewSet, basename="supplierpart")

@@ -784,6 +784,18 @@ msgstr "The forecast of this item failed with an error."
 msgid "A forecast run is already in progress. Wait until it ends."
 msgstr "A forecast run is already in progress. Wait until it ends."
 
+msgid "A category with this name already exists."
+msgstr "A category with this name already exists."
+
+msgid "This category is inactive: items cannot be added to it."
+msgstr "This category is inactive: items cannot be added to it."
+
+msgid "This category already has settings."
+msgstr "This category already has settings."
+
+msgid "The organisation already has settings."
+msgstr "The organisation already has settings."
+
 # S4-10: onboarding tier report
 msgid "Manual"
 msgstr "Manual"

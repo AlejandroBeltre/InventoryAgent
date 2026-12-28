@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 from datetime import timedelta
 from typing import Any
 
@@ -391,6 +392,33 @@ def test_refresh_rotates_and_returns_a_new_pair(world: World) -> None:
     assert (
         len({r.family_id for r in RefreshTokenRecord.objects.all()}) == 1
     )  # one login, one family
+
+
+def test_refresh_limit_leaves_room_for_an_office_and_then_says_when_to_retry(
+    world: World, settings: Any, clock: Clock
+) -> None:
+    """S2-42: 30 people behind one address, three tabs each: every tab renews its access token
+    when it expires, and each person also reloads ten times in the window."""
+    window = settings.AUTH_THROTTLES["refresh_ip"]["window"]
+    renewals_per_tab = math.ceil(window / settings.JWT_ACCESS_SECONDS)
+    normal_use = 30 * (3 * renewals_per_tab + 10)
+    limit = settings.AUTH_THROTTLES["refresh_ip"]["limit"]
+    assert normal_use <= limit
+
+    cookie = refresh_cookie(refresh(refresh_cookie(login(BUYER_A))))  # one refresh used
+    row = AuthThrottle.objects.get(scope="refresh_ip")
+    AuthThrottle.objects.filter(pk=row.pk).update(count=limit - 1)
+    last = refresh(cookie)
+    assert last.status_code == 200
+    clock.advance(60)
+    blocked = refresh(refresh_cookie(last))
+    assert blocked.status_code == 429 and blocked.json()["code"] == "rate_limited"
+    assert blocked.json()["retry_after"] == window - 60
+    assert blocked["Retry-After"] == str(window - 60)
+    other = refresh("garbage", REMOTE_ADDR="10.0.0.2")
+    assert other.json()["code"] == "token_invalid"  # another network is not held back
+    clock.advance(window - 59)
+    assert refresh(refresh_cookie(last)).status_code == 200  # the refusal kept the session
 
 
 def test_refresh_needs_the_custom_header(world: World) -> None:

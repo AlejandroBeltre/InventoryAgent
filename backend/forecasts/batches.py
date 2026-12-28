@@ -51,9 +51,8 @@ class _Task:
 class BatchForecaster:
     """Make one per run, inside the tenant's context: the models stay the same for all its items."""
 
-    def __init__(self, *, cutoff: date, review_period_days: int, label: str) -> None:
+    def __init__(self, *, cutoff: date, label: str) -> None:
         self._cutoff = cutoff
-        self._review_period_days = review_period_days
         self._label = label  # for the log
         self._models: dict[str, Forecaster] = {}
         switched_on = switched_on_models(get_current_tenant())
@@ -63,12 +62,17 @@ class BatchForecaster:
             if chosen_by_backtest(tier)
         }
 
-    def outcomes(self, records: Sequence[ItemRecords]) -> list[ForecastOutcome | UntieredFailure]:
-        """One per item, in order. Whatever an item's data or model raises becomes FAILED."""
+    def outcomes(
+        self, records: Sequence[ItemRecords], review_periods: Sequence[int]
+    ) -> list[ForecastOutcome | UntieredFailure]:
+        """One per item, in order. Whatever an item's data or model raises becomes FAILED.
+
+        `review_periods` has the days between two orders of each item, in the same order.
+        """
         found: dict[int, ForecastOutcome | UntieredFailure] = {}
         tasks: list[_Task] = []
-        for index, item in enumerate(records):
-            prepared = self._prepare(index, item)
+        for index, (item, days) in enumerate(zip(records, review_periods, strict=True)):
+            prepared = self._prepare(index, item, days)
             if isinstance(prepared, _Task):
                 tasks.append(prepared)
             else:
@@ -95,12 +99,14 @@ class BatchForecaster:
             self._models[name] = create_forecaster(get_current_tenant(), name)
         return self._models[name]
 
-    def _prepare(self, index: int, item: ItemRecords) -> _Task | ForecastOutcome | UntieredFailure:
+    def _prepare(
+        self, index: int, item: ItemRecords, review_period_days: int
+    ) -> _Task | ForecastOutcome | UntieredFailure:
         history = item.history
         horizon = (
             None
             if item.lead_time_days is None
-            else PlanningHorizon(item.lead_time_days, self._review_period_days)
+            else PlanningHorizon(item.lead_time_days, review_period_days)
         )
         try:
             series = build_weekly_series(history, as_of=self._cutoff)
