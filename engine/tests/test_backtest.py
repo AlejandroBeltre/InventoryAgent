@@ -192,6 +192,30 @@ def test_only_the_requests_with_covariates_and_the_models_that_take_them_are_tes
     assert (second.models[-1].name, second.models[-1].covariates) == ("scripted", ("x",))
 
 
+def test_a_covariate_that_nobody_knows_ahead_repeats_its_last_value() -> None:
+    model = Scripted(always(1, 2, 3))
+    rate = Covariate("rate", tuple(map(float, range(6))), (5.0, 5.0), known_ahead=False)
+    request = ForecastRequest(series([1, 2] * 3), 2, covariates=(rate,))
+    backtest([request], [model], config=SMALL)
+    seen = [r.covariates[0] for r in model.asked if r.covariates]
+    assert [(c.past, c.future) for c in seen] == [((0, 1, 2), (2, 2)), ((0, 1, 2, 3), (3, 3))]
+
+
+def test_groups_of_covariates_are_added_one_after_the_other() -> None:
+    def signal(name: str, group: str) -> Covariate:
+        return Covariate(name, (0.0, 1.0) * 5, (0.0,), group=group)
+
+    both = ForecastRequest(
+        series([1, 2] * 5),
+        1,
+        covariates=(signal("a", "x"), signal("b", "x"), signal("c", "y")),
+    )
+    one_group = replace(both, covariates=(signal("c", "y"),))
+    first, second = backtest([both, one_group], [Scripted(always(1, 2, 3))], config=SMALL)
+    assert [m.covariates for m in first.models[1:]] == [(), ("a", "b"), ("a", "b", "c")]
+    assert [m.covariates for m in second.models[1:]] == [(), ("c",)]
+
+
 def test_a_covariate_is_judged_by_what_it_adds() -> None:
     demand = [20, 20, 20, 60] * 15
     promo = [float(value == 60) for value in demand]

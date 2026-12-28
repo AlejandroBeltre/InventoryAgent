@@ -55,6 +55,15 @@ WORKING = (RunStatus.QUEUED, RunStatus.RUNNING)
 COMPLETED = (RunStatus.SUCCEEDED, RunStatus.PARTIAL)  # every item of the run has its outcome
 
 
+class RateStatus(models.TextChoices):
+    """Whether a run had the exchange rate that its tenant chose. "" when it chose none, and until
+    the run starts."""
+
+    AVAILABLE = "available", "available"
+    # Recent rates were missing. The run went on without the exchange rate and raised an alert.
+    UNAVAILABLE = "unavailable", "unavailable"
+
+
 class RunError(models.TextChoices):
     """Why a run failed."""
 
@@ -78,6 +87,12 @@ class ForecastRun(TenantOwnedModel):
     # Whose public holidays the models could use: the country of the tenant when the run was
     # requested. "" when it had none, and then no forecast of the run uses holidays.
     holiday_country = models.CharField(max_length=2, blank=True)
+    # The same for the exchange rate against the euro, and whether it was there when the run
+    # started.
+    exchange_rate_currency = models.CharField(max_length=3, blank=True)
+    exchange_rate_status = models.CharField(
+        max_length=20, choices=RateStatus.choices, blank=True, default=""
+    )
 
     total_items = models.PositiveIntegerField(null=True)  # null until a worker starts
     forecast_items = models.PositiveIntegerField(default=0)
@@ -106,6 +121,11 @@ class ForecastRun(TenantOwnedModel):
                 condition=Q(status__in=WORKING, finished_at__isnull=True)
                 | (~Q(status__in=WORKING) & Q(finished_at__isnull=False)),
                 name="forecastrun_ended_has_time",
+            ),
+            models.CheckConstraint(
+                condition=Q(exchange_rate_status="")
+                | (Q(exchange_rate_status__in=RateStatus.values) & ~Q(exchange_rate_currency="")),
+                name="forecastrun_rate_status_valid",
             ),
             models.UniqueConstraint(
                 fields=["tenant"],

@@ -19,14 +19,15 @@ A request at an origin has the weekly series up to that week and nothing later. 
 
 * Records are used as they are now. A sale that was entered late is seen as if it had been on time,
   and a later stock count can have decided that an earlier week was a stockout.
-* Future covariate values are the recorded ones. That is fair for a calendar and too good for
-  anything that has to be forecast itself, such as an exchange rate.
+* A covariate that is known in advance, such as a holiday, has its real future values. Of any other,
+  such as an exchange rate, the model sees the last value before the origin, repeated.
 
 Covariates
 ----------
-A model that takes covariates is measured twice on a request that has some: first without them, then
-with them. `ModelBacktest.covariates` tells the two apart. So a covariate is judged by what it adds,
-on the same weeks. A model that takes none never gets any.
+A model that takes covariates is measured several times on a request that has some: without them,
+with the first group, with the first two groups and so on (`Covariate.group`, in the order of the
+request). `ModelBacktest.covariates` tells them apart. So a group is judged by what it adds to those
+before it, on the same weeks. A model that takes none never gets any.
 
 Measures
 --------
@@ -166,7 +167,7 @@ class BacktestResult:
     """The backtest of one series. `models` is empty unless the status is OK.
 
     The first of `models` is the baseline itself; the others are in the order they were given, each
-    one without covariates and then, if it was measured with them, with covariates.
+    one without covariates and then, if it was measured with them, with more and more groups.
     """
 
     key: SeriesKey
@@ -209,7 +210,14 @@ def _request_at(request: ForecastRequest, cut: int) -> ForecastRequest:
         request.series, weeks=weeks, as_of=weeks[-1].week_start + timedelta(days=6), warnings=()
     )
     end = cut + request.horizon_weeks
-    covariates = tuple(Covariate(c.name, c.past[:cut], c.past[cut:end]) for c in request.covariates)
+    covariates = tuple(
+        replace(
+            c,
+            past=c.past[:cut],
+            future=c.past[cut:end] if c.known_ahead else (c.past[cut - 1],) * request.horizon_weeks,
+        )
+        for c in request.covariates
+    )
     return replace(request, series=series, covariates=covariates)
 
 
@@ -256,9 +264,18 @@ class _Plan:
     cuts: tuple[int, ...]
     scale: Decimal | None
 
-    def asked(self, *, covariates: bool) -> list[ForecastRequest]:
-        requests = [_request_at(self.request, cut) for cut in self.cuts]
-        return requests if covariates else [replace(r, covariates=()) for r in requests]
+    def covariate_sets(self) -> list[tuple[Covariate, ...]]:
+        """The first group, the first two groups, and so on."""
+        offered = self.request.covariates
+        groups = list(dict.fromkeys(c.group for c in offered))
+        return [
+            tuple(c for c in offered if c.group in groups[: count + 1])
+            for count in range(len(groups))
+        ]
+
+    def asked(self, covariates: tuple[Covariate, ...] = ()) -> list[ForecastRequest]:
+        request = replace(self.request, covariates=covariates)
+        return [_request_at(request, cut) for cut in self.cuts]
 
     def measure(self, results: Sequence[ForecastResult], origins: Sequence[int]) -> Accuracy | None:
         """The accuracy over some of the origins, given by their position in `cuts`."""
@@ -304,23 +321,30 @@ class _Plan:
         )
 
 
+_Answers = tuple[ForecastResult, ...]  # one per origin
+
+
 def _by_series(
-    model: Forecaster, plans: Sequence[_Plan], *, covariates: bool
-) -> list[tuple[ForecastResult, ...]]:
+    model: Forecaster, plans: Sequence[_Plan], covariates: Sequence[tuple[Covariate, ...]] = ()
+) -> list[_Answers]:
     """One call for all series and origins, because some models are much faster in a batch."""
-    results = iter(model.forecast([r for p in plans for r in p.asked(covariates=covariates)]))
+    given = covariates or [()] * len(plans)
+    asked = [r for plan, some in zip(plans, given, strict=True) for r in plan.asked(some)]
+    results = iter(model.forecast(asked))
     return [tuple(next(results) for _ in plan.cuts) for plan in plans]
 
 
 def _with_covariates(
     model: Forecaster, plans: Sequence[_Plan]
-) -> dict[int, tuple[ForecastResult, ...]]:
-    """The answers for the plans that have covariates, by their place among all."""
-    offered = [at for at, plan in enumerate(plans) if plan.request.covariates]
-    if not offered:
-        return {}
-    answers = _by_series(model, [plans[at] for at in offered], covariates=True)
-    return dict(zip(offered, answers, strict=True))
+) -> list[list[tuple[_Answers, tuple[str, ...]]]]:
+    """Per plan, the answers with each of its sets of covariates, and the names in the set."""
+    sets = [(at, some) for at, plan in enumerate(plans) for some in plan.covariate_sets()]
+    found: list[list[tuple[_Answers, tuple[str, ...]]]] = [[] for _ in plans]
+    if sets and model.supports_covariates:
+        answers = _by_series(model, [plans[at] for at, _ in sets], [some for _, some in sets])
+        for (at, some), answer in zip(sets, answers, strict=True):
+            found[at].append((answer, tuple(c.name for c in some)))
+    return found
 
 
 def backtest(
@@ -332,7 +356,7 @@ def backtest(
     """One result per request, in order. Each request is the forecast that would be made today.
 
     The naive baseline always runs and is not given in `models`. A model that takes covariates is
-    measured without and with those of the request.
+    measured without those of the request and then with more and more of their groups.
     """
     baseline = registry.create(BASELINE_MODEL)
     seen = [(baseline.name, dict(baseline.parameters))]
@@ -365,19 +389,15 @@ def backtest(
         )
     if plans:
         ready = list(plans.values())
-        yardstick = _by_series(baseline, ready, covariates=False)
-        plain = [_by_series(model, ready, covariates=False) for model in models]
-        with_covariates = [
-            _with_covariates(model, ready) if model.supports_covariates else {} for model in models
-        ]
+        yardstick = _by_series(baseline, ready)
+        plain = [_by_series(model, ready) for model in models]
+        with_covariates = [_with_covariates(model, ready) for model in models]
         for at, (index, plan) in enumerate(plans.items()):
             request, base = plan.request, yardstick[at]
-            names = tuple(c.name for c in request.covariates)
             judged = [plan.judge(base, base)]
             for without, given in zip(plain, with_covariates, strict=True):
                 judged.append(plan.judge(without[at], base))
-                if at in given:
-                    judged.append(plan.judge(given[at], base, *names))
+                judged += [plan.judge(answers, base, *names) for answers, names in given[at]]
             weeks = request.series.weeks
             results[index] = BacktestResult(
                 key=request.series.key,

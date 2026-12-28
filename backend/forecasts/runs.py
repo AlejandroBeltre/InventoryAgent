@@ -8,6 +8,8 @@
   with a message. An exception on one item fails that item only (`batches.py`).
 * An exception outside the items (the database, a missing location) fails the run. The rows it had
   saved stay, because each is complete by itself; the counts of the run say how many there are.
+* The exchange rate is a part that can be missing: `exchange_rate_status` says so and an alert is
+  raised, but the run goes on without it.
 * `failed` and `partial` raise an alert in the same transaction.
 * Every change of status is conditional on the status before it, so a task that Celery delivers
   twice, or that wakes up after its run was given up, changes nothing.
@@ -29,6 +31,7 @@ from django.conf import settings
 from django.contrib.auth.base_user import AbstractBaseUser
 from django.db import transaction
 from django.utils import timezone
+from exchange_rates.services import RatesNotCurrent, rates_until
 from history.services import DefaultLocationMissing, get_default_location
 from policies.services import Policies, Source, load_policies
 from tenants.context import get_current_tenant
@@ -36,9 +39,9 @@ from tenants.models import Tenant
 
 from engine.forecasting import ForecastStatus
 
-from .batches import BatchForecaster, log_failure
+from .batches import BatchForecaster, ExchangeRates, log_failure
 from .histories import read_records
-from .models import COMPLETED, WORKING, ForecastRun, RunError, RunStatus
+from .models import COMPLETED, WORKING, ForecastRun, RateStatus, RunError, RunStatus
 from .services import save_forecasts
 
 logger = logging.getLogger(__name__)
@@ -88,6 +91,7 @@ def create_run(user: Any) -> ForecastRun:
             data_cutoff=now.date() - timedelta(days=1),
             review_period_days=load_policies().for_category(None).review_period_days.value,
             holiday_country=tenant.country_code or "",
+            exchange_rate_currency=tenant.exchange_rate_currency or "",
             created_by=user,
             created_at=now,
             heartbeat_at=now,
@@ -139,7 +143,10 @@ def _forecast_all(run: ForecastRun) -> None:
     if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, total_items=items.count()):
         raise RunGone
     forecaster = BatchForecaster(
-        cutoff=run.data_cutoff, holiday_country=run.holiday_country, label=_label(run)
+        cutoff=run.data_cutoff,
+        holiday_country=run.holiday_country,
+        exchange_rate=_exchange_rate(run),
+        label=_label(run),
     )
     counts = dict.fromkeys(ForecastStatus, 0)
     policies = load_policies()  # once, so that one run follows one set of settings
@@ -168,6 +175,28 @@ def _forecast_all(run: ForecastRun) -> None:
         fail(run, RunError.NO_FORECASTS)
     else:
         _finish(run, counts)
+
+
+def _exchange_rate(run: ForecastRun) -> ExchangeRates | None:
+    """The rates that the models may use. Without recent ones the run says so and goes on: the rate
+    only helps a forecast, and every item is tested without it too."""
+    currency = run.exchange_rate_currency
+    if not currency:
+        return None
+    try:
+        rates = ExchangeRates(currency, rates_until(currency, run.data_cutoff))
+    except RatesNotCurrent:
+        with transaction.atomic():
+            _set_rate_status(run, RateStatus.UNAVAILABLE)
+            raise_alert(Code.FORECAST_RUN_WITHOUT_RATES, run=run.pk, currency=currency)
+        return None
+    _set_rate_status(run, RateStatus.AVAILABLE)
+    return rates
+
+
+def _set_rate_status(run: ForecastRun, status: RateStatus) -> None:
+    if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, exchange_rate_status=status):
+        raise RunGone
 
 
 def _count_fields(counts: dict[ForecastStatus, int]) -> dict[str, int]:

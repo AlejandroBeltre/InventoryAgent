@@ -15,9 +15,10 @@ Rules of the comparison
 * Only a model that forecast every past date can win. One that missed some was measured on other
   weeks, so its loss cannot be compared. The backtest keeps it, with what it missed.
 * On a tie the baseline wins, then the model that comes first in the backtest.
-* A model with covariates (holidays, for example) competes next to the same model without them. It
-  can only win if the one without them forecast every past date too and lost, so covariates are kept
-  only where they earned it. Items below the CALIBRATED tier have no backtest and get none.
+* A model with covariates competes next to the same model without them, and with exchange rates on
+  top of holidays next to the one with holidays only. It can only win if those with fewer covariates
+  forecast every past date too and lost, so covariates are kept only where they earned it. Items
+  below the CALIBRATED tier have no backtest and get none.
 * The loss is that of the past. It is the best guess about the next weeks, not a promise.
 
 The candidates
@@ -184,10 +185,12 @@ def choose_model(
         return ModelChoice(default_model(tier, series), ChoiceReason.BACKTEST_NOT_POSSIBLE)
 
     losses: dict[tuple[str, tuple[str, ...]], Decimal] = {}
-    for model in backtest.models:
+    incomplete = set()
+    for model in backtest.models:  # one with fewer covariates comes before one with more
         if model.status is not BacktestStatus.OK or model.accuracy is None:
+            incomplete.add(model.name)
             continue
-        if model.covariates and (model.name, ()) not in losses:
+        if model.covariates and model.name in incomplete:
             continue  # nothing shows what the covariates add
         losses[model.name, model.covariates] = model.accuracy.pinball
     # min() keeps the first of equals, and the baseline is always the first model of a backtest.

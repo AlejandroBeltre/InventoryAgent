@@ -2,9 +2,9 @@
 
     records -> weekly series -> tier -> (tier 2 and 3: backtest) -> model -> forecast
 
-The backtest also tries the models that take covariates with the holidays of the tenant's country,
-and the forecast uses them only if they won (FR-C4). Without a country there are none; the run
-records which it was. `engine.selection` chooses the model.
+The backtest also tries the models that take covariates with the holidays of the tenant's country
+and the exchange rate that it chose, and the forecast uses them only if they won (FR-C4). A tenant
+can have neither; the run records which it had. `engine.selection` chooses the model.
 
 This module calls the engine for many items at once, because some models are much faster that way,
 and keeps the items apart when something raises: the call is then repeated for one item at a time,
@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import logging
 import traceback
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
 
@@ -28,6 +28,7 @@ from tenants.forecasters import create_forecaster, switched_on_models
 from engine.backtest import BacktestResult, backtest
 from engine.calendar_covariates import calendar_covariates
 from engine.forecasting import Covariate, Forecaster, ForecastRequest, ForecastResult
+from engine.rate_covariates import rate_covariate
 from engine.selection import (
     ModelChoice,
     backtest_config,
@@ -53,12 +54,23 @@ class _Task:
     request: ForecastRequest
 
 
+@dataclass(frozen=True)
+class ExchangeRates:
+    """How much of `currency` one euro bought, per day up to the cutoff of the run."""
+
+    currency: str
+    rates: Mapping[date, float]
+
+
 class BatchForecaster:
     """Make one per run, inside the tenant's context: the models stay the same for all its items."""
 
-    def __init__(self, *, cutoff: date, holiday_country: str, label: str) -> None:
+    def __init__(
+        self, *, cutoff: date, holiday_country: str, exchange_rate: ExchangeRates | None, label: str
+    ) -> None:
         self._cutoff = cutoff
         self._holiday_country = holiday_country  # "" for none
+        self._exchange_rate = exchange_rate
         self._label = label  # for the log
         self._models: dict[str, Forecaster] = {}
         switched_on = switched_on_models(get_current_tenant())
@@ -133,9 +145,16 @@ class BatchForecaster:
         self, gate: TierResult, series: WeeklySeries, horizon_weeks: int
     ) -> tuple[Covariate, ...]:
         """What the backtest may try. None without one: covariates have to win it."""
-        if not self._holiday_country or not chosen_by_backtest(gate.tier):
+        if not chosen_by_backtest(gate.tier):
             return ()
-        return calendar_covariates(self._holiday_country, series, horizon_weeks)
+        found: tuple[Covariate, ...] = ()
+        if self._holiday_country:
+            found += calendar_covariates(self._holiday_country, series, horizon_weeks)
+        if self._exchange_rate is not None:
+            name = f"exchange_rate_{self._exchange_rate.currency.lower()}"
+            rate = rate_covariate(name, self._exchange_rate.rates, series, horizon_weeks)
+            found += () if rate is None else (rate,)  # None: the sales are older than the rates
+        return found
 
     def _backtests(
         self,

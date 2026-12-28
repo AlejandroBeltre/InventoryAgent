@@ -64,11 +64,16 @@ class ForecastStatus(StrEnum):
 
 @dataclass(frozen=True)
 class Covariate:
-    """A known outside signal: one value per week of history, then one per week forecast."""
+    """An outside signal: one value per week of history, then one per week forecast."""
 
     name: str
     past: tuple[float, ...]
     future: tuple[float, ...]
+    # Covariates of one group are tried and kept together (engine.backtest).
+    group: str = ""
+    # False for a signal that nobody knows in advance, such as a price: `future` is then a guess,
+    # and a backtest may not use the values that came later.
+    known_ahead: bool = True
 
     def __post_init__(self) -> None:
         if not all(math.isfinite(value) for value in (*self.past, *self.future)):
