@@ -24,6 +24,8 @@ from .models import (
     BUDGET_MAX,
     BUDGET_MAX_DIGITS,
     BUDGET_MIN,
+    PROPOSAL_EXPIRY_MAX,
+    PROPOSAL_EXPIRY_MIN,
     REVIEW_PERIOD_MAX,
     REVIEW_PERIOD_MIN,
     RISK_LIMIT_PAIRS,
@@ -66,12 +68,18 @@ class EffectiveReviewPeriodSerializer(serializers.Serializer):  # type: ignore[t
     source: Any = _source()
 
 
+class EffectiveProposalExpirySerializer(serializers.Serializer):  # type: ignore[type-arg]
+    value = serializers.IntegerField()
+    source: Any = _source()
+
+
 class EffectivePolicySerializer(serializers.Serializer):  # type: ignore[type-arg]
     """The values that apply, and where each one comes from."""
 
     service_level = EffectiveServiceLevelSerializer()
     monthly_budget_cap = EffectiveBudgetCapSerializer()
     review_period_days = EffectiveReviewPeriodSerializer()
+    proposal_expiry_days = EffectiveProposalExpirySerializer()
 
 
 class PolicySettingsSerializer(StrictFieldsSerializer):
@@ -104,6 +112,14 @@ class PolicySettingsSerializer(StrictFieldsSerializer):
     review_period_days = StrictIntegerField(
         min_value=REVIEW_PERIOD_MIN, max_value=REVIEW_PERIOD_MAX, required=False, allow_null=True
     )
+    proposal_expiry_days = StrictIntegerField(
+        min_value=PROPOSAL_EXPIRY_MIN,
+        max_value=PROPOSAL_EXPIRY_MAX,
+        required=False,
+        allow_null=True,
+        help_text="Days in which a new proposal can be approved. Always null for a category. "
+        "A change does not move the date of the proposals that exist.",
+    )
     effective = serializers.SerializerMethodField()
 
     class Meta:
@@ -115,6 +131,7 @@ class PolicySettingsSerializer(StrictFieldsSerializer):
             "service_level",
             "monthly_budget_cap",
             "review_period_days",
+            "proposal_expiry_days",
             "effective",
         ]
         read_only_fields = ["id"]
@@ -139,6 +156,19 @@ class PolicySettingsSerializer(StrictFieldsSerializer):
             )
             raise serializers.ValidationError(message, "unique")
         return value
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        category = attrs["category"] if self.instance is None else self.instance.category
+        if category is not None and attrs.get("proposal_expiry_days") is not None:
+            message = _("Only the whole organisation can have this setting.")
+            raise serializers.ValidationError(
+                {
+                    "proposal_expiry_days": [
+                        serializers.ErrorDetail(str(message), "organisation_only")
+                    ]
+                }
+            )
+        return attrs
 
 
 _RISK_HELP = {

@@ -2,33 +2,50 @@
 
 1. Other contents of a proposal in any state but `proposed`, in its row or in its lines. A change of
    the state changes nothing else. This is a list of what MAY change, so a new column is frozen
-   until a migration says otherwise.
+   until a migration says otherwise. Contents change only after an approval is void, so an old
+   approval cannot be used again for new contents within one transaction.
 2. A deleted line.
 3. Any change of an approval, except to mark it void once, and any change of an edit.
 4. A proposal that is approved or ordered without a valid approval, or has a valid approval in
    another state. Checked when the transaction ends, because two rows change one after the other.
 
 SQLite (local tests only) has no triggers at the end of a transaction, so it does not have the last
-one. It rebuilds the tables of proposals and risk checks here, which drops their triggers, so they
-are made again.
+one. It rebuilds the tables of proposals, lines and risk checks here, which drops their triggers, so
+they are made again.
 """
 
+from decimal import Decimal
 from importlib import import_module
 from typing import Any
 
+import catalog.quantities
+import django.core.validators
 import django.db.models.deletion
+from catalog.migrations._soft_delete import live_parent_triggers
 from django.conf import settings
 from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from forecasts.migrations._never_changes import never_changes_trigger
 
 states: Any = import_module("proposals.migrations.0003_states")
+expiry: Any = import_module("proposals.migrations.0005_expiry")
 
 PROPOSAL = "proposals_proposal"
 LINE = "proposals_proposalline"
 APPROVAL = "proposals_approval"
+LINE_PARENTS: Any = live_parent_triggers(
+    {
+        LINE: [
+            ("supplier_part_id", "catalog_supplierpart"),
+            ("item_id", "catalog_item"),
+            ("plan_id", "proposals_itemplan"),
+        ]
+    },
+    never_deleted=(LINE,),
+)
 
 FROZEN = "the contents of a proposal change only while it is proposed"
+NOT_VOID = "the contents of a proposal change only after its approval is void"
 APPROVAL_FROZEN = "an approval never changes, except to be marked void once"
 UNAPPROVED = "a proposal is approved or ordered exactly while it has a valid approval"
 
@@ -39,17 +56,22 @@ POSTGRES = [
         may_change text[] := CASE
             WHEN NEW.state <> OLD.state
                 THEN ARRAY['state', 'approved_at', 'state_changed_at', 'replaced_by_id']
-            WHEN OLD.state = 'proposed' THEN ARRAY['supplier_id', 'revision']
+            WHEN OLD.state = 'proposed' THEN ARRAY['supplier_id', 'supplier_name', 'revision']
             ELSE ARRAY[]::text[]
         END;
     BEGIN
         IF to_jsonb(NEW) - may_change IS DISTINCT FROM to_jsonb(OLD) - may_change THEN
             RAISE EXCEPTION '{FROZEN}' USING ERRCODE = 'restrict_violation';
         END IF;
+        IF NEW.state = OLD.state AND NEW IS DISTINCT FROM OLD AND EXISTS (
+            SELECT 1 FROM {APPROVAL} WHERE proposal_id = NEW.id AND voided_at IS NULL
+        ) THEN
+            RAISE EXCEPTION '{NOT_VOID}' USING ERRCODE = 'restrict_violation';
+        END IF;
         RETURN NEW;
     END;
     $$
-    """,
+    """,  # noqa: S608
     f"""
     CREATE TRIGGER {PROPOSAL}_frozen BEFORE UPDATE ON {PROPOSAL}
     FOR EACH ROW EXECUTE FUNCTION {PROPOSAL}_frozen()
@@ -58,7 +80,9 @@ POSTGRES = [
     f"""
     CREATE FUNCTION {LINE}_frozen() RETURNS trigger LANGUAGE plpgsql AS $$
     DECLARE
-        may_change text[] := ARRAY['supplier_part_id', 'quantity', 'unit_cost', 'removed_at'];
+        may_change text[] := ARRAY[
+            'supplier_part_id', 'pack_size', 'pack_unit', 'quantity', 'unit_cost', 'removed_at'
+        ];
         parent_state text;
     BEGIN
         IF TG_OP = 'DELETE' THEN
@@ -70,6 +94,11 @@ POSTGRES = [
             OR to_jsonb(NEW) - may_change IS DISTINCT FROM to_jsonb(OLD) - may_change
         )) THEN
             RAISE EXCEPTION '{FROZEN}' USING ERRCODE = 'restrict_violation';
+        END IF;
+        IF EXISTS (
+            SELECT 1 FROM {APPROVAL} WHERE proposal_id = NEW.proposal_id AND voided_at IS NULL
+        ) THEN
+            RAISE EXCEPTION '{NOT_VOID}' USING ERRCODE = 'restrict_violation';
         END IF;
         RETURN NEW;
     END;
@@ -141,6 +170,7 @@ POSTGRES_DROP = [
     ),
 ]
 
+# Without expires_at, which has a trigger of its own (0005).
 _ORDER = "tenant_id, run_id, created_by_id, created_at, currency_code"
 _PARENT = f"(SELECT state FROM {PROPOSAL} WHERE id = NEW.proposal_id)"  # noqa: S608
 
@@ -158,7 +188,7 @@ def _new_and_old(columns: str) -> tuple[str, str]:
 
 
 _NEW_ORDER, _OLD_ORDER = _new_and_old(_ORDER)
-_NEW_CONTENTS, _OLD_CONTENTS = _new_and_old("supplier_id, revision")
+_NEW_CONTENTS, _OLD_CONTENTS = _new_and_old("supplier_id, supplier_name, revision")
 SQLITE = [
     _sqlite("order", "UPDATE", PROPOSAL, f"WHEN ({_NEW_ORDER}) IS NOT ({_OLD_ORDER})", FROZEN),
     _sqlite(
@@ -179,7 +209,8 @@ SQLITE = [
     ),
     _sqlite(
         "plan",
-        "UPDATE OF id, tenant_id, proposal_id, plan_id, item_id, explanation",
+        "UPDATE OF id, tenant_id, proposal_id, plan_id, item_id, item_sku, item_name, stock_unit, "
+        "explanation",
         LINE,
         "",
         FROZEN,
@@ -205,6 +236,32 @@ SQLITE_DROP = [
 ]
 
 
+def copy_names(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """The names and units of orders made before this migration: those of the catalog today. The
+    unit and the pack are those of the plan, which the quantity was computed with."""
+    copies = {
+        f"{PROPOSAL}.supplier_name": "SELECT name FROM catalog_supplier WHERE id = supplier_id",
+        f"{LINE}.item_sku": "SELECT sku FROM catalog_item WHERE id = item_id",
+        f"{LINE}.item_name": "SELECT name FROM catalog_item WHERE id = item_id",
+    }
+    for target, source in copies.items():
+        table, column = target.split(".")
+        schema_editor.execute(f"UPDATE {table} SET {column} = ({source})")  # noqa: S608
+    postgres = schema_editor.connection.vendor == "postgresql"
+    for column in ("stock_unit", "pack_size", "pack_unit"):
+        value = f"inputs ->> '{column}'" if postgres else f"json_extract(inputs, '$.{column}')"
+        if column == "pack_size":
+            value = f"CAST({value} AS numeric(14, 3))"
+        schema_editor.execute(
+            f"UPDATE {LINE} SET {column} = "  # noqa: S608
+            f"(SELECT {value} FROM proposals_itemplan WHERE id = plan_id)"
+        )
+    if postgres:
+        # Run the foreign key checks of these updates now: a table cannot be altered before them.
+        schema_editor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+        schema_editor.execute("SET CONSTRAINTS ALL DEFERRED")
+
+
 def create_triggers(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
     for statement in POSTGRES if schema_editor.connection.vendor == "postgresql" else SQLITE:
         schema_editor.execute(statement)
@@ -214,6 +271,13 @@ def drop_triggers(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
     postgres = schema_editor.connection.vendor == "postgresql"
     for statement in POSTGRES_DROP if postgres else SQLITE_DROP:
         schema_editor.execute(statement)
+
+
+def refuse_to_lose_records(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """Going back drops the approvals and the edits, which are a permanent record."""
+    for name in ("Approval", "ProposalEdit"):
+        if apps.get_model("proposals", name)._base_manager.exists():
+            raise RuntimeError(f"Refusing to reverse: it would erase the records of {name}.")
 
 
 def rebuilt_on_sqlite(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -226,7 +290,9 @@ def rebuilt_on_sqlite(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> Non
         existing = {name for (name,) in cursor.fetchall()}
     for name, create in {
         f"{PROPOSAL}_live_supplier_id_insert": states.parents_on_sqlite,
+        f"{LINE}_live_item_id_insert": LINE_PARENTS.code,
         f"{states.TRIGGER}_insert": states.create_trigger,
+        f"{expiry.TRIGGER}_fixed": expiry.create_trigger,
         "proposals_riskcheck_no_change": never_changes_trigger("proposals_riskcheck").code,
     }.items():
         if name not in existing:
@@ -235,7 +301,7 @@ def rebuilt_on_sqlite(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> Non
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("proposals", "0004_risk_check"),
+        ("proposals", "0005_expiry"),
         ("tenants", "0006_exchange_rate"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -444,7 +510,141 @@ class Migration(migrations.Migration):
                 name="uniq_proposaledit_revision",
             ),
         ),
+        migrations.AddField(
+            model_name="proposal",
+            name="supplier_name",
+            field=models.CharField(max_length=200, default=""),
+            preserve_default=False,
+        ),
+        migrations.AddField(
+            model_name="proposalline",
+            name="item_sku",
+            field=models.CharField(max_length=100, default=""),
+            preserve_default=False,
+        ),
+        migrations.AddField(
+            model_name="proposalline",
+            name="item_name",
+            field=models.CharField(max_length=200, default=""),
+            preserve_default=False,
+        ),
+        migrations.AddField(
+            model_name="proposalline",
+            name="pack_size",
+            field=catalog.quantities.QuantityField(
+                decimal_places=3,
+                default=Decimal(1),
+                max_digits=14,
+                validators=[django.core.validators.MinValueValidator(Decimal("0.001"))],
+            ),
+            preserve_default=False,
+        ),
+        migrations.AddField(
+            model_name="proposalline",
+            name="pack_unit",
+            field=models.CharField(
+                choices=[
+                    ("bag", "bag"),
+                    ("sack", "sack"),
+                    ("box", "box"),
+                    ("bottle", "bottle"),
+                    ("can", "can"),
+                    ("pack", "pack"),
+                    ("bar", "bar"),
+                    ("jar", "jar"),
+                    ("pallet", "pallet"),
+                ],
+                default="",
+                max_length=20,
+            ),
+            preserve_default=False,
+        ),
+        migrations.AddField(
+            model_name="proposalline",
+            name="stock_unit",
+            field=models.CharField(
+                choices=[
+                    ("g", "g"),
+                    ("kg", "kg"),
+                    ("oz", "oz"),
+                    ("lb", "lb"),
+                    ("ml", "ml"),
+                    ("l", "l"),
+                    ("fl_oz", "fl_oz"),
+                    ("gal", "gal"),
+                    ("unit", "unit"),
+                    ("dozen", "dozen"),
+                    ("bag", "bag"),
+                    ("sack", "sack"),
+                    ("box", "box"),
+                    ("bottle", "bottle"),
+                    ("can", "can"),
+                    ("pack", "pack"),
+                    ("bar", "bar"),
+                    ("jar", "jar"),
+                    ("pallet", "pallet"),
+                ],
+                default="",
+                max_length=20,
+            ),
+            preserve_default=False,
+        ),
+        migrations.RunPython(copy_names, migrations.RunPython.noop),
+        migrations.AddConstraint(
+            model_name="proposal",
+            constraint=models.CheckConstraint(
+                condition=models.Q(("supplier_name", ""), _negated=True),
+                name="proposal_supplier_named",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="proposalline",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    ("pack_size__gt", 0), ("pack_size__lte", Decimal("99999999999.999"))
+                ),
+                name="proposalline_pack_size_positive",
+            ),
+        ),
+        migrations.AddConstraint(
+            model_name="proposalline",
+            constraint=models.CheckConstraint(
+                condition=models.Q(
+                    (
+                        "pack_unit__in",
+                        ("bag", "sack", "box", "bottle", "can", "pack", "bar", "jar", "pallet"),
+                    ),
+                    (
+                        "stock_unit__in",
+                        (
+                            "g",
+                            "kg",
+                            "oz",
+                            "lb",
+                            "ml",
+                            "l",
+                            "fl_oz",
+                            "gal",
+                            "unit",
+                            "dozen",
+                            "bag",
+                            "sack",
+                            "box",
+                            "bottle",
+                            "can",
+                            "pack",
+                            "bar",
+                            "jar",
+                            "pallet",
+                        ),
+                    ),
+                ),
+                name="proposalline_units_known",
+            ),
+        ),
         migrations.RunPython(rebuilt_on_sqlite, migrations.RunPython.noop),
         migrations.RunPython(create_triggers, drop_triggers),
         never_changes_trigger("proposals_proposaledit"),
+        # Last, so that it runs first on the way back.
+        migrations.RunPython(migrations.RunPython.noop, refuse_to_lose_records),
     ]

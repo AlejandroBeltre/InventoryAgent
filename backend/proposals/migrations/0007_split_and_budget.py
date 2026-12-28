@@ -5,12 +5,12 @@ from importlib import import_module
 from django.db import migrations, models
 
 # SQLite, for local tests only, rebuilds the table and drops its trigger.
-_rebuilt_on_sqlite = import_module("proposals.migrations.0005_approval").rebuilt_on_sqlite
+_rebuilt_on_sqlite = import_module("proposals.migrations.0006_approval").rebuilt_on_sqlite
 
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("proposals", "0005_approval"),
+        ("proposals", "0006_approval"),
         ("tenants", "0006_exchange_rate"),
     ]
 

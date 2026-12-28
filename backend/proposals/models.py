@@ -30,10 +30,12 @@ from typing import Any, TypeVar
 
 from catalog.models import Item, Supplier, SupplierPart
 from catalog.quantities import positive_quantity, positive_quantity_check
+from catalog.units import ALL_CODES, PACKAGING_CODES, choices_of
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 from forecasts.models import Forecast, ForecastRun
 from tenants.context import get_current_tenant
 from tenants.exceptions import TenantScopingError
@@ -257,6 +259,8 @@ class OrderRecord(TenantOwnedModel):
 class Proposal(OrderRecord):
     run = models.ForeignKey(ProposalRun, on_delete=models.PROTECT, related_name="proposals")
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="proposals")
+    # As it was when the order was made. Show and print this one, never the name in the catalog.
+    supplier_name = models.CharField(max_length=200)
     state = models.CharField(max_length=20, choices=State.choices, default=State.PROPOSED)
     # Null unless the proposal is approved or ordered. A voided or cancelled one has no date.
     approved_at = models.DateTimeField(null=True, editable=False)
@@ -271,6 +275,9 @@ class Proposal(OrderRecord):
     currency_code = models.CharField(  # noqa: DJ001
         max_length=3, choices=Currency.choices, null=True
     )
+    # From this moment nobody can approve it (FR-F6). Set once: a database trigger refuses a change,
+    # and an approval after it.
+    expires_at = models.DateTimeField(editable=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
@@ -289,12 +296,17 @@ class Proposal(OrderRecord):
                 | (~Q(state__in=WITH_APPROVAL) & Q(approved_at__isnull=True)),
                 name="proposal_approved_at_with_approval",
             ),
+            models.CheckConstraint(condition=~Q(supplier_name=""), name="proposal_supplier_named"),
         ]
         indexes = [models.Index(fields=["tenant", "state", "-id"], name="proposal_state_idx")]
         ordering = ["-id"]
 
     def __str__(self) -> str:
         return f"proposal {self.pk}"
+
+    def is_overdue(self) -> bool:
+        """Whether its time to be approved has passed, also when the job has not expired it yet."""
+        return self.expires_at <= timezone.now()
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         if self._state.adding and (self.state != State.PROPOSED or self.approved_at is not None):
@@ -309,6 +321,14 @@ class ProposalLine(OrderRecord):
     supplier_part = models.ForeignKey(
         SupplierPart, on_delete=models.PROTECT, related_name="proposal_lines"
     )
+    # What the item and the pack were when the line was written. The catalog may change them later,
+    # and the order must not change with it: show and print these.
+    item_sku = models.CharField(max_length=100)
+    item_name = models.CharField(max_length=200)
+    stock_unit = models.CharField(max_length=20, choices=choices_of(ALL_CODES))
+    pack_size = positive_quantity()
+    pack_unit = models.CharField(max_length=20, choices=choices_of(PACKAGING_CODES))
+
     quantity = positive_quantity()  # in stock units
     unit_cost = models.DecimalField(  # per stock unit
         max_digits=14, decimal_places=4, validators=[MinValueValidator(Decimal("0"))]
@@ -330,6 +350,14 @@ class ProposalLine(OrderRecord):
             ),
             models.CheckConstraint(
                 condition=Q(unit_cost__gte=0), name="proposalline_unit_cost_gte_0"
+            ),
+            models.CheckConstraint(
+                condition=positive_quantity_check("pack_size"),
+                name="proposalline_pack_size_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(stock_unit__in=ALL_CODES, pack_unit__in=PACKAGING_CODES),
+                name="proposalline_units_known",
             ),
         ]
         ordering = ["id"]

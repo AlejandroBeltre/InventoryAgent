@@ -1118,11 +1118,20 @@ def _seed_line(tenant: Tenant) -> ProposalLine:
     )
     line: ProposalLine = ProposalLine.objects.create(
         proposal=Proposal.objects.create(
-            run=run, supplier=part.supplier, created_by=run.created_by
+            run=run,
+            supplier=part.supplier,
+            supplier_name=part.supplier.name,
+            created_by=run.created_by,
+            expires_at=timezone.now() + timedelta(days=7),
         ),
         plan=plan,
         item=part.item,
         supplier_part=part,
+        item_sku=part.item.sku,
+        item_name=part.item.name,
+        stock_unit=part.item.stock_unit,
+        pack_size=part.pack_size,
+        pack_unit=part.pack_unit,
         quantity=4,
         unit_cost=part.unit_cost,
         explanation={"en": "x", "es": "x"},

@@ -24,6 +24,7 @@ from .models import RISK_LIMITS, PolicySettings, RiskSettings
 # Proposed defaults, not confirmed by the owner. There is no default budget cap: null is no cap.
 DEFAULT_SERVICE_LEVEL = Decimal("0.950")
 DEFAULT_REVIEW_PERIOD_DAYS = 7
+DEFAULT_PROPOSAL_EXPIRY_DAYS = 7
 _NOTHING_SET = PolicySettings()
 # How much the orders to one supplier may reach together in a few days: about the same value in each
 # currency. The other default limits are those of RiskThresholds.
@@ -53,6 +54,7 @@ class Policy:
     # tenant's cap covers all purchases of the tenant, those of capped categories included.
     monthly_budget_cap: Setting[Decimal | None]
     review_period_days: Setting[int]
+    proposal_expiry_days: Setting[int]  # never from the category
 
 
 class Policies:
@@ -70,6 +72,9 @@ class Policies:
             monthly_budget_cap=_first(own.monthly_budget_cap, tenant.monthly_budget_cap, None),
             review_period_days=_first(
                 own.review_period_days, tenant.review_period_days, DEFAULT_REVIEW_PERIOD_DAYS
+            ),
+            proposal_expiry_days=_first(
+                None, tenant.proposal_expiry_days, DEFAULT_PROPOSAL_EXPIRY_DAYS
             ),
         )
 

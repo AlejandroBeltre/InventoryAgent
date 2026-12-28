@@ -32,6 +32,8 @@ BUDGET_MAX_DIGITS = 14
 BUDGET_DECIMAL_PLACES = 2
 REVIEW_PERIOD_MIN = 1
 REVIEW_PERIOD_MAX = 365
+PROPOSAL_EXPIRY_MIN = 1
+PROPOSAL_EXPIRY_MAX = 90
 
 
 def _unset_or_between(field: str, low: Decimal | int, high: Decimal | int) -> Q:
@@ -62,6 +64,15 @@ class PolicySettings(TenantOwnedModel):
         null=True,
         validators=[MinValueValidator(REVIEW_PERIOD_MIN), MaxValueValidator(REVIEW_PERIOD_MAX)],
     )
+    # Days in which a new proposal can be approved (FR-F6). Only in the tenant's row: a proposal is
+    # for one supplier, so its items can be of several categories. A change is for later proposals.
+    proposal_expiry_days = models.PositiveSmallIntegerField(
+        null=True,
+        validators=[
+            MinValueValidator(PROPOSAL_EXPIRY_MIN),
+            MaxValueValidator(PROPOSAL_EXPIRY_MAX),
+        ],
+    )
 
     class Meta(TenantOwnedModel.Meta):
         constraints = [
@@ -89,6 +100,16 @@ class PolicySettings(TenantOwnedModel):
                     "review_period_days", REVIEW_PERIOD_MIN, REVIEW_PERIOD_MAX
                 ),
                 name="policysettings_review_period_range",
+            ),
+            models.CheckConstraint(
+                condition=_unset_or_between(
+                    "proposal_expiry_days", PROPOSAL_EXPIRY_MIN, PROPOSAL_EXPIRY_MAX
+                ),
+                name="policysettings_proposal_expiry_range",
+            ),
+            models.CheckConstraint(
+                condition=Q(proposal_expiry_days__isnull=True) | Q(category__isnull=True),
+                name="policysettings_proposal_expiry_tenant_only",
             ),
         ]
 

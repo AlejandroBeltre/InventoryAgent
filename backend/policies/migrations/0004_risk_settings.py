@@ -19,7 +19,7 @@ def backfill(apps: Any, schema_editor: Any) -> None:
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("policies", "0002_backfill_tenant_settings"),
+        ("policies", "0003_proposal_expiry"),
         ("tenants", "0006_exchange_rate"),
     ]
 

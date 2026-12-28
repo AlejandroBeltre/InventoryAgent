@@ -57,7 +57,7 @@ class ProposalRunSerializer(serializers.ModelSerializer[ProposalRun]):
 class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     run = serializers.IntegerField(source="run_id")
     supplier = serializers.IntegerField(source="supplier_id")
-    supplier_name = serializers.CharField(source="supplier.name")
+    supplier_name = serializers.CharField(help_text="As it was when the order was made.")
     state = serializers.ChoiceField(choices=State.values)
     currency_code = serializers.ChoiceField(
         choices=Currency.values,
@@ -76,6 +76,9 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     high_risk_checks = serializers.IntegerField(help_text="Risk checks with the severity HIGH.")
     medium_risk_checks = serializers.IntegerField(help_text="With the severity MEDIUM.")
 
+    expires_at = serializers.DateTimeField(
+        help_text="From this moment nobody can approve it, also while its state is still proposed."
+    )
     state_changed_at = serializers.DateTimeField(
         allow_null=True, help_text="Null while its state never changed."
     )
@@ -96,6 +99,7 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
             "risk_checked",
             "high_risk_checks",
             "medium_risk_checks",
+            "expires_at",
             "created_at",
             "state_changed_at",
             "revision",
@@ -287,8 +291,10 @@ class ItemPlanSerializer(serializers.ModelSerializer[ItemPlan]):
 class ProposalLineSerializer(serializers.ModelSerializer[ProposalLine]):
     proposal = serializers.IntegerField(source="proposal_id")
     item = serializers.IntegerField(source="item_id")
-    item_sku = serializers.CharField(source="item.sku")
-    item_name = serializers.CharField(source="item.name")
+    item_sku = serializers.CharField(help_text="As it was when the order was made.")
+    item_name = serializers.CharField(help_text="As it was when the order was made.")
+    stock_unit = serializers.CharField(help_text="The unit of the quantity.")
+    pack_unit = serializers.CharField()
     proposal_revision = serializers.IntegerField(
         source="proposal.revision", help_text="The revision of the proposal that the line is from."
     )
@@ -308,6 +314,9 @@ class ProposalLineSerializer(serializers.ModelSerializer[ProposalLine]):
             "item_name",
             "supplier_part",
             "quantity",
+            "stock_unit",
+            "pack_size",
+            "pack_unit",
             "unit_cost",
             "amount",
             "explanation",
@@ -391,6 +400,7 @@ class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
     line = serializers.IntegerField(
         source="line_id", allow_null=True, help_text="Null for a check of the whole order."
     )
+    revision = serializers.IntegerField(help_text="The revision of the proposal that was checked.")
     item_sku = serializers.SerializerMethodField()
     item_name = serializers.SerializerMethodField()
     kind = serializers.ChoiceField(choices=RISK_KINDS)
@@ -407,6 +417,7 @@ class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
         fields = [
             "id",
             "proposal",
+            "revision",
             "line",
             "item_sku",
             "item_name",
@@ -422,10 +433,10 @@ class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
         read_only_fields = fields
 
     def get_item_sku(self, check: RiskCheck) -> str | None:
-        return check.line.item.sku if check.line else None
+        return check.line.item_sku if check.line else None
 
     def get_item_name(self, check: RiskCheck) -> str | None:
-        return check.line.item.name if check.line else None
+        return check.line.item_name if check.line else None
 
     def get_message(self, check: RiskCheck) -> str:
         return risk_message(check.reason, check.numbers)

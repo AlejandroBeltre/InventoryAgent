@@ -4,6 +4,7 @@ Reads and writes across tenants are in the production registry (tests/harness/en
 
 from __future__ import annotations
 
+from dataclasses import fields
 from decimal import Decimal
 from importlib import import_module
 from typing import Any
@@ -92,8 +93,8 @@ def test_each_setting_is_inherited_by_itself(
         assert resolved(food.pk) == Setting(of_category, Source.CATEGORY)
         assert resolved(None) == Setting(of_tenant, Source.TENANT)
 
-        others = {"service_level", "monthly_budget_cap", "review_period_days"} - {name}
         policy = load_policies().for_category(food.pk)
+        others = {field.name for field in fields(policy)} - {name}
         assert {getattr(policy, other).source for other in others} == {Source.DEFAULT}
     with tenant_context(world.b.tenant):
         assert resolved(None) == Setting(default, Source.DEFAULT)
@@ -129,10 +130,12 @@ def test_the_answer_shows_own_and_effective_values(
         "service_level": None,
         "monthly_budget_cap": None,
         "review_period_days": 14,
+        "proposal_expiry_days": None,
         "effective": {
             "service_level": {"value": "0.900", "source": "tenant"},
             "monthly_budget_cap": {"value": "5000.00", "source": "tenant"},
             "review_period_days": {"value": 14, "source": "category"},
+            "proposal_expiry_days": {"value": 7, "source": "default"},
         },
     }
     rows = call(world, "get", reverse(LIST), role="viewer").json()["results"]
@@ -169,6 +172,8 @@ def test_only_an_admin_changes_settings(
         ({"review_period_days": 0}, "min_value"),
         ({"review_period_days": 366}, "max_value"),
         ({"review_period_days": "7"}, "invalid"),
+        ({"proposal_expiry_days": 0}, "min_value"),
+        ({"proposal_expiry_days": 91}, "max_value"),
         ({"budget_cap": "1"}, "unknown_field"),
     ],
 )
@@ -189,11 +194,32 @@ def test_the_database_refuses_bad_values_too(world: World, tenant_row: PolicySet
             {"monthly_budget_cap": Decimal("0")},
             {"review_period_days": 0},
             {"review_period_days": 366},
+            {"proposal_expiry_days": 0},
+            {"proposal_expiry_days": 91},
         ):
             with pytest.raises(IntegrityError), transaction.atomic():
                 PolicySettings.objects.filter(pk=tenant_row.pk).update(**change)
         with pytest.raises(IntegrityError), transaction.atomic():
             PolicySettings.objects.create()  # a second row for the tenant
+
+
+def test_only_the_organisation_sets_when_proposals_expire(
+    world: World, food: Category, tenant_row: PolicySettings
+) -> None:
+    changed = patch(world, tenant_row, proposal_expiry_days=3)
+    assert changed.json()["effective"]["proposal_expiry_days"] == {"value": 3, "source": "tenant"}
+    refused = call(world, "post", reverse(LIST), {"category": food.pk, "proposal_expiry_days": 5})
+    assert code(refused, "proposal_expiry_days") == "organisation_only"
+    created = call(world, "post", reverse(LIST), {"category": food.pk}).json()
+    assert created["effective"]["proposal_expiry_days"] == {"value": 3, "source": "tenant"}
+    with tenant_context(world.a.tenant):
+        own = PolicySettings.objects.get(category=food)
+        assert code(patch(world, own, proposal_expiry_days=5), "proposal_expiry_days") == (
+            "organisation_only"
+        )
+        assert patch(world, own, proposal_expiry_days=None).status_code == 200
+        with pytest.raises(IntegrityError, match="tenant_only"), transaction.atomic():
+            PolicySettings.objects.filter(pk=own.pk).update(proposal_expiry_days=5)
 
 
 def test_one_row_for_each_scope_and_it_keeps_its_scope(

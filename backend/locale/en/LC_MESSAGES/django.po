@@ -799,6 +799,9 @@ msgstr "This category already has settings."
 msgid "The organisation already has settings."
 msgstr "The organisation already has settings."
 
+msgid "Only the whole organisation can have this setting."
+msgstr "Only the whole organisation can have this setting."
+
 # S4-10: onboarding tier report
 msgid "Manual"
 msgstr "Manual"

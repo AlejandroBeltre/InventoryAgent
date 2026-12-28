@@ -36,7 +36,8 @@ class SettingsMixin(CatalogViewSet):
 
 
 class PolicySettingsViewSet(SettingsMixin, ListMixin, RetrieveMixin, CreateMixin, UpdateMixin):
-    """Service level, monthly budget cap and review period, by organisation and by category."""
+    """Service level, monthly budget cap and review period, by organisation and by category, and
+    the days a proposal can be approved, for the organisation."""
 
     serializer_class = PolicySettingsSerializer
     search_fields = ["category__name"]

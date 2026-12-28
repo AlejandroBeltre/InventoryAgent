@@ -107,6 +107,12 @@ CELERY_BEAT_SCHEDULE = {
         "schedule": crontab(minute="47"),
         "options": {"expires": 55 * 60},
     },
+    # S5-04: only the states wait for this. Approving an old proposal is refused without it.
+    "proposals.expire": {
+        "task": "proposals.expire",
+        "schedule": crontab(minute="7"),
+        "options": {"expires": 55 * 60},
+    },
     # S4-03: the bank publishes once per working day, around 15:00 UTC. The other times retry a
     # fetch that failed, and fill the table after a first deploy.
     "exchange_rates.fetch": {

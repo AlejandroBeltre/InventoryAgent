@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -34,6 +34,7 @@ from tenants.models import Tenant
 from engine.policy import PolicyStatus
 from engine.weekly import first_open_week, week_start
 
+from .expiry import expires_at_of_new
 from .explanations import explain
 from .models import ItemPlan, Proposal, ProposalLine, ProposalRun, State
 from .planning import ItemFacts, plan_item
@@ -66,7 +67,8 @@ def generate(user: Any) -> ProposalRun:
     with transaction.atomic():
         # Requests of one tenant take turns, so that two cannot both generate (accounts/locking).
         tenant = Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
-        today = timezone.now().date()
+        now = timezone.now()
+        today = now.date()
         forecast_run = _usable_forecast_run(today)
         # Before the stock is read: a proposal that changes its state meanwhile could be neither on
         # order nor cancelled.
@@ -90,7 +92,9 @@ def generate(user: Any) -> ProposalRun:
             for proposal_id in replaced:
                 change_state(proposal_id, State.CANCELLED, actor=user, replaced_by=run)
             _save_plans(run, plans, user)
-            proposals = _save_proposals(run, orders, tenant.currency_code, user)
+            proposals = _save_proposals(
+                run, orders, tenant.currency_code, expires_at_of_new(now), user
+            )
             check_proposals(run, user)
             record_event(
                 event_type="proposal_run.completed",
@@ -187,14 +191,24 @@ def _save_plans(run: ProposalRun, plans: Sequence[ItemPlan], user: Any) -> None:
 
 
 def _save_proposals(
-    run: ProposalRun, orders: Sequence[ItemPlan], currency_code: str | None, user: Any
+    run: ProposalRun,
+    orders: Sequence[ItemPlan],
+    currency_code: str | None,
+    expires_at: datetime,
+    user: Any,
 ) -> int:
     by_supplier: defaultdict[int, list[ItemPlan]] = defaultdict(list)
     for plan in orders:
         by_supplier[plan.inputs["supplier"]].append(plan)
+    suppliers = Supplier.objects.in_bulk(by_supplier)
     for supplier_id, plans in sorted(by_supplier.items()):
         proposal: Proposal = Proposal.objects.create(
-            run=run, supplier_id=supplier_id, currency_code=currency_code, created_by=user
+            run=run,
+            supplier_id=supplier_id,
+            supplier_name=suppliers[supplier_id].name,
+            currency_code=currency_code,
+            expires_at=expires_at,
+            created_by=user,
         )
         lines = ProposalLine.objects.bulk_create(_line(proposal, plan) for plan in plans)
         record_event(
@@ -207,6 +221,7 @@ def _save_proposals(
                 "lines": len(lines),
                 "total": sum((line.amount for line in lines), Decimal(0)),
                 "currency_code": currency_code,
+                "expires_at": expires_at,
             },
         )
         for start in range(0, len(lines), LINES_PER_EVENT):
@@ -235,6 +250,12 @@ def _line(proposal: Proposal, plan: ItemPlan) -> ProposalLine:
         plan=plan,
         item_id=plan.item_id,
         supplier_part_id=plan.supplier_part_id,
+        item_sku=plan.item.sku,
+        item_name=plan.item.name,
+        # From the plan: the unit and the pack that the quantity was computed with.
+        stock_unit=plan.inputs["stock_unit"],
+        pack_size=Decimal(plan.inputs["pack_size"]),
+        pack_unit=plan.inputs["pack_unit"],
         quantity=Decimal(plan.numbers["quantity"]),
         unit_cost=Decimal(plan.inputs["unit_cost"]),
         explanation=explain(plan.source, plan.inputs, plan.numbers),
