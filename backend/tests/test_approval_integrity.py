@@ -671,6 +671,19 @@ def test_a_decision_belongs_to_the_tenant_of_its_proposal(world: World, tenant: 
         ):
             with pytest.raises(IntegrityError, match="belongs to the tenant of its proposal"):
                 insert(table, **row)
+        approval = approve_now(order, user)
+        document = {
+            "proposal_id": order.pk,
+            "approval_id": approval.pk,
+            "state": "approved",
+            "language": "en",
+            "file_name": "x",
+            "sha256": "x",
+            "created_by_id": user.pk,
+            "created_at": timezone.now(),
+        }
+        with pytest.raises(IntegrityError, match="belongs to the tenant of its proposal"):
+            insert("proposals_orderdocument", **document, **other)
 
 
 @POSTGRES
