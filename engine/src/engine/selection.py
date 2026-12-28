@@ -1,0 +1,133 @@
+"""Which model forecasts an item (FR-C3).
+
+Pure Python, no Django. The calibration tier decides how a model is chosen:
+
+* CALIBRATED and SEASONAL: by backtest. Every model in `CANDIDATES` forecasts the same past weeks of
+  the item, next to the naive baseline, and the one with the lowest pinball loss is chosen. It has
+  to beat the baseline; otherwise the baseline itself makes the forecast.
+* BASELINE: by rule, see `default_model`. There is too little history to compare models, so the
+  forecast has low confidence.
+* A higher tier whose backtest is INSUFFICIENT_DATA (a long stockout leaves too few past dates to
+  compare) also gets its default model. The reason says so, and the forecast has low confidence.
+
+Rules of the comparison
+-----------------------
+* Only a model that forecast every past date can win. One that missed some was measured on other
+  weeks, so its loss cannot be compared. The backtest keeps it, with what it missed.
+* On a tie the baseline wins, then the model that comes first in the backtest.
+* The loss is that of the past. It is the best guess about the next weeks, not a promise.
+
+The candidates
+--------------
+* `auto_arima` is not one. On a year or more of history it takes about 10 times as long as all the
+  others together (0.9 to 1.9 seconds per item), which for 5,000 items is more than a run may take.
+  On 108 synthetic items it lowered the mean loss relative to the baseline by 0.01.
+* `naive` is not one because the baseline is the same method.
+* `seasonal_naive` is not one: no seasonal model may run below the SEASONAL tier.
+* The caller can add models, such as Chronos-2 for a client that has it switched on.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+from enum import StrEnum
+
+from engine.backtest import BASELINE_MODEL, BacktestResult, BacktestStatus
+from engine.forecasting import ForecastResult
+from engine.tiers import Tier
+from engine.weekly import WeeklySeries
+
+CANDIDATES = ("auto_ets", "croston", "adida", "imapa", "tsb")
+
+INTERMITTENT = "tsb"
+INTERMITTENT_MIN_WEEKS = 16  # the least that the model accepts; a test compares them
+INTERMITTENT_INTERVAL = 1.32
+
+
+class ChoiceReason(StrEnum):
+    TIER_DEFAULT = "TIER_DEFAULT"  # the tier does not allow a choice by backtest
+    BACKTEST_NOT_POSSIBLE = "BACKTEST_NOT_POSSIBLE"  # the tier does, the history does not
+    BEST_BACKTEST = "BEST_BACKTEST"
+    BASELINE_NOT_BEATEN = "BASELINE_NOT_BEATEN"
+
+
+@dataclass(frozen=True)
+class ModelChoice:
+    model_name: str
+    reason: ChoiceReason
+    # The mean pinball loss in the backtest, in stock units, of the model and of the naive baseline
+    # on the same weeks. None without a backtest.
+    error: Decimal | None = None
+    baseline_error: Decimal | None = None
+
+    def __post_init__(self) -> None:
+        numbers = {self.error is None, self.baseline_error is None}
+        if numbers != {not self.by_backtest}:
+            raise ValueError(f"{self.reason} does not match the errors")
+
+    @property
+    def by_backtest(self) -> bool:
+        return self.reason in (ChoiceReason.BEST_BACKTEST, ChoiceReason.BASELINE_NOT_BEATEN)
+
+    def made(self, result: ForecastResult) -> bool:
+        """Whether the forecast comes from the chosen model."""
+        return result.model == self.model_name
+
+    @property
+    def low_confidence(self) -> bool:
+        """No backtest supports the model."""
+        return not self.by_backtest
+
+
+def default_model(tier: Tier, series: WeeklySeries) -> str:
+    """The model for an item without a backtest.
+
+        demand with many weeks without sales    tsb
+        other demand at tier 1                  naive
+        other demand at tier 2 and 3            auto_ets
+
+    "Many weeks without sales" is the usual limit for intermittent demand: on average more than 1.32
+    weeks from one week with sales to the next. TSB is the intermittent model whose forecast falls
+    when an item stops selling. It needs 16 observed weeks; a shorter history counts as other
+    demand.
+    """
+    observed = [demand for demand in series.demand if demand is not None]
+    with_sales = sum(demand > 0 for demand in observed)
+    if (
+        len(observed) >= INTERMITTENT_MIN_WEEKS
+        and len(observed) > INTERMITTENT_INTERVAL * with_sales
+    ):
+        return INTERMITTENT
+    return "naive" if tier <= Tier.BASELINE else "auto_ets"
+
+
+def chosen_by_backtest(tier: Tier) -> bool:
+    return tier >= Tier.CALIBRATED
+
+
+def choose_model(
+    tier: Tier, series: WeeklySeries, backtest: BacktestResult | None = None
+) -> ModelChoice:
+    """The model for one item. `backtest` is given for the tiers that `chosen_by_backtest` names,
+    and only for them."""
+    if chosen_by_backtest(tier) != (backtest is not None):
+        raise ValueError(f"{series.key}: tier {tier} and the backtest do not match")
+    if backtest is None:
+        return ModelChoice(default_model(tier, series), ChoiceReason.TIER_DEFAULT)
+    if (backtest.key, backtest.data_cutoff) != (series.key, series.as_of):
+        raise ValueError(f"{series.key}: the backtest is of {backtest.key}")
+    if backtest.status is not BacktestStatus.OK:
+        return ModelChoice(default_model(tier, series), ChoiceReason.BACKTEST_NOT_POSSIBLE)
+
+    losses = {
+        model.name: model.accuracy.pinball
+        for model in backtest.models
+        if model.status is BacktestStatus.OK and model.accuracy is not None
+    }
+    # min() keeps the first of equals, and the baseline is always the first model of a backtest.
+    best = min(losses, key=losses.__getitem__)
+    reason = (
+        ChoiceReason.BASELINE_NOT_BEATEN if best == BASELINE_MODEL else ChoiceReason.BEST_BACKTEST
+    )
+    return ModelChoice(best, reason, losses[best], losses[BASELINE_MODEL])

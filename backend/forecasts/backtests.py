@@ -1,7 +1,7 @@
 """Save engine backtests and read them back (FR-C3, AC-6).
 
-`save_backtests` is the only place that creates `Backtest` rows. Get the models from
-`tenants.forecasters.create_forecaster`, run `engine.backtest.backtest` and save its results.
+`save_backtests` is the only place that creates `Backtest` rows. A forecast run makes them in
+`batches.py` and saves them with the forecasts that they decided (`services.save_forecasts`).
 """
 
 from __future__ import annotations
@@ -27,8 +27,10 @@ from engine.backtest import (
 )
 from engine.forecasting import ForecastRequest, ForecastStatus, QuantileLevels, dump_inputs
 
+from .keys import series_key
 from .models import Backtest
-from .services import BATCH, series_key
+
+BATCH = 500  # rows per insert and per audit event; the ids of a batch fit in one event
 
 
 def save_backtests(

@@ -28,7 +28,7 @@ from engine.stockouts import (
 from engine.tiers import PurchaseEntry
 from engine.weekly import SaleEntry, SkuHistory
 
-from .services import series_key
+from .keys import series_key
 
 
 @dataclass(frozen=True)

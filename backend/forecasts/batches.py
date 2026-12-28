@@ -1,0 +1,152 @@
+"""From the records of some items to the outcome of each (FR-C3, FR-C5).
+
+    records -> weekly series -> tier -> (tier 2 and 3: backtest) -> model -> forecast
+
+`engine.selection` chooses the model. This module calls the engine for many items at once, because
+some models are much faster that way, and keeps the items apart when something raises: the call is
+then repeated for one item at a time, so that only the items that raise by themselves fail.
+
+A model that fails is not replaced by another one, and neither is a backtest: the item is FAILED.
+It reads the tenant's model switches and writes nothing.
+"""
+
+from __future__ import annotations
+
+import logging
+import traceback
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from tenants.context import get_current_tenant
+from tenants.forecasters import create_forecaster, switched_on_models
+
+from engine.backtest import BacktestResult, backtest
+from engine.forecasting import Forecaster, ForecastRequest, ForecastResult
+from engine.selection import CANDIDATES, ModelChoice, choose_model, chosen_by_backtest
+from engine.tiers import TierResult, assign_tier
+from engine.weekly import PlanningHorizon, build_weekly_series
+
+from .histories import ItemRecords
+from .services import ForecastOutcome, UntieredFailure
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class _Task:
+    """An item that its tier allows to forecast."""
+
+    index: int  # its place among the outcomes
+    gate: TierResult
+    request: ForecastRequest
+
+
+class BatchForecaster:
+    """Make one per run, inside the tenant's context: the models stay the same for all its items."""
+
+    def __init__(self, *, cutoff: date, review_period_days: int, label: str) -> None:
+        self._cutoff = cutoff
+        self._review_period_days = review_period_days
+        self._label = label  # for the log
+        self._models: dict[str, Forecaster] = {}
+        names = (*CANDIDATES, *switched_on_models(get_current_tenant()))
+        self._candidates = [self._model(name) for name in names]
+
+    def outcomes(self, records: Sequence[ItemRecords]) -> list[ForecastOutcome | UntieredFailure]:
+        """One per item, in order. Whatever an item's data or model raises becomes FAILED."""
+        found: dict[int, ForecastOutcome | UntieredFailure] = {}
+        tasks: list[_Task] = []
+        for index, item in enumerate(records):
+            prepared = self._prepare(index, item)
+            if isinstance(prepared, _Task):
+                tasks.append(prepared)
+            else:
+                found[index] = prepared
+
+        tested = self._backtests([t for t in tasks if chosen_by_backtest(t.gate.tier)], found)
+        by_model: dict[str, list[tuple[_Task, ModelChoice]]] = {}
+        for task in tasks:
+            if task.index not in found:
+                choice = choose_model(task.gate.tier, task.request.series, tested.get(task.index))
+                by_model.setdefault(choice.model_name, []).append((task, choice))
+        for name, group in by_model.items():
+            results = self._forecasts(self._model(name), [task for task, _ in group])
+            for (task, choice), result in zip(group, results, strict=True):
+                found[task.index] = ForecastOutcome(
+                    task.gate, task.request, result, choice, tested.get(task.index)
+                )
+        return [found[index] for index in range(len(records))]
+
+    def _model(self, name: str) -> Forecaster:
+        if name not in self._models:
+            self._models[name] = create_forecaster(get_current_tenant(), name)
+        return self._models[name]
+
+    def _prepare(self, index: int, item: ItemRecords) -> _Task | ForecastOutcome | UntieredFailure:
+        history = item.history
+        horizon = (
+            None
+            if item.lead_time_days is None
+            else PlanningHorizon(item.lead_time_days, self._review_period_days)
+        )
+        try:
+            series = build_weekly_series(history, as_of=self._cutoff)
+            gate = assign_tier(history, series, purchases=item.purchases, horizon=horizon)
+        except Exception as exc:
+            self._log(f"item {history.key.item}, before the model", exc)
+            return UntieredFailure(history.key, self._cutoff, type(exc).__name__)
+        if horizon is None or not gate.can_forecast:
+            return ForecastOutcome(gate)
+        return _Task(index, gate, ForecastRequest(series, horizon.weeks))
+
+    def _backtests(
+        self, tasks: Sequence[_Task], found: dict[int, ForecastOutcome | UntieredFailure]
+    ) -> dict[int, BacktestResult]:
+        """By the place of the item. An item whose backtest raises gets its outcome in `found`."""
+        answers = _apart(lambda requests: backtest(requests, self._candidates), tasks)
+        tested = {}
+        for task, answer in zip(tasks, answers, strict=True):
+            if isinstance(answer, Exception):
+                self._log(f"item {task.gate.key.item}, backtest", answer)
+                why = f"backtest: {type(answer).__name__}"
+                found[task.index] = ForecastOutcome(task.gate, task.request, failure=why)
+            else:
+                tested[task.index] = answer
+        return tested
+
+    def _forecasts(self, model: Forecaster, tasks: Sequence[_Task]) -> list[ForecastResult]:
+        results = []
+        for task, answer in zip(tasks, _apart(model.forecast, tasks), strict=True):
+            if isinstance(answer, Exception):
+                self._log(f"item {task.gate.key.item}, model {model.name}", answer)
+                answer = model.failed(task.request, type(answer).__name__)
+            results.append(answer)
+        return results
+
+    def _log(self, what: str, exc: Exception) -> None:
+        log_failure(logger, f"{self._label}, {what}", exc)
+
+
+def _apart[R](
+    call: Callable[[Sequence[ForecastRequest]], Sequence[R]], tasks: Sequence[_Task]
+) -> list[R | Exception]:
+    """One answer per item, or what the call raised for that item alone."""
+    if not tasks:
+        return []
+    try:
+        return list(call([task.request for task in tasks]))
+    except Exception as exc:
+        if len(tasks) == 1:
+            return [exc]
+    return [answer for task in tasks for answer in _apart(call, [task])]
+
+
+def log_failure(log: logging.Logger, what: str, exc: Exception) -> None:
+    """The type and the place, never the message: it can quote the client's data."""
+    log.error(
+        "%s failed: %s\n%s",
+        what,
+        type(exc).__name__,
+        "".join(traceback.format_tb(exc.__traceback__)),
+    )

@@ -83,7 +83,27 @@ export function ServerErrorState({ error, onRetry }: { error: ErrorText; onRetry
   );
 }
 
-/** Pick the right page for a failed load: 403, 404 or the server error with its code. */
+/** Too many requests (S2-42): nothing broke, so say what happened and how long to wait. */
+function RateLimitedState({ error, onRetry }: { error: ErrorText; onRetry?: () => void }): React.JSX.Element {
+  const { t } = useTranslation();
+  usePageTitle("state.load_failed_title");
+  return (
+    <>
+      <h1>{t("state.load_failed_title")}</h1>
+      <ErrorBanner error={error}>
+        {onRetry === undefined ? null : (
+          <p>
+            <button type="button" className="btn" onClick={onRetry}>
+              {t("common.retry")}
+            </button>
+          </p>
+        )}
+      </ErrorBanner>
+    </>
+  );
+}
+
+/** Pick the right page for a failed load: 403, 404, 429 or the server error with its code. */
 export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () => void }): React.JSX.Element {
   const { t } = useTranslation();
   if (isApiError(error) && error.status === 403 && error.code !== "no_active_tenant") {
@@ -91,6 +111,9 @@ export function ErrorState({ error, onRetry }: { error: unknown; onRetry?: () =>
   }
   if (isApiError(error) && error.status === 404) {
     return <NotFoundState />;
+  }
+  if (isApiError(error) && error.code === "rate_limited") {
+    return <RateLimitedState error={describeError(t, error)} onRetry={onRetry} />;
   }
   return <ServerErrorState error={describeError(t, error)} onRetry={onRetry} />;
 }
