@@ -8,6 +8,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from engine.forecasting import ForecastStatus
+from engine.selection import ChoiceReason
 from engine.tiers import NeedCode, Tier, TierReason, TierStatus
 
 from .messages import ITEM_MESSAGES, RUN_MESSAGES, need_message
@@ -92,6 +93,29 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
     )
     tier_needs = TierNeedSerializer(many=True, help_text="What would raise the tier.")
     model_name = serializers.CharField(help_text="Empty when no model ran.")
+    model_choice = serializers.ChoiceField(
+        choices=[reason.value for reason in ChoiceReason],
+        allow_blank=True,
+        help_text="Why this model was used. Empty when no model was chosen.",
+    )
+    low_confidence = serializers.BooleanField(
+        allow_null=True,
+        help_text="True when no backtest supports the model, as always at tier 1. Null when no "
+        "model was chosen.",
+    )
+    model_error = serializers.DecimalField(
+        max_digits=24,
+        decimal_places=6,
+        allow_null=True,
+        help_text="Mean pinball loss of the model in the backtest, in stock units; lower is "
+        "better. Null without a backtest.",
+    )
+    baseline_error = serializers.DecimalField(
+        max_digits=24,
+        decimal_places=6,
+        allow_null=True,
+        help_text="The same for the naive baseline, on the same past weeks.",
+    )
     periods = ForecastPeriodSerializer(many=True)
 
     class Meta:
@@ -114,6 +138,10 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
             "demoted_from",
             "last_data_date",
             "model_name",
+            "model_choice",
+            "low_confidence",
+            "model_error",
+            "baseline_error",
             "horizon_weeks",
             "low_level",
             "high_level",

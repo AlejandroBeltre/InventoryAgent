@@ -5,7 +5,7 @@
                       -> failed       the job stopped, or items failed and none got a forecast
 
 * Each item ends in one `Forecast` row of the run: with numbers, with INSUFFICIENT_DATA, or FAILED
-  with a message. An exception on one item fails that item only.
+  with a message. An exception on one item fails that item only (`batches.py`).
 * An exception outside the items (the database, a missing location) fails the run. The rows it had
   saved stay, because each is complete by itself; the counts of the run say how many there are.
 * `failed` and `partial` raise an alert in the same transaction.
@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import logging
 import time
-import traceback
 from datetime import timedelta
 from typing import Any
 
@@ -33,17 +32,14 @@ from django.utils import timezone
 from history.services import DefaultLocationMissing, get_default_location
 from policies.services import Policies, Source, load_policies
 from tenants.context import get_current_tenant
-from tenants.forecasters import create_forecaster
 from tenants.models import Tenant
 
-from engine.forecasting import ForecastRequest, ForecastStatus
-from engine.tiers import assign_tier
-from engine.weekly import PlanningHorizon, build_weekly_series
+from engine.forecasting import ForecastStatus
 
-from .default_models import default_model
-from .histories import ItemRecords, read_records
+from .batches import BatchForecaster, log_failure
+from .histories import read_records
 from .models import COMPLETED, WORKING, ForecastRun, RunError, RunStatus
-from .services import ForecastOutcome, UntieredFailure, save_forecasts
+from .services import save_forecasts
 
 logger = logging.getLogger(__name__)
 
@@ -60,6 +56,10 @@ class RunGone(Exception):
 
 def _event(run: ForecastRun, verb: str, actor: AbstractBaseUser | None, **payload: Any) -> None:
     record_event(event_type=f"forecast_run.{verb}", actor=actor, target=run, payload=payload)
+
+
+def _label(run: ForecastRun) -> str:
+    return f"forecast run {run.pk}"
 
 
 def _scope(run: ForecastRun) -> Any:
@@ -121,7 +121,7 @@ def execute(run_id: int) -> str:
         except RunGone:
             pass
         except Exception as exc:
-            _log(f"forecast run {run.pk}", exc)
+            log_failure(logger, _label(run), exc)
             fail(run, RunError.RUN_FAILED)
             raise
     return _status(run)
@@ -137,6 +137,7 @@ def _forecast_all(run: ForecastRun) -> None:
     items = Item.objects.filter(is_active=True).order_by("pk")
     if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, total_items=items.count()):
         raise RunGone
+    forecaster = BatchForecaster(cutoff=run.data_cutoff, label=_label(run))
     counts = dict.fromkeys(ForecastStatus, 0)
     policies = load_policies()  # once, so that one run follows one set of settings
     last = 0
@@ -146,10 +147,10 @@ def _forecast_all(run: ForecastRun) -> None:
             fail(run, RunError.TIMED_OUT)
             return
         records = read_records(ids, location_id=location.pk, cutoff=run.data_cutoff)
-        outcomes = [
-            _forecast_item(run, records[item_id], _review_period(run, policies, category_id))
-            for item_id, category_id in categories.items()
-        ]
+        outcomes = forecaster.outcomes(
+            [records[item_id] for item_id in ids],
+            [_review_period(run, policies, categories[item_id]) for item_id in ids],
+        )
         with transaction.atomic():
             rows = save_forecasts(outcomes, actor=run.created_by, run=run)
             for row in rows:
@@ -178,44 +179,6 @@ def _review_period(run: ForecastRun, policies: Policies, category_id: int | None
     """The category's own review period, else the one the run was started with."""
     period = policies.for_category(category_id).review_period_days
     return period.value if period.source is Source.CATEGORY else run.review_period_days
-
-
-def _forecast_item(
-    run: ForecastRun, records: ItemRecords, review_period_days: int
-) -> ForecastOutcome | UntieredFailure:
-    """The outcome of one item. Whatever its data or its model raises becomes a FAILED outcome."""
-    key, cutoff = records.history.key, run.data_cutoff
-    horizon = (
-        None
-        if records.lead_time_days is None
-        else PlanningHorizon(records.lead_time_days, review_period_days)
-    )
-    try:
-        series = build_weekly_series(records.history, as_of=cutoff)
-        gate = assign_tier(records.history, series, purchases=records.purchases, horizon=horizon)
-    except Exception as exc:
-        _log(f"forecast run {run.pk}, item {key.item}, before the model", exc)
-        return UntieredFailure(key, cutoff, type(exc).__name__)
-    if horizon is None or not gate.can_forecast:
-        return ForecastOutcome(gate)
-    request = ForecastRequest(series, horizon.weeks)
-    model = create_forecaster(get_current_tenant(), default_model(gate.tier, series))
-    try:
-        (result,) = model.forecast([request])
-    except Exception as exc:
-        _log(f"forecast run {run.pk}, item {key.item}, model {model.name}", exc)
-        result = model.failed(request, type(exc).__name__)
-    return ForecastOutcome(gate, request, result)
-
-
-def _log(what: str, exc: Exception) -> None:
-    """The type and the place, never the message: it can quote the client's data."""
-    logger.error(
-        "%s failed: %s\n%s",
-        what,
-        type(exc).__name__,
-        "".join(traceback.format_tb(exc.__traceback__)),
-    )
 
 
 # ---- the endings --------------------------------------------------------------------------------

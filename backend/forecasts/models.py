@@ -33,10 +33,12 @@ from tenants.soft_delete import SoftDeletableModel
 
 from engine.backtest import BacktestStatus
 from engine.forecasting import ForecastStatus
+from engine.selection import ChoiceReason
 from engine.tiers import Tier, TierStatus
 
 STATUSES = [status.value for status in ForecastStatus]
 TIER_STATUSES = [status.value for status in TierStatus]
+CHOICES = [reason.value for reason in ChoiceReason]
 # PARTIAL and FAILED are statuses of one model inside a backtest, not of the backtest.
 BACKTEST_STATUSES = [BacktestStatus.OK.value, BacktestStatus.INSUFFICIENT_DATA.value]
 
@@ -148,6 +150,16 @@ class Forecast(SoftDeletableModel):
     periods = models.JSONField(default=list)  # [{week_start, low, median, high}]
     inputs = models.JSONField(default=dict)  # what the model saw (engine.forecasting.snapshot)
 
+    # Why this model (engine.selection). "" when no model was chosen, or not by a run.
+    model_choice = models.CharField(max_length=30, blank=True, choices=[(c, c) for c in CHOICES])
+    # The comparison that the choice was based on, and its result: the mean pinball loss, in stock
+    # units, of the model and of the naive baseline on the same past weeks.
+    backtest = models.ForeignKey(
+        "Backtest", null=True, on_delete=models.PROTECT, related_name="forecasts"
+    )
+    model_error = models.DecimalField(max_digits=24, decimal_places=6, null=True)
+    baseline_error = models.DecimalField(max_digits=24, decimal_places=6, null=True)
+
     class Meta(SoftDeletableModel.Meta):
         constraints = [
             models.CheckConstraint(condition=Q(status__in=STATUSES), name="forecast_status_valid"),
@@ -182,7 +194,8 @@ class Forecast(SoftDeletableModel):
                         low_level__isnull=False,
                         high_level__isnull=False,
                     )
-                    & ~Q(model_name="")
+                    # An error before a model was chosen, for example in the backtest.
+                    & (~Q(model_name="") | Q(status=ForecastStatus.FAILED.value))
                 )
                 | Q(
                     tier__isnull=True,
@@ -193,6 +206,34 @@ class Forecast(SoftDeletableModel):
                     high_level__isnull=True,
                 ),
                 name="forecast_only_from_tier_1",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    model_choice__in=["", ChoiceReason.TIER_DEFAULT.value],
+                    backtest__isnull=True,
+                    model_error__isnull=True,
+                    baseline_error__isnull=True,
+                )
+                | Q(
+                    model_choice=ChoiceReason.BACKTEST_NOT_POSSIBLE.value,
+                    backtest__isnull=False,
+                    model_error__isnull=True,
+                    baseline_error__isnull=True,
+                )
+                | Q(
+                    model_choice__in=[
+                        ChoiceReason.BEST_BACKTEST.value,
+                        ChoiceReason.BASELINE_NOT_BEATEN.value,
+                    ],
+                    backtest__isnull=False,
+                    model_error__isnull=False,
+                    baseline_error__isnull=False,
+                ),
+                name="forecast_choice_has_its_backtest",
+            ),
+            models.CheckConstraint(
+                condition=Q(model_choice="") | ~Q(model_name=""),
+                name="forecast_choice_has_a_model",
             ),
         ]
         indexes = [
@@ -205,6 +246,13 @@ class Forecast(SoftDeletableModel):
 
     def __str__(self) -> str:
         return f"forecast {self.pk} of item {self.item_id}"
+
+    @property
+    def low_confidence(self) -> bool | None:
+        """No backtest supports the model, as always at tier 1. None if no model was chosen."""
+        if not self.model_choice:
+            return None
+        return self.model_error is None
 
 
 class Backtest(SoftDeletableModel):

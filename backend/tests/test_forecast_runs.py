@@ -7,7 +7,6 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import date, timedelta
-from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -21,8 +20,7 @@ from django.db import IntegrityError, connection, transaction
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
-from forecasts import histories, runs, tasks
-from forecasts.default_models import INTERMITTENT, INTERMITTENT_MIN_WEEKS, default_model
+from forecasts import batches, histories, runs, tasks
 from forecasts.messages import ITEM_MESSAGES, RUN_MESSAGES
 from forecasts.models import Forecast, ForecastRun, RunError
 from forecasts.services import reproduce
@@ -35,9 +33,7 @@ from tenants.models import Tenant
 
 from engine import weekly
 from engine.forecasting import registry
-from engine.stockouts import SeriesKey, SkuStockHistory, Status
-from engine.tiers import Tier
-from engine.weekly import WeekBucket, WeeklySeries, WeekState
+from engine.stockouts import SeriesKey, SkuStockHistory
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
@@ -206,7 +202,7 @@ def test_an_item_that_raises_before_its_tier_fails_alone(
             raise OverflowError("x")
         return real(history, **options)
 
-    monkeypatch.setattr(runs, "build_weekly_series", build)
+    monkeypatch.setattr(batches, "build_weekly_series", build)
     run = start(world).json()
     assert (run["status"], counts(run)) == ("partial", (2, 1, 0, 1))
     row = outcomes(world, run)["BAD"]
@@ -565,45 +561,6 @@ def test_without_a_lead_time_there_is_no_forecast_and_the_item_says_why(
             "message": "Add an active supplier part with its lead time.",
         }
     ]
-
-
-# ---- the default model --------------------------------------------------------------------------
-
-
-def series(*demand: int | None) -> WeeklySeries:
-    weeks = tuple(
-        WeekBucket(
-            date(2026, 1, 5) + timedelta(days=7 * i),
-            Decimal(value or 0),
-            WeekState.STOCKOUT if value is None else WeekState.OBSERVED,
-        )
-        for i, value in enumerate(demand)
-    )
-    return WeeklySeries(SeriesKey("1", "1"), Status.OK, Status.OK, date(2026, 12, 31), weeks)
-
-
-@pytest.mark.parametrize(
-    ("demand", "tier", "model"),
-    [
-        ([5] * 20, Tier.BASELINE, "naive"),
-        ([5] * 60, Tier.CALIBRATED, "auto_ets"),
-        ([5] * 110, Tier.SEASONAL, "auto_ets"),
-        ([5, 0] * 10, Tier.BASELINE, "tsb"),
-        ([5, 0] * 30, Tier.CALIBRATED, "tsb"),
-        ([5, 0] * 7, Tier.BASELINE, "naive"),  # too short for tsb
-        ([5] * 15 + [0] * 4, Tier.BASELINE, "naive"),  # 19 weeks, 15 with sales: 1.27
-        ([5] * 15 + [0] * 5, Tier.BASELINE, "tsb"),  # 1.33
-        ([5, None] * 16, Tier.BASELINE, "naive"),  # a stockout is not a week without sales
-    ],
-)
-def test_the_default_model_follows_the_tier_and_the_demand(
-    demand: list[int | None], tier: Tier, model: str
-) -> None:
-    assert default_model(tier, series(*demand)) == model
-
-
-def test_the_minimum_of_the_intermittent_model_is_its_own() -> None:
-    assert registry.create(INTERMITTENT).min_observed_weeks == INTERMITTENT_MIN_WEEKS
 
 
 # ---- texts and the database ---------------------------------------------------------------------

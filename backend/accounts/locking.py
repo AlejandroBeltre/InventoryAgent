@@ -54,8 +54,9 @@ they count the tenant's import jobs, and then touch only their own job row. They
 when they ask for it. The worker never locks the tenant row.
 
 FORECAST RUNS (S3-07): a request to start a run locks the tenant row in the same way, before it
-looks for a run in progress. The worker inserts the forecasts of a batch, which key-shares their
-items in pk order, and updates its own run row last.
+looks for a run in progress. The worker inserts the backtests of a batch and then its forecasts.
+Both key-share their items in pk order, and a forecast then key-shares its new backtest (S4-01). It
+updates its own run row last.
 
 SUPPORT DELETION (S2-22, `support.services`) takes plain FOR UPDATE on catalog and history rows,
 of ONE model and in id order: it has to exclude the FOR KEY SHARE of a racing child insert. While
