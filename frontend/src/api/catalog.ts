@@ -7,6 +7,7 @@ import { allPages, MAX_PAGE_SIZE, resource, withQuery, type QueryOf } from "./qu
 import type { paths } from "./schema";
 import type {
   Item,
+  ItemRow,
   ItemCreate,
   ItemPatch,
   Location,
@@ -33,7 +34,7 @@ const PARTS = "/api/supplier-parts/" satisfies keyof paths;
 const LOCATIONS = "/api/locations/" satisfies keyof paths;
 const UNITS = "/api/units/" satisfies keyof paths;
 
-export function listItems(query: ItemQuery, signal?: AbortSignal): Promise<Page<Item>> {
+export function listItems(query: ItemQuery, signal?: AbortSignal): Promise<Page<ItemRow>> {
   return apiRequest(withQuery(ITEMS, query), { signal });
 }
 

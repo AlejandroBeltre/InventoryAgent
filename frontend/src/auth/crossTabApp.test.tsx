@@ -173,7 +173,7 @@ describe.skipIf(!available)("a login that answers late, while another tab signed
     return { promise, release: (response) => { release(response); } };
   };
   const list = (sku: string): Response =>
-    json(200, { count: 1, next: null, previous: null, results: [{ id: 1, sku, name: sku, stock_unit: "bag", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: true }] });
+    json(200, { count: 1, next: null, previous: null, results: [{ id: 1, sku, name: sku, stock_unit: "bag", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: true, forecast: null }] });
 
   const startLogin = async (): Promise<void> => {
     await renderApp({ route: "/items" }); // the login returns here, to the page the other user has open
