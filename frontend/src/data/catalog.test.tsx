@@ -208,7 +208,7 @@ describe("item form", () => {
     await waitFor(() => {
       expect(screen.getByRole("heading", { level: 1, name: "Items" })).toHaveFocus();
     });
-    expect(calls.find((c) => c.method === "POST" && c.path === "/api/items/")?.body).toEqual({ sku: "ARR-001", name: "Arroz selecto", category: null, category_name: null, stock_unit: "bag", net_content_quantity: "1.250", net_content_unit: "lb", is_active: true });
+    expect(calls.find((c) => c.method === "POST" && c.path === "/api/items/")?.body).toEqual({ sku: "ARR-001", name: "Arroz selecto", stock_unit: "bag", net_content_quantity: "1.250", net_content_unit: "lb", is_active: true });
   });
 
   test("units are grouped, and net content offers only weight and volume", async () => {
