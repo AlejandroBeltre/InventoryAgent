@@ -1068,9 +1068,10 @@ export interface components {
         /**
          * @description * `forecast_run_failed` - forecast_run_failed
          *     * `forecast_run_partial` - forecast_run_partial
+         *     * `forecast_run_without_rates` - forecast_run_without_rates
          * @enum {string}
          */
-        AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial";
+        AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial" | "forecast_run_without_rates";
         /** @enum {unknown} */
         BlankEnum: "";
         Category: {
@@ -1175,6 +1176,12 @@ export interface components {
             code: string;
             message: string;
         };
+        /**
+         * @description * `available` - available
+         *     * `unavailable` - unavailable
+         * @enum {string}
+         */
+        ExchangeRateStatusEnum: "available" | "unavailable";
         Forecast: {
             readonly id: number;
             run: number | null;
@@ -1229,6 +1236,8 @@ export interface components {
              * @description The same for the naive baseline, on the same past weeks.
              */
             baseline_error: string | null;
+            /** @description The outside signals that the model used, such as `holidays` or `exchange_rate_usd`: only those that made it better in the backtest. */
+            covariates: string[];
             readonly horizon_weeks: number | null;
             /** Format: double */
             readonly low_level: number | null;
@@ -1254,6 +1263,17 @@ export interface components {
             /** Format: date */
             readonly data_cutoff: string;
             readonly review_period_days: number;
+            /** @description The country whose public holidays the models could use. Empty when the organisation had none: then no forecast uses holidays. */
+            holiday_country: string;
+            /** @description The currency whose rate against the euro the models could use. Empty when the organisation chose none. */
+            exchange_rate_currency: string;
+            /**
+             * @description `unavailable`: recent rates were missing, so no forecast of the run uses the exchange rate. Empty without a currency, or until the run starts.
+             *
+             *     * `available` - available
+             *     * `unavailable` - unavailable
+             */
+            exchange_rate_status: components["schemas"]["ExchangeRateStatusEnum"] | components["schemas"]["BlankEnum"];
             /** @description The active items; null until a worker starts the run. */
             total_items: number | null;
             /** @description Items that got a forecast so far. */
@@ -2575,7 +2595,7 @@ export interface operations {
     alerts_list: {
         parameters: {
             query?: {
-                code?: "forecast_run_failed" | "forecast_run_partial";
+                code?: "forecast_run_failed" | "forecast_run_partial" | "forecast_run_without_rates";
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
                 ordering?: ("code" | "created_at" | "id" | "-code" | "-created_at" | "-id")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */

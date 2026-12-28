@@ -757,6 +757,9 @@ msgstr "El cálculo de pronósticos %(run)s falló. Ábrelo para ver el motivo."
 msgid "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
 msgstr "El cálculo de pronósticos %(run)s terminó con errores: fallaron %(failed)s de %(total)s artículos."
 
+msgid "Forecast run %(run)s did not use the %(currency)s exchange rate, because recent rates are missing."
+msgstr "El cálculo de pronósticos %(run)s no usó el tipo de cambio de %(currency)s, porque faltan datos recientes."
+
 msgid "There are no active items to forecast."
 msgstr "No hay artículos activos para pronosticar."
 

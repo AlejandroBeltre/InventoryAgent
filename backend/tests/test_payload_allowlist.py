@@ -88,6 +88,9 @@ def test_no_listed_key_looks_like_a_secret_or_personal_data() -> None:
         "ip_prefix",
         "first_failed_at",
         "last_failed_at",
+        "currency",  # S4-03, with the next two: the fetch of public exchange rates
+        "added",
+        "corrected",
     }
     assert [k for k in keys if _key_problem(k)] == []
     assert not any(word in k for k in keys for word in ("email", "name", "token"))
