@@ -231,7 +231,9 @@ describe("stock", () => {
     setDate(control("field.as_of_date"), "2026-12-02");
     await u.click(button("common.save"));
     expect(await screen.findByRole("tab", { name: "Counts" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    });
     expect(calls.filter((c) => c.method === "POST" && c.path === "/api/stock-records/").at(-1)?.body).toEqual({
       item: 1,
       as_of_date: "2026-12-02",
