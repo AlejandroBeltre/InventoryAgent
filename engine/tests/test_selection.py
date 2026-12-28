@@ -69,12 +69,12 @@ def test_a_model_has_to_beat_the_baseline(loss: str) -> None:
 
 
 def test_the_first_of_two_equal_models_wins() -> None:
-    assert choose(judged("a", "1.5"), judged("b", "1.5")).model == "a"
+    assert choose(judged("a", "1.5"), judged("b", "1.5")).model_name == "a"
 
 
 def test_a_model_that_missed_some_dates_cannot_win() -> None:
     models = judged("a", "0.1", "PARTIAL"), judged("b", None, "FAILED"), judged("c", "1.5")
-    assert choose(*models).model == "c"
+    assert choose(*models).model_name == "c"
 
 
 def test_tier_1_gets_its_default_model_with_low_confidence() -> None:

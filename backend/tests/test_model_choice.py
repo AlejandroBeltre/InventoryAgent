@@ -258,8 +258,8 @@ def test_an_outcome_that_contradicts_itself_is_refused(
     wrong: list[dict[str, Any]] = [
         {"choice": None},
         {"backtest": None},
-        {"choice": replace(good.choice, model="other")},
-        {"choice": ModelChoice(good.choice.model, ChoiceReason.TIER_DEFAULT)},
+        {"choice": replace(good.choice, model_name="other")},
+        {"choice": ModelChoice(good.choice.model_name, ChoiceReason.TIER_DEFAULT)},
         {"failure": "x"},
         {"failure": "x", "result": None},
         {"failure": "x", "result": None, "choice": None, "backtest": None, "request": None},

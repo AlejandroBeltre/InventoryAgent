@@ -69,7 +69,7 @@ class BatchForecaster:
         for task in tasks:
             if task.index not in found:
                 choice = choose_model(task.gate.tier, task.request.series, tested.get(task.index))
-                by_model.setdefault(choice.model, []).append((task, choice))
+                by_model.setdefault(choice.model_name, []).append((task, choice))
         for name, group in by_model.items():
             results = self._forecasts(self._model(name), [task for task, _ in group])
             for (task, choice), result in zip(group, results, strict=True):

@@ -34,6 +34,7 @@ from decimal import Decimal
 from enum import StrEnum
 
 from engine.backtest import BASELINE_MODEL, BacktestResult, BacktestStatus
+from engine.forecasting import ForecastResult
 from engine.tiers import Tier
 from engine.weekly import WeeklySeries
 
@@ -53,7 +54,7 @@ class ChoiceReason(StrEnum):
 
 @dataclass(frozen=True)
 class ModelChoice:
-    model: str
+    model_name: str
     reason: ChoiceReason
     # The mean pinball loss in the backtest, in stock units, of the model and of the naive baseline
     # on the same weeks. None without a backtest.
@@ -68,6 +69,10 @@ class ModelChoice:
     @property
     def by_backtest(self) -> bool:
         return self.reason in (ChoiceReason.BEST_BACKTEST, ChoiceReason.BASELINE_NOT_BEATEN)
+
+    def made(self, result: ForecastResult) -> bool:
+        """Whether the forecast comes from the chosen model."""
+        return result.model == self.model_name
 
     @property
     def low_confidence(self) -> bool:

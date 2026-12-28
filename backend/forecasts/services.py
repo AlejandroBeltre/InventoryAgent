@@ -92,7 +92,7 @@ class ForecastOutcome:
             if self.backtest is not None:
                 raise ValueError(f"{key}: a backtest without a choice")
             return
-        if self.result is None or self.result.model != choice.model:
+        if self.result is None or not choice.made(self.result):
             raise ValueError(f"{key}: the chosen model did not make the forecast")
         if (choice.reason is ChoiceReason.TIER_DEFAULT) != (self.backtest is None):
             raise ValueError(f"{key}: the choice and the backtest do not match")
