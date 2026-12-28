@@ -3,15 +3,19 @@
 `approve` checks WHAT is approved, not WHO approves. decisions.py is its only caller. It checks the
 role, a fresh MFA, that the approver neither created nor edited the proposal, and its risk, under
 the row lock of the proposal and in the same transaction.
+
+The approver writes one text: a justification for a high-risk order (FR-F4), a reason for any other.
+The database refuses an approval with the wrong one.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Any
 
 from django.db import transaction
 from django.utils import timezone
+
+from engine.risk import RiskSeverity
 
 from .contents import content_hash
 from .models import REASON_LENGTH, Approval, Proposal, State
@@ -22,22 +26,40 @@ class ProposalChanged(Exception):
     """The contents are not the ones that the approver saw."""
 
 
+class WrongText(Exception):
+    """`field` is the text that is missing, or the one that this order does not take."""
+
+    def __init__(self, field: str, *, missing: bool) -> None:
+        super().__init__(f"{field} is {'missing' if missing else 'not for this order'}")
+        self.field = field
+        self.missing = missing
+
+
 def approve(
     proposal_id: int,
     *,
     actor: Any,
-    reason: str,
     seen_hash: str,
-    details: Mapping[str, Any] | None = None,
+    severity: RiskSeverity | None,
+    reason: str = "",
+    justification: str = "",
 ) -> Approval:
-    """Approve the contents whose hash is `seen_hash`, or nothing. `details` go in the audit event.
+    """Approve the contents whose hash is `seen_hash`, or nothing. `severity` is that of the risk
+    checks of the current revision.
 
-    Raises IllegalTransition, ProposalChanged, states.ProposalExpired or Proposal.DoesNotExist, and
-    ValueError for a reason that is empty or too long.
+    Raises IllegalTransition, ProposalChanged, states.ProposalExpired or Proposal.DoesNotExist,
+    WrongText, or ValueError for a text that is too long.
     """
-    reason = reason.strip()
-    if not 0 < len(reason) <= REASON_LENGTH:
-        raise ValueError(f"an approval needs a reason of at most {REASON_LENGTH} characters")
+    texts = {"reason": reason.strip(), "justification": justification.strip()}
+    needed, other = "reason", "justification"
+    if severity is RiskSeverity.HIGH:
+        needed, other = other, needed
+    if not texts[needed]:
+        raise WrongText(needed, missing=True)
+    if texts[other]:
+        raise WrongText(other, missing=False)
+    if len(texts[needed]) > REASON_LENGTH:
+        raise ValueError(f"the {needed} of an approval has at most {REASON_LENGTH} characters")
     with transaction.atomic():
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
         if State.APPROVED not in TRANSITIONS[State(proposal.state)]:
@@ -49,9 +71,18 @@ def approve(
             content_hash=seen_hash,
             approved_by=actor,
             approved_at=timezone.now(),
-            reason=reason,
+            revision=proposal.revision,
+            risk_severity=severity.value if severity else None,
+            **texts,
         )
         change_state(
-            proposal_id, State.APPROVED, actor=actor, details={**(details or {}), "reason": reason}
+            proposal_id,
+            State.APPROVED,
+            actor=actor,
+            details={
+                "revision": approval.revision,
+                "risk_severity": approval.risk_severity,
+                needed: texts[needed],
+            },
         )
     return approval

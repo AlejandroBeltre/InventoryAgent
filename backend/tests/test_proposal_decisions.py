@@ -525,21 +525,241 @@ def test_another_reason_for_the_same_severity_is_shown_first(
         assert RiskCheck.objects.get(kind="BUDGET_CAP", revision=3).reason == "CHECK_FAILED"
 
 
-@pytest.mark.parametrize("elevated", [False, True])
-def test_nobody_approves_a_high_risk_order_before_the_stricter_rule_exists(
-    world: World, tenant: Tenant, elevated: bool
-) -> None:
-    """FR-F4 needs a written justification too, which S5-07 adds."""
-    approver = world.a.users["approver"]
-    enable_mfa(approver)
-    change_member(approver, can_approve_risky=elevated)
+# ---- a high-risk order (FR-F4) -------------------------------------------------------------------
+
+
+@pytest.fixture
+def risky(world: World, tenant: Tenant) -> Proposal:
+    """60.00 against a cap of 1.00. Its other checks are not HIGH."""
+    enable_mfa(world.a.users["approver"])
     with tenant_context(tenant):
         cap("1.00")
-        order = a_proposal(world)
-    assert detail(order, approver)["approve_refusal"] == "high_risk"
-    assert answer(decide("approve", order, approver)) == (403, "high_risk")
+        return a_proposal(world)
+
+
+@pytest.fixture
+def elevated(world: World) -> User:
+    approver = world.a.users["approver"]
+    change_member(approver, can_approve_risky=True)
+    return approver
+
+
+def justify(order: Proposal, user: User, text: Any = "The feast week", **changes: Any) -> Any:
+    """The approval of a high-risk order by somebody who just read it."""
+    shown = detail(order, user)
+    body = {"content_hash": shown["content_hash"], "revision": shown["revision"]}
+    return post("approve", order.pk, user, {**body, "justification": text, **changes})
+
+
+def test_an_approver_with_the_permission_approves_a_high_risk_order_with_a_justification(
+    world: World, tenant: Tenant, risky: Proposal, elevated: User
+) -> None:
+    shown = detail(risky, elevated)
+    assert (shown["risk_severity"], shown["approve_refusal"]) == ("HIGH", None)
+    response = justify(risky, elevated, "  The feast\nweek ")
+    assert response.status_code == 200, response.content
+    body = response.json()
+    given = {name: body["approval"][name] for name in ("reason", "justification", "revision")}
+    assert body["state"] == "approved"
+    assert given == {"reason": "", "justification": "The feast\nweek", "revision": 1}
+    assert body["approval"]["risk_severity"] == "HIGH"
+    with tenant_context(tenant):
+        approval = Approval.objects.get()
+        event = AuditEvent.objects.get(event_type="proposal.approved")
+        assert event.actor_id == elevated.pk
+        assert event.payload == {
+            "from": "proposed",
+            "to": "approved",
+            "justification": "The feast\nweek",
+            "approval": approval.pk,
+            "content_hash": approval.content_hash,
+            "revision": 1,
+            "risk_severity": "HIGH",
+        }
+
+
+def test_an_approver_without_the_permission_can_only_reject_a_high_risk_order(
+    world: World, risky: Proposal
+) -> None:
+    approver = world.a.users["approver"]
+    shown = detail(risky, approver)
+    assert (shown["approve_refusal"], shown["reject_refusal"]) == ("high_risk", None)
+    assert answer(justify(risky, approver)) == (403, "high_risk")
+    assert answer(decide("approve", risky, approver)) == (403, "high_risk")
+    assert undecided(risky)
+    assert decide("reject", risky, approver).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("changes", "field"),
+    [
+        ({"justification": None}, "justification"),
+        ({"justification": " \n "}, "justification"),
+        ({"justification": "x" * 1001}, "justification"),
+        ({"justification": "a\u202eb"}, "justification"),
+        ({"reason": "Needed"}, "reason"),  # both
+    ],
+)
+def test_a_high_risk_order_needs_a_justification_and_nothing_else(
+    risky: Proposal, elevated: User, changes: dict[str, Any], field: str
+) -> None:
+    response = justify(risky, elevated, **changes)
+    assert answer(response) == (400, "invalid_request")
+    assert set(response.json()["errors"]) == {field}
+    assert undecided(risky)
+
+
+def test_a_reason_does_not_approve_a_high_risk_order(risky: Proposal, elevated: User) -> None:
+    response = decide("approve", risky, elevated)
+    assert answer(response) == (400, "invalid_request")
+    assert set(response.json()["errors"]) == {"justification"}
+    assert undecided(risky)
+
+
+def test_an_order_that_is_not_high_risk_takes_a_reason_only(
+    order: Proposal, elevated: User
+) -> None:
+    for changes, field in (({}, "reason"), ({"reason": "Needed"}, "justification")):
+        response = justify(order, elevated, **changes)
+        assert answer(response) == (400, "invalid_request")
+        assert set(response.json()["errors"]) == {field}
     assert undecided(order)
-    assert decide("reject", order, approver).status_code == 200
+    response = decide("approve", order, elevated)
+    assert response.json()["approval"]["justification"] == ""
+
+
+def test_the_permission_does_not_replace_the_other_rules(
+    world: World, tenant: Tenant, risky: Proposal, elevated: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with monkeypatch.context() as patch:
+        body = {**body_for("approve", detail(risky, elevated)), "justification": "x"}
+        del body["reason"]
+        client = World.client_for(elevated)
+        at(patch, timezone.now() + 6 * MINUTE)
+        url = reverse("proposals:proposal-approve", args=[risky.pk])
+        assert answer(client.post(url, body, format="json")) == (403, "step_up_required")
+    with tenant_context(tenant):
+        line = risky.lines.get()
+        edit_proposal(risky.pk, actor=elevated, lines={line.pk: LineEdit(quantity=Decimal(36))})
+    assert detail(risky, elevated)["approve_refusal"] == "editor"
+    assert answer(justify(risky, elevated)) == (403, "editor")
+    creator = world.a.users["buyer"]
+    enable_mfa(creator)
+    change_member(creator, role="approver", can_approve_risky=True)
+    assert answer(justify(risky, creator)) == (403, "creator")
+    assert undecided(risky)
+
+
+def test_the_permission_is_read_again_inside(
+    tenant: Tenant, risky: Proposal, elevated: User
+) -> None:
+    """An admin takes it away while the request waits."""
+    seen = detail(risky, elevated)["content_hash"]
+    change_member(elevated, can_approve_risky=False)
+    with tenant_context(tenant), pytest.raises(Refused) as refused:
+        approve_proposal(
+            risky.pk,
+            actor=elevated,
+            check_mfa=lambda: None,
+            justification="x",
+            seen_hash=seen,
+            seen_revision=1,
+        )
+    assert refused.value.reason is Refusal.HIGH_RISK
+    assert undecided(risky)
+
+
+def test_other_numbers_of_a_high_check_are_shown_before_a_justification_counts(
+    world: World, tenant: Tenant, risky: Proposal, elevated: User
+) -> None:
+    """Over the cap before and after, by much more now."""
+    with tenant_context(tenant):
+        cap("0.50")
+    assert answer(justify(risky, elevated)) == (409, "risk_changed")
+    assert undecided(risky)
+    checks = {row["kind"]: row for row in get(world, "riskcheck", proposal=risky.pk)}
+    assert checks["BUDGET_CAP"]["numbers"]["budgets"][0]["cap"] == "0.50"
+    response = justify(risky, elevated)
+    assert response.status_code == 200, response.content
+    assert response.json()["approval"]["revision"] == 2
+
+
+def test_other_numbers_of_a_check_that_is_not_high_do_not_stop_an_approval(
+    world: World, tenant: Tenant
+) -> None:
+    approver = world.a.users["approver"]
+    enable_mfa(approver)
+    with tenant_context(tenant):
+        cap("100.00")
+        order = a_proposal(world)
+        cap("200.00")
+    assert decide("approve", order, approver).status_code == 200
+
+
+def test_an_order_whose_high_risk_is_gone_takes_the_normal_path_once_seen(
+    world: World, tenant: Tenant, risky: Proposal
+) -> None:
+    """A default that the owner has not confirmed. The earlier outcome stays stored."""
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        cap(None)
+    assert answer(decide("approve", risky, approver)) == (409, "risk_changed")
+    response = decide("approve", risky, approver)
+    assert response.status_code == 200, response.content
+    approval = response.json()["approval"]
+    assert (approval["revision"], approval["risk_severity"]) == (2, "MEDIUM")
+    with tenant_context(tenant):
+        assert RiskCheck.objects.get(kind="BUDGET_CAP", revision=1).severity == "HIGH"
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"risk_severity": "HIGH", "revision": 1, "reason": "x"},
+        {"risk_severity": "HIGH", "revision": 1, "reason": "x", "justification": "x"},
+        {"risk_severity": "HIGH", "revision": 1, "reason": ""},
+        {"risk_severity": "HIGH", "revision": None, "reason": "", "justification": "x"},
+        {"risk_severity": "MEDIUM", "revision": 1, "reason": "", "justification": "x"},
+        {"risk_severity": "MEDIUM", "revision": None, "reason": "x"},
+        {"risk_severity": None, "revision": 1, "reason": "", "justification": "x"},
+        {"risk_severity": None, "revision": 1, "reason": ""},
+        {"risk_severity": "LOW", "revision": 1, "reason": "x"},
+    ],
+)
+def test_the_database_refuses_an_approval_with_the_wrong_text(
+    tenant: Tenant, risky: Proposal, elevated: User, wrong: dict[str, Any]
+) -> None:
+    with (
+        tenant_context(tenant),
+        pytest.raises(IntegrityError, match="approval_high_risk_justified"),
+        transaction.atomic(),
+    ):
+        Approval.objects.create(
+            proposal=risky,
+            content_hash="1:x",
+            approved_by=elevated,
+            approved_at=timezone.now(),
+            **wrong,
+        )
+
+
+def test_a_justification_never_changes(tenant: Tenant, risky: Proposal, elevated: User) -> None:
+    assert justify(risky, elevated).status_code == 200
+    for change in ("justification = 'other'", "revision = 9", "risk_severity = NULL"):
+        with (
+            tenant_context(tenant),
+            pytest.raises(IntegrityError, match="an approval never changes"),
+            transaction.atomic(),
+            connection.cursor() as cursor,
+        ):
+            cursor.execute(f"UPDATE proposals_approval SET {change}")  # noqa: S608
+    migration = import_module("proposals.migrations.0009_justification")
+    state = MigrationLoader(connection).project_state(("proposals", "0009_justification"))
+    with pytest.raises(RuntimeError, match="Refusing to reverse"):
+        migration.refuse_to_lose_records(state.apps, None)
+
+
+# ---- checks that are missing or fail -------------------------------------------------------------
 
 
 def test_a_proposal_without_every_check_gets_them_first(
@@ -571,6 +791,9 @@ def test_a_check_that_fails_at_the_approval_is_high(
     with tenant_context(tenant):
         assert risk_severity(with_risk(Proposal.objects.all()).get()) == "HIGH"
     assert undecided(order)
+    # As with any other high risk, the stricter path is open (FR-E3).
+    change_member(approver, can_approve_risky=True)
+    assert justify(order, approver).status_code == 200
 
 
 # ---- a supplier, an item or a part that was deactivated ------------------------------------------

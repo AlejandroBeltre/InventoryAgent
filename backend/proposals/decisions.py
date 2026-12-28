@@ -20,10 +20,13 @@ and then checks, in this order:
    and each of two orders that wait counts the other (risk.py), so two approvals cannot pass one cap
    together. When the outcome differs, it is stored as a new revision of the proposal and the
    approval is refused, so that the person decides on what is true now;
-7. to approve: the order is not high risk.
+7. to approve a high-risk order: the person has the permission for those, and writes a justification
+   in place of the reason (FR-F4). An order is high risk with any check of severity HIGH (FR-E3), a
+   check that failed included. Rejecting one needs neither.
 
-HIGH RISK (FR-F4): nobody can approve such an order yet, with the elevated permission or without it.
-S5-07 adds that path, with its written justification. Rejecting one is allowed.
+The risk that counts is the one at the moment of the approval. An order whose high risk is gone by
+then takes the normal path, after the person has seen the new outcome. The owner has not confirmed
+that default. The earlier outcome stays stored under its revision.
 """
 
 from __future__ import annotations
@@ -101,15 +104,20 @@ def refusal(proposal: Proposal, user_id: int, actions: frozenset[Action]) -> Ref
     return None
 
 
-def approval_refusal(proposal: Proposal, severity: RiskSeverity | None) -> Refusal | None:
-    """Why nobody can approve it as it is now, or None. It can still be rejected."""
+def approval_refusal(
+    proposal: Proposal, severity: RiskSeverity | None, actions: frozenset[Action]
+) -> Refusal | None:
+    """Why a person who may do these actions cannot approve it as it is now, or None. They can still
+    reject it."""
     inactive_line = Q(item__is_active=False) | Q(supplier_part__is_active=False)
     if (
         not proposal.supplier.is_active
         or proposal.lines.filter(inactive_line, removed_at__isnull=True).exists()
     ):
         return Refusal.INACTIVE
-    return Refusal.HIGH_RISK if severity is RiskSeverity.HIGH else None
+    if severity is RiskSeverity.HIGH and Action.APPROVE_RISKY_PO not in actions:
+        return Refusal.HIGH_RISK
+    return None
 
 
 def approve_proposal(
@@ -117,14 +125,16 @@ def approve_proposal(
     *,
     actor: Any,
     check_mfa: Callable[[], None],
-    reason: str,
     seen_hash: str,
     seen_revision: int,
+    reason: str = "",
+    justification: str = "",
 ) -> None:
     """Approve the contents and the risk outcomes that the person saw, or nothing.
 
-    `check_mfa` raises unless the login has a fresh MFA proof. Raises Refused, ProposalChanged,
-    RiskChanged, Busy, Proposal.DoesNotExist, or ValueError for a bad reason.
+    A high-risk order takes a `justification`, any other a `reason`, never both. `check_mfa` raises
+    unless the login has a fresh MFA proof. Raises Refused, ProposalChanged, RiskChanged, Busy,
+    WrongText, Proposal.DoesNotExist, or ValueError for a text that is too long.
     """
     with _decision():
         actions = lock_allowed_actions(actor)
@@ -135,17 +145,15 @@ def approve_proposal(
         risk_changed = proposal.revision != seen_revision or recheck_proposal(proposal, actor)
         if not risk_changed:
             severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
-            if reason_against := approval_refusal(proposal, severity):
+            if reason_against := approval_refusal(proposal, severity, actions):
                 raise Refused(reason_against)
             approve(
                 proposal_id,
                 actor=actor,
-                reason=reason,
                 seen_hash=seen_hash,
-                details={
-                    "revision": proposal.revision,
-                    "risk_severity": severity.value if severity else None,
-                },
+                severity=severity,
+                reason=reason,
+                justification=justification,
             )
     # Only now, so that the new outcomes are committed.
     if risk_changed:

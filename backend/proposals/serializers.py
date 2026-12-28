@@ -7,6 +7,7 @@ from typing import Any
 from accounts.permissions import allowed_actions
 from catalog.serializers import StrictCharField, StrictIntegerField
 from django.utils.translation import get_language
+from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tenants.models import Currency
@@ -136,6 +137,19 @@ class ApprovalSerializer(serializers.ModelSerializer[Approval]):
     voided_at = serializers.DateTimeField(
         allow_null=True, help_text="When it stopped to count. Null while it is valid."
     )
+    reason = serializers.CharField(help_text="Empty when there is a justification.")
+    justification = serializers.CharField(
+        help_text="Of the approval of a high-risk order. Empty for any other."
+    )
+    revision = serializers.IntegerField(
+        allow_null=True, help_text="The revision of the risk checks that were approved."
+    )
+    risk_severity = serializers.ChoiceField(
+        choices=RISK_SEVERITIES,
+        allow_null=True,
+        help_text="The highest severity then. Null when every check passed. When the revision is "
+        "null too, it was not recorded.",
+    )
 
     class Meta:
         model = Approval
@@ -144,6 +158,9 @@ class ApprovalSerializer(serializers.ModelSerializer[Approval]):
             "approved_by",
             "approved_at",
             "reason",
+            "justification",
+            "revision",
+            "risk_severity",
             "content_hash",
             "voided_at",
             "voided_by",
@@ -179,9 +196,24 @@ class RejectSerializer(serializers.Serializer[Any]):
 
 
 class ApproveSerializer(RejectSerializer):
+    """One text: `justification` when the `risk_severity` is HIGH, `reason` when it is not."""
+
+    reason = ReasonField(
+        max_length=REASON_LENGTH, required=False, help_text="Unless the order is high risk."
+    )
+    justification = ReasonField(
+        max_length=REASON_LENGTH, required=False, help_text="Of a high-risk order."
+    )
     revision = StrictIntegerField(
         min_value=1, help_text="revision of the risk checks that the person saw."
     )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        # decisions.py knows which of the two the order takes.
+        if "reason" not in attrs and "justification" not in attrs:
+            message = _("Send a reason, or a justification when the order is high risk.")
+            raise serializers.ValidationError({"reason": [message]})
+        return attrs
 
 
 _REFUSAL = serializers.ChoiceField(choices=REFUSALS, allow_null=True)
@@ -207,7 +239,8 @@ class ProposalDetailSerializer(ProposalSerializer):
     rejection = serializers.SerializerMethodField(help_text="Null unless somebody rejected it.")
     approve_refusal = serializers.SerializerMethodField(
         help_text="Why the caller cannot approve it. Null when they can, after a fresh MFA check. "
-        "The checks run again at that moment."
+        "`high_risk` comes from the stored risk checks. They run again at an approval, so it can "
+        "have another answer."
     )
     reject_refusal = serializers.SerializerMethodField(
         help_text="Why the caller cannot reject it. Null when they can, after a fresh MFA check."
@@ -245,7 +278,9 @@ class ProposalDetailSerializer(ProposalSerializer):
 
     @extend_schema_field(_REFUSAL)
     def get_approve_refusal(self, proposal: Proposal) -> str | None:
-        return self._refusal(proposal) or approval_refusal(proposal, risk_severity(proposal))
+        return self._refusal(proposal) or approval_refusal(
+            proposal, risk_severity(proposal), allowed_actions(self.context["request"])
+        )
 
     @extend_schema_field(_REFUSAL)
     def get_reject_refusal(self, proposal: Proposal) -> str | None:

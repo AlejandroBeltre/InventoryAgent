@@ -1100,8 +1100,20 @@ msgstr "Solo el rol Aprobador puede aprobar o rechazar una propuesta."
 msgid "The supplier, an item or a supplier part of this order is no longer active, so the order cannot be approved. Activate it again or reject the proposal."
 msgstr "El proveedor, un artículo o una relación proveedor-artículo de este pedido ya no está activo, así que el pedido no se puede aprobar. Actívelo de nuevo o rechace la propuesta."
 
-msgid "This order is high risk, so it cannot be approved in the normal way."
-msgstr "Este pedido es de alto riesgo, así que no se puede aprobar de la forma normal."
+msgid "This order is high risk. Only an approver with permission for high-risk orders can approve it."
+msgstr "Este pedido es de alto riesgo. Solo puede aprobarlo un aprobador con permiso para pedidos de alto riesgo."
+
+msgid "This order is high risk. To approve it you must write a justification."
+msgstr "Este pedido es de alto riesgo. Para aprobarlo debe escribir una justificación."
+
+msgid "This order is high risk. Send a justification, not a reason."
+msgstr "Este pedido es de alto riesgo. Envíe una justificación, no un motivo."
+
+msgid "This order is not high risk. Send a reason, not a justification."
+msgstr "Este pedido no es de alto riesgo. Envíe un motivo, no una justificación."
+
+msgid "Send a reason, or a justification when the order is high risk."
+msgstr "Envíe un motivo, o una justificación si el pedido es de alto riesgo."
 
 msgid "The proposal changed after you opened it. Look at the current version."
 msgstr "La propuesta cambió después de que usted la abrió. Revise la versión actual."

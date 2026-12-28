@@ -353,6 +353,7 @@ def test_skip_rule_only_exempts_backend_tests_and_app_migrations() -> None:
 
 EVASIONS = [
     "from accounts.models import Membership",
+    "from accounts.step_up import mfa",
     "from accounts.models import Membership as M\nM.objects.all()",
     "from accounts.models import User as U\nU.objects.all()",
     "from accounts import models\nmodels.Membership.objects.all()",

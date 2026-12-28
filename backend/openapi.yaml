@@ -2847,8 +2847,9 @@ paths:
         Approve exactly what the caller saw. Nothing is sent to the supplier.
 
         With `risk_changed` the current risk checks are stored, and the proposal has a new
-        `revision`: read both again. A high-risk order is refused, and so is
-        one whose supplier, item or supplier part was deactivated.
+        `revision`: read both again. An order with the `risk_severity` HIGH needs an approver with
+        permission for high-risk orders, and a `justification` in place of the `reason`. An order
+        whose supplier, item or supplier part was deactivated is refused.
       parameters:
       - in: path
         name: id
@@ -4907,7 +4908,24 @@ components:
           readOnly: true
         reason:
           type: string
-          readOnly: true
+          description: Empty when there is a justification.
+        justification:
+          type: string
+          description: Of the approval of a high-risk order. Empty for any other.
+        revision:
+          type: integer
+          nullable: true
+          description: The revision of the risk checks that were approved.
+        risk_severity:
+          nullable: true
+          description: |-
+            The highest severity then. Null when every check passed. When the revision is null too, it was not recorded.
+
+            * `MEDIUM` - MEDIUM
+            * `HIGH` - HIGH
+          oneOf:
+          - $ref: '#/components/schemas/RiskSeverityEnum'
+          - $ref: '#/components/schemas/NullEnum'
         content_hash:
           type: string
           readOnly: true
@@ -4925,28 +4943,38 @@ components:
       - approved_by
       - content_hash
       - id
+      - justification
       - reason
+      - revision
+      - risk_severity
       - voided_at
       - voided_by
     ApproveRequest:
       type: object
+      description: 'One text: `justification` when the `risk_severity` is HIGH, `reason`
+        when it is not.'
       properties:
         reason:
           type: string
           minLength: 1
+          description: Unless the order is high risk.
           maxLength: 1000
         content_hash:
           type: string
           minLength: 1
           description: content_hash of the proposal that the person saw.
           maxLength: 80
+        justification:
+          type: string
+          minLength: 1
+          description: Of a high-risk order.
+          maxLength: 1000
         revision:
           type: integer
           minimum: 1
           description: revision of the risk checks that the person saw.
       required:
       - content_hash
-      - reason
       - revision
     BlankEnum:
       enum:
@@ -8292,7 +8320,8 @@ components:
           description: Null unless somebody rejected it.
         approve_refusal:
           description: Why the caller cannot approve it. Null when they can, after
-            a fresh MFA check. The checks run again at that moment.
+            a fresh MFA check. `high_risk` comes from the stored risk checks. They
+            run again at an approval, so it can have another answer.
           nullable: true
           readOnly: true
           oneOf:
@@ -9087,6 +9116,9 @@ components:
       - MEDIUM
       - HIGH
       type: string
+      description: |-
+        * `MEDIUM` - MEDIUM
+        * `HIGH` - HIGH
     RiskStatusEnum:
       enum:
       - PASSED
