@@ -1,8 +1,8 @@
 """Turn the current forecasts into proposals: one draft purchase order per supplier (FR-D4).
 
 `generate` does everything in one transaction, inside the request: either every active item has its
-plan and every order its line, or nothing was written. There is no other way to create a proposal,
-and nothing here can approve one.
+plan, every order its line and every proposal its risk checks, or nothing was written. There is no
+other way to create a proposal, and nothing here can approve one.
 
 New proposals replace the earlier ones that nobody approved: those are cancelled in the same
 transaction (owner decision 2026-12-28). Approved ones stay, and count as stock on order.
@@ -38,6 +38,7 @@ from .explanations import explain
 from .models import ItemPlan, Proposal, ProposalLine, ProposalRun, State
 from .planning import ItemFacts, plan_item
 from .positions import read_positions
+from .risk import check_proposals
 from .states import change_state, lock_proposed
 
 BATCH = 500  # rows per query, insert and audit event of plans
@@ -92,6 +93,7 @@ def generate(user: Any) -> ProposalRun:
                 )
             _save_plans(run, plans, user)
             proposals = _save_proposals(run, orders, tenant.currency_code, user)
+            check_proposals(run, user)
             record_event(
                 event_type="proposal_run.completed",
                 actor=user,

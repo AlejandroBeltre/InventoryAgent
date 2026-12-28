@@ -611,7 +611,8 @@ def test_the_grants_script_lists_exactly_the_client_tables() -> None:
     listed = re.findall(r"^\\set no_delete_tables '([^']*)'$", sql, flags=re.MULTILINE)
     assert len(listed) == 1
     tables = {m._meta.db_table for m in apps.get_models() if issubclass(m, SoftDeletableModel)}
-    assert set(listed[0].split(",")) == tables
+    # Not a client record, but nobody may erase it: the outcome of a risk check (S5-05).
+    assert set(listed[0].split(",")) == tables | {"proposals_riskcheck"}
 
 
 @POSTGRES

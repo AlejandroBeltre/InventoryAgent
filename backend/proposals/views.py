@@ -5,6 +5,7 @@
     GET  proposals/?run=<id>, proposals/<id>/  one draft purchase order per supplier
     GET  proposal-lines/?proposal=<id>         its lines, with explanation, inputs and versions
     GET  item-plans/?run=<id>&status=NO_ORDER  the outcome of every item, ordered or not
+    GET  risk-checks/?proposal=<id>            what the risk checks found, passed ones included
 
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW, another
 tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO.
@@ -32,12 +33,27 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from . import services
-from .models import STATUSES, ItemPlan, Proposal, ProposalLine, ProposalRun, Reason, Source, State
+from .models import (
+    RISK_KINDS,
+    RISK_SEVERITIES,
+    RISK_STATUSES,
+    STATUSES,
+    ItemPlan,
+    Proposal,
+    ProposalLine,
+    ProposalRun,
+    Reason,
+    RiskCheck,
+    Source,
+    State,
+)
+from .risk import with_risk
 from .serializers import (
     ItemPlanSerializer,
     ProposalLineSerializer,
     ProposalRunSerializer,
     ProposalSerializer,
+    RiskCheckSerializer,
 )
 
 CAN_CREATE_PO = require(Action.CREATE_PO)
@@ -122,8 +138,13 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     def get_queryset(self) -> Any:
         # PostgreSQL rounds a half away from zero, as ProposalLine.amount does.
         amount = Round(F("lines__quantity") * F("lines__unit_cost"), 2)
-        return Proposal.objects.select_related("supplier").annotate(
-            line_count=Count("lines"), total=Sum(amount)
+        return (
+            with_risk(Proposal.objects.all())
+            .select_related("supplier")
+            .annotate(
+                line_count=Count("lines"),
+                total=Sum(amount),
+            )
         )
 
 
@@ -160,3 +181,21 @@ class ItemPlanViewSet(ListMixin):
 
     def get_queryset(self) -> Any:
         return ItemPlan.objects.select_related("item")
+
+
+class RiskCheckViewSet(ListMixin):
+    """The outcome of every risk check. Filter by `proposal`. A flag is one with a severity."""
+
+    serializer_class = RiskCheckSerializer
+    ordering_map = {"id": "id", "kind": "kind"}
+    default_ordering = ["id"]
+    query_filters = {
+        "proposal": QueryFilter("proposal_id", parse_id_param),
+        "line": QueryFilter("line_id", parse_id_param),
+        "kind": QueryFilter("kind", choice_param(tuple(RISK_KINDS))),
+        "status": QueryFilter("status", choice_param(tuple(RISK_STATUSES))),
+        "severity": QueryFilter("severity", choice_param(tuple(RISK_SEVERITIES))),
+    }
+
+    def get_queryset(self) -> Any:
+        return RiskCheck.objects.select_related("line__item")

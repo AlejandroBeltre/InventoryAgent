@@ -20,6 +20,7 @@ paths:
           - forecast_run_failed
           - forecast_run_partial
           - proposal_run_partial
+          - risk_check_failed
           - forecast_run_without_rates
       - in: query
         name: ordering
@@ -3067,6 +3068,103 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/risk-checks/:
+    get:
+      operationId: risk_checks_list
+      description: The outcome of every risk check. Filter by `proposal`. A flag is
+        one with a severity.
+      parameters:
+      - in: query
+        name: kind
+        schema:
+          type: string
+          enum:
+          - UNIT_PRICE
+          - QUANTITY
+          - NEW_SUPPLIER
+          - DUPLICATE
+      - in: query
+        name: line
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - in: query
+        name: ordering
+        schema:
+          type: array
+          items:
+            type: string
+            enum:
+            - id
+            - kind
+            - -id
+            - -kind
+          minItems: 1
+          maxItems: 3
+        description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
+          Default: id. The id is always the last key.'
+        explode: false
+        style: form
+      - in: query
+        name: page
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999
+        description: Page number (1 or more). A page past the end is a 400.
+      - in: query
+        name: page_size
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 100
+        description: Rows per page (default 25, at most 100).
+      - in: query
+        name: proposal
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 999999999999999999
+      - name: search
+        required: false
+        in: query
+        description: A search term.
+        schema:
+          type: string
+      - in: query
+        name: severity
+        schema:
+          type: string
+          enum:
+          - MEDIUM
+          - HIGH
+      - in: query
+        name: status
+        schema:
+          type: string
+          enum:
+          - PASSED
+          - FLAGGED
+          - INSUFFICIENT_DATA
+          - FAILED
+      tags:
+      - risk-checks
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaginatedRiskCheckList'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/sales/:
     get:
       operationId: sales_list
@@ -4515,12 +4613,14 @@ components:
       - forecast_run_failed
       - forecast_run_partial
       - proposal_run_partial
+      - risk_check_failed
       - forecast_run_without_rates
       type: string
       description: |-
         * `forecast_run_failed` - forecast_run_failed
         * `forecast_run_partial` - forecast_run_partial
         * `proposal_run_partial` - proposal_run_partial
+        * `risk_check_failed` - risk_check_failed
         * `forecast_run_without_rates` - forecast_run_without_rates
     BlankEnum:
       enum:
@@ -6677,6 +6777,29 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Purchase'
+    PaginatedRiskCheckList:
+      type: object
+      required:
+      - count
+      - results
+      properties:
+        count:
+          type: integer
+          example: 123
+        next:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=4
+        previous:
+          type: string
+          nullable: true
+          format: uri
+          example: http://api.example.org/accounts/?page=2
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/RiskCheck'
     PaginatedSaleList:
       type: object
       required:
@@ -7479,6 +7602,23 @@ components:
           format: decimal
           pattern: ^-?\d{0,28}(?:\.\d{0,2})?$
           description: The sum of the amounts of the lines.
+        risk_severity:
+          description: The highest severity of its risk checks, and HIGH when one
+            is missing. Null only when all of them passed.
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/RiskSeverityEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        risk_checked:
+          type: boolean
+          description: Whether it has every risk check.
+        high_risk_checks:
+          type: integer
+          description: Risk checks with the severity HIGH.
+        medium_risk_checks:
+          type: integer
+          description: With the severity MEDIUM.
         created_at:
           type: string
           format: date-time
@@ -7486,8 +7626,12 @@ components:
       required:
       - created_at
       - currency_code
+      - high_risk_checks
       - id
       - line_count
+      - medium_risk_checks
+      - risk_checked
+      - risk_severity
       - run
       - state
       - supplier
@@ -7729,6 +7873,236 @@ components:
         * `role_admin` - role_admin
         * `tenant_setting` - tenant_setting
         * `admin_reset` - admin_reset
+    RiskCheck:
+      type: object
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        proposal:
+          type: integer
+        line:
+          type: integer
+          nullable: true
+          description: Null for a check of the whole order.
+        item_sku:
+          type: string
+          nullable: true
+          readOnly: true
+        item_name:
+          type: string
+          nullable: true
+          readOnly: true
+        kind:
+          $ref: '#/components/schemas/RiskKindEnum'
+        status:
+          $ref: '#/components/schemas/RiskStatusEnum'
+        severity:
+          nullable: true
+          description: |-
+            Null only when the check passed.
+
+            * `MEDIUM` - MEDIUM
+            * `HIGH` - HIGH
+          oneOf:
+          - $ref: '#/components/schemas/RiskSeverityEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        reason:
+          $ref: '#/components/schemas/RiskReasonEnum'
+        message:
+          type: string
+          readOnly: true
+          description: The reason in words, with its numbers.
+        rules_version:
+          type: string
+          readOnly: true
+        numbers:
+          allOf:
+          - $ref: '#/components/schemas/RiskNumbers'
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+      required:
+      - created_at
+      - id
+      - item_name
+      - item_sku
+      - kind
+      - line
+      - message
+      - numbers
+      - proposal
+      - reason
+      - rules_version
+      - severity
+      - status
+    RiskKindEnum:
+      enum:
+      - UNIT_PRICE
+      - QUANTITY
+      - NEW_SUPPLIER
+      - DUPLICATE
+      type: string
+      description: |-
+        * `UNIT_PRICE` - UNIT_PRICE
+        * `QUANTITY` - QUANTITY
+        * `NEW_SUPPLIER` - NEW_SUPPLIER
+        * `DUPLICATE` - DUPLICATE
+    RiskNumbers:
+      type: object
+      description: What the check compared. A number that its kind of check does not
+        have is null.
+      properties:
+        unit_cost:
+          type: string
+          nullable: true
+        typical_cost:
+          type: string
+          nullable: true
+          description: The median of the past purchases of the item.
+        change_percent:
+          type: string
+          nullable: true
+        purchases:
+          type: integer
+          nullable: true
+          description: 'The past purchases: of the item, or from the supplier in NEW_SUPPLIER.'
+        history_days:
+          type: integer
+          nullable: true
+        min_purchases:
+          type: integer
+          nullable: true
+        above_medium_percent:
+          type: string
+          nullable: true
+        above_high_percent:
+          type: string
+          nullable: true
+        below_medium_percent:
+          type: string
+          nullable: true
+        quantity:
+          type: string
+          nullable: true
+        position:
+          type: string
+          nullable: true
+          description: In stock plus on order.
+        needed:
+          type: string
+          nullable: true
+          description: The need in the forecast.
+        stock_after:
+          type: string
+          nullable: true
+          description: The position plus the order.
+        times_needed:
+          type: string
+          nullable: true
+        medium_times:
+          type: string
+          nullable: true
+        high_times:
+          type: string
+          nullable: true
+        first_purchase:
+          type: string
+          format: date
+          nullable: true
+        days:
+          type: integer
+          nullable: true
+        tolerance_percent:
+          type: string
+          nullable: true
+        recent_orders:
+          type: integer
+          nullable: true
+        other_quantity:
+          type: string
+          nullable: true
+          description: Of the most similar recent order.
+        other_date:
+          type: string
+          format: date
+          nullable: true
+      required:
+      - above_high_percent
+      - above_medium_percent
+      - below_medium_percent
+      - change_percent
+      - days
+      - first_purchase
+      - high_times
+      - history_days
+      - medium_times
+      - min_purchases
+      - needed
+      - other_date
+      - other_quantity
+      - position
+      - purchases
+      - quantity
+      - recent_orders
+      - stock_after
+      - times_needed
+      - tolerance_percent
+      - typical_cost
+      - unit_cost
+    RiskReasonEnum:
+      enum:
+      - PRICE_IN_RANGE
+      - PRICE_ABOVE_HISTORY
+      - PRICE_BELOW_HISTORY
+      - PRICE_HISTORY_SHORT
+      - QUANTITY_IN_RANGE
+      - QUANTITY_ABOVE_FORECAST
+      - QUANTITY_BELOW_FORECAST
+      - NO_FORECAST
+      - SUPPLIER_KNOWN
+      - SUPPLIER_NEW
+      - NO_PURCHASE_HISTORY
+      - NO_DUPLICATE
+      - SAME_ORDER_AGAIN
+      - ITEM_ORDERED_RECENTLY
+      - CHECK_FAILED
+      type: string
+      description: |-
+        * `PRICE_IN_RANGE` - PRICE_IN_RANGE
+        * `PRICE_ABOVE_HISTORY` - PRICE_ABOVE_HISTORY
+        * `PRICE_BELOW_HISTORY` - PRICE_BELOW_HISTORY
+        * `PRICE_HISTORY_SHORT` - PRICE_HISTORY_SHORT
+        * `QUANTITY_IN_RANGE` - QUANTITY_IN_RANGE
+        * `QUANTITY_ABOVE_FORECAST` - QUANTITY_ABOVE_FORECAST
+        * `QUANTITY_BELOW_FORECAST` - QUANTITY_BELOW_FORECAST
+        * `NO_FORECAST` - NO_FORECAST
+        * `SUPPLIER_KNOWN` - SUPPLIER_KNOWN
+        * `SUPPLIER_NEW` - SUPPLIER_NEW
+        * `NO_PURCHASE_HISTORY` - NO_PURCHASE_HISTORY
+        * `NO_DUPLICATE` - NO_DUPLICATE
+        * `SAME_ORDER_AGAIN` - SAME_ORDER_AGAIN
+        * `ITEM_ORDERED_RECENTLY` - ITEM_ORDERED_RECENTLY
+        * `CHECK_FAILED` - CHECK_FAILED
+    RiskSeverityEnum:
+      enum:
+      - MEDIUM
+      - HIGH
+      type: string
+    RiskStatusEnum:
+      enum:
+      - PASSED
+      - FLAGGED
+      - INSUFFICIENT_DATA
+      - FAILED
+      type: string
+      description: |-
+        * `PASSED` - PASSED
+        * `FLAGGED` - FLAGGED
+        * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+        * `FAILED` - FAILED
     RoleEnum:
       enum:
       - admin
