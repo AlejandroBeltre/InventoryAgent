@@ -11,6 +11,8 @@ A `ProposalRun` turns one completed forecast run into proposals, once. It leaves
 
 `ItemPlan.source` says which rule made the plan. `services.generate` is the only writer.
 
+Every proposal has its risk checks (FR-E1) in `RiskCheck`, written with it by `risk.py`.
+
 `Proposal.state` changes only through `states.change_state` (FR-F1). Every other write of it is
 refused here, and the database refuses a move that is not in the table of states.py.
 
@@ -43,6 +45,7 @@ from tenants.models import (
 from tenants.soft_delete import LIVE, SoftDeletableModel
 
 from engine.policy import PolicyReason, PolicyStatus
+from engine.risk import STATUS_OF_REASON, RiskKind, RiskReason, RiskSeverity, RiskStatus
 
 CENT = Decimal("0.01")
 
@@ -318,3 +321,88 @@ class ProposalLine(TenantOwnedModel):
     def amount(self) -> Decimal:
         """Rounded to cents, half up. A proposal's total is the sum of these."""
         return (self.quantity * self.unit_cost).quantize(CENT, ROUND_HALF_UP)
+
+
+RISK_KINDS = [kind.value for kind in RiskKind]
+RISK_STATUSES = [status.value for status in RiskStatus]
+RISK_SEVERITIES = [severity.value for severity in RiskSeverity]
+RISK_REASONS = [reason.value for reason in RiskReason]
+# The checks of the whole order. The others check one line.
+ORDER_RISK_KINDS = [RiskKind.NEW_SUPPLIER.value]
+LINE_RISK_KINDS = [kind for kind in RISK_KINDS if kind not in ORDER_RISK_KINDS]
+
+
+def _reasons_fit_status() -> Q:
+    allowed = Q()
+    for status in RISK_STATUSES:
+        reasons = [reason.value for reason, fits in STATUS_OF_REASON.items() if fits == status]
+        allowed |= Q(status=status, reason__in=reasons)
+    return allowed
+
+
+class RiskCheck(TenantOwnedModel):
+    """The outcome of one risk check of a proposal, or of one of its lines (FR-E1, FR-E2).
+
+    A check that passed has a row too, so a missing check cannot look like a passed one. `severity`
+    is null only then. A row never changes: a database trigger refuses it. The application's
+    database role cannot delete one either (.github/scripts/db-grants.sql).
+    """
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="risk_checks")
+    line = models.ForeignKey(
+        ProposalLine, null=True, on_delete=models.PROTECT, related_name="risk_checks"
+    )
+    kind = models.CharField(max_length=30, choices=[(k, k) for k in RISK_KINDS])
+    status = models.CharField(max_length=30, choices=[(s, s) for s in RISK_STATUSES])
+    severity = models.CharField(  # noqa: DJ001
+        max_length=10, choices=[(s, s) for s in RISK_SEVERITIES], null=True
+    )
+    reason = models.CharField(max_length=40, choices=[(r, r) for r in RISK_REASONS])
+    rules_version = models.CharField(max_length=40)
+    # What the check compared, with its limits (engine/risk.py has the keys). Decimals are strings.
+    numbers = models.JSONField(default=dict)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta(TenantOwnedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "line", "kind"],
+                condition=Q(line__isnull=False),
+                name="uniq_riskcheck_line_kind",
+            ),
+            models.UniqueConstraint(
+                fields=["tenant", "proposal", "kind"],
+                condition=Q(line__isnull=True),
+                name="uniq_riskcheck_proposal_kind",
+            ),
+            models.CheckConstraint(
+                condition=Q(kind__in=ORDER_RISK_KINDS, line__isnull=True)
+                | Q(kind__in=LINE_RISK_KINDS, line__isnull=False),
+                name="riskcheck_kind_fits_line",
+            ),
+            models.CheckConstraint(
+                condition=Q(status=RiskStatus.PASSED.value, severity__isnull=True)
+                | Q(
+                    status__in=[s for s in RISK_STATUSES if s != RiskStatus.PASSED],
+                    severity__in=RISK_SEVERITIES,
+                    # `severity IN (...)` is unknown for null, which a check lets through.
+                    severity__isnull=False,
+                ),
+                name="riskcheck_severity_unless_passed",
+            ),
+            models.CheckConstraint(
+                condition=~Q(status=RiskStatus.FAILED.value)
+                | Q(severity=RiskSeverity.HIGH.value, severity__isnull=False),
+                name="riskcheck_failed_is_high",
+            ),
+            models.CheckConstraint(
+                condition=_reasons_fit_status(), name="riskcheck_reason_fits_status"
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["tenant", "proposal", "severity"], name="riskcheck_proposal_idx")
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"{self.kind} check {self.pk} of proposal {self.proposal_id}"

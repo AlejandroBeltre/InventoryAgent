@@ -25,7 +25,7 @@ from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, Stoc
 from imports import views as import_views
 from imports.models import ImportFile, ImportJob, ImportRowError
 from policies.models import PolicySettings
-from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun
+from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun, RiskCheck
 from proposals.serializers import PlanInputsSerializer, PlanNumbersSerializer
 from tenants.context import tenant_context
 from tenants.models import Tenant
@@ -1099,6 +1099,21 @@ def _seed_line(tenant: Tenant) -> ProposalLine:
     return line
 
 
+def _seed_risk_check(tenant: Tenant) -> RiskCheck:
+    line = _seed_line(tenant)
+    check: RiskCheck = RiskCheck.objects.create(
+        proposal=line.proposal,
+        line=line,
+        kind="QUANTITY",
+        status="INSUFFICIENT_DATA",
+        severity="MEDIUM",
+        reason="NO_FORECAST",
+        rules_version="risk-1",
+        numbers={"quantity": "4.000"},
+    )
+    return check
+
+
 _PROPOSAL_ROUTES: tuple[tuple[str, type[Any], Any, Any, tuple[Kind, ...], str], ...] = (
     (
         "proposalrun",
@@ -1122,6 +1137,14 @@ _PROPOSAL_ROUTES: tuple[tuple[str, type[Any], Any, Any, tuple[Kind, ...], str], 
         ItemPlan,
         lambda t: _seed_line(t).plan,
         lambda o: o.item.sku,
+        ("list",),
+        _GENERATED,
+    ),
+    (
+        "riskcheck",
+        RiskCheck,
+        _seed_risk_check,
+        lambda o: o.line.item.sku,
         ("list",),
         _GENERATED,
     ),

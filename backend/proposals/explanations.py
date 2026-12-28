@@ -8,17 +8,18 @@ the approver sees.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from catalog.units import UNITS
 from django.conf import settings
-from django.utils import formats, translation
+from django.utils import translation
 from django.utils.translation import gettext as _
 
 from engine.tiers import TierStatus
 
+from .formats import date_text as _date
+from .formats import number_text as _number
 from .models import Source
 
 
@@ -134,13 +135,3 @@ def _manual_sentences(inputs: Mapping[str, Any], numbers: Mapping[str, Any]) -> 
             _("Check the stock first: the stock records of this item contradict each other.")
         )
     return [sentence % values for sentence in sentences]
-
-
-def _number(value: Decimal | str | int) -> str:
-    """1234.500 as 1,234.5, in both languages: the interface uses the same format (es-419)."""
-    text = f"{Decimal(value):,f}"
-    return text.rstrip("0").rstrip(".") if "." in text else text
-
-
-def _date(day: str) -> str:
-    return str(formats.date_format(date.fromisoformat(day)))

@@ -998,5 +998,53 @@ msgstr "There are %(on_hand)s in stock (counted on %(count_date)s, plus the move
 msgid "The stock ends above the maximum by %(above_maximum)s."
 msgstr "The stock ends above the maximum by %(above_maximum)s."
 
+msgid "Proposal run %(run)s: %(failed)s of %(total)s risk checks failed with an error. Their purchase orders count as high risk."
+msgstr "Proposal run %(run)s: %(failed)s of %(total)s risk checks failed with an error. Their purchase orders count as high risk."
+
+msgid "The unit cost of %(unit_cost)s is close to the typical %(typical_cost)s (purchases in the last %(history_days)s days: %(purchases)s)."
+msgstr "The unit cost of %(unit_cost)s is close to the typical %(typical_cost)s (purchases in the last %(history_days)s days: %(purchases)s)."
+
+msgid "The unit cost of %(unit_cost)s is %(change_size)s%% above the typical %(typical_cost)s (purchases in the last %(history_days)s days: %(purchases)s)."
+msgstr "The unit cost of %(unit_cost)s is %(change_size)s%% above the typical %(typical_cost)s (purchases in the last %(history_days)s days: %(purchases)s)."
+
+msgid "The unit cost of %(unit_cost)s is %(change_size)s%% below the typical %(typical_cost)s (purchases in the last %(history_days)s days: %(purchases)s). Check the unit and the pack size."
+msgstr "The unit cost of %(unit_cost)s is %(change_size)s%% below the typical %(typical_cost)s (purchases in the last %(history_days)s days: %(purchases)s). Check the unit and the pack size."
+
+msgid "The unit cost of %(unit_cost)s could not be checked: there are too few purchases of this item in the last %(history_days)s days (found: %(purchases)s, needed: %(min_purchases)s)."
+msgstr "The unit cost of %(unit_cost)s could not be checked: there are too few purchases of this item in the last %(history_days)s days (found: %(purchases)s, needed: %(min_purchases)s)."
+
+msgid "With this order of %(quantity)s the stock is %(stock_after)s. The forecast needs %(needed)s."
+msgstr "With this order of %(quantity)s the stock is %(stock_after)s. The forecast needs %(needed)s."
+
+msgid "With this order of %(quantity)s the stock is %(stock_after)s, which is %(times_needed)s times the %(needed)s that the forecast needs."
+msgstr "With this order of %(quantity)s the stock is %(stock_after)s, which is %(times_needed)s times the %(needed)s that the forecast needs."
+
+msgid "With this order of %(quantity)s the stock is %(stock_after)s, which is less than the %(needed)s that the forecast needs."
+msgstr "With this order of %(quantity)s the stock is %(stock_after)s, which is less than the %(needed)s that the forecast needs."
+
+msgid "The quantity of %(quantity)s could not be checked: this item has no forecast."
+msgstr "The quantity of %(quantity)s could not be checked: this item has no forecast."
+
+msgid "This supplier has earlier purchases (%(purchases)s, the first on %(first_purchase)s)."
+msgstr "This supplier has earlier purchases (%(purchases)s, the first on %(first_purchase)s)."
+
+msgid "This is the first order to this supplier: it has no recorded purchases."
+msgstr "This is the first order to this supplier: it has no recorded purchases."
+
+msgid "It could not be checked whether this supplier is new: no purchase from any supplier is recorded."
+msgstr "It could not be checked whether this supplier is new: no purchase from any supplier is recorded."
+
+msgid "This item has no other order in the last %(days)s days."
+msgstr "This item has no other order in the last %(days)s days."
+
+msgid "Possible duplicate: this item was already ordered from the same supplier, or approved for it, on %(other_date)s, with a quantity of %(other_quantity)s. This order has %(quantity)s."
+msgstr "Possible duplicate: this item was already ordered from the same supplier, or approved for it, on %(other_date)s, with a quantity of %(other_quantity)s. This order has %(quantity)s."
+
+msgid "This item was already ordered or approved on %(other_date)s, with another quantity or from another supplier (%(other_quantity)s). This order has %(quantity)s."
+msgstr "This item was already ordered or approved on %(other_date)s, with another quantity or from another supplier (%(other_quantity)s). This order has %(quantity)s."
+
+msgid "This check failed with an error. Check it by hand."
+msgstr "This check failed with an error. Check it by hand."
+
 msgid "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
 msgstr "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
