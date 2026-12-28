@@ -529,6 +529,42 @@ describe("cancel an approved or ordered order", () => {
     expect(count(READ)).toBe(2); // busy: the page stays, to try again
   });
 
+  test("a code that is accepted after the person kept the order cancels nothing", async () => {
+    let accept = (): void => undefined;
+    const waiting = new Promise<Response>((resolve) => {
+      accept = () => {
+        resolve(json(200, { verified_at: "2026-12-28T14:00:00Z" }));
+      };
+    });
+    const { count } = server("buyer", { [READ]: () => json(200, APPROVED), [CANCEL]: () => apiError(403, "step_up_required"), "POST /api/auth/mfa/step-up/": () => waiting });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.cancel") }));
+    await u.type(reason(), "Late");
+    await u.click(submit());
+    await u.type(await screen.findByLabelText(new RegExp(`^${text("mfa.code")}`)), "123456");
+    await u.click(button("stepup.submit"));
+    await u.click(button("proposal.cancel_keep"));
+    await act(async () => {
+      accept();
+      await waiting;
+    });
+    expect(count(CANCEL)).toBe(1);
+    expect(screen.queryByText(text("proposal.cancelled_toast"))).toBeNull();
+  });
+
+  test("placed while the person typed the code: it is not sent a third time", async () => {
+    const { count } = server("buyer", { [READ]: () => json(200, APPROVED), [CANCEL]: [() => apiError(403, "step_up_required"), () => apiError(409, "proposal_changed")] });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.cancel") }));
+    await u.type(reason(), "Late");
+    await u.click(submit());
+    await u.type(await screen.findByLabelText(new RegExp(`^${text("mfa.code")}`)), "123456");
+    await u.click(button("stepup.submit"));
+    expect(await screen.findByRole("alert")).toHaveTextContent(text("err.proposal_changed_cancel"));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(count(CANCEL)).toBe(2);
+  });
+
   test("cancelled by a colleague meanwhile: the API's words, and the page shows who and why", async () => {
     server("buyer", { [READ]: [() => json(200, APPROVED), () => json(200, cancelledFrom("approved", "Duplicate"))], [CANCEL]: () => apiError(409, "proposal_not_approved", "This order is not approved.") });
     const u = await open("/proposals/1042");
