@@ -1,7 +1,7 @@
 import type { ParseKeys } from "i18next";
 import { createContext, useContext } from "react";
 
-export type ShowToast = (key: ParseKeys) => void;
+export type ShowToast = (key: ParseKeys, values?: Readonly<Record<string, number>>) => void;
 
 export const ToastContext = createContext<ShowToast | null>(null);
 

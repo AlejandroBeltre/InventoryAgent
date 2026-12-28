@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from accounts.permissions import allowed_actions
+from accounts.roles import Action
 from catalog.serializers import StrictCharField, StrictIntegerField
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
@@ -90,6 +91,10 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     risk_checked = serializers.BooleanField(help_text="Whether it has every risk check.")
     high_risk_checks = serializers.IntegerField(help_text="Risk checks with the severity HIGH.")
     medium_risk_checks = serializers.IntegerField(help_text="With the severity MEDIUM.")
+    unchecked_risk_checks = serializers.IntegerField(
+        help_text="Those that could not be done because data is missing. They are MEDIUM, so "
+        "medium_risk_checks counts them too."
+    )
 
     expires_at = serializers.DateTimeField(
         help_text="From this moment nobody can approve it, also while its state is still proposed."
@@ -118,6 +123,7 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
             "risk_checked",
             "high_risk_checks",
             "medium_risk_checks",
+            "unchecked_risk_checks",
             "expires_at",
             "created_at",
             "state_changed_at",
@@ -135,9 +141,20 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
         return severity.value if severity else None
 
 
+def may_see_emails(request: Any) -> bool:
+    """Whether the caller sees who the people of a proposal are. Those who may only look do not. The
+    only place that decides it."""
+    return bool(allowed_actions(request) - {Action.VIEW})
+
+
+# Needs the request in its context.
 class PersonSerializer(serializers.Serializer[Any]):
     id = serializers.IntegerField()
-    email = serializers.EmailField()
+    email = serializers.SerializerMethodField(help_text="Null for a caller who may only view.")
+
+    @extend_schema_field(serializers.EmailField(allow_null=True))
+    def get_email(self, person: Any) -> str | None:
+        return person.email if may_see_emails(self.context["request"]) else None
 
 
 class ApprovalSerializer(serializers.ModelSerializer[Approval]):
@@ -178,7 +195,7 @@ class ApprovalSerializer(serializers.ModelSerializer[Approval]):
 
 
 class RejectionSerializer(serializers.ModelSerializer[Rejection]):
-    rejected_by = serializers.IntegerField(source="rejected_by_id", help_text="Id of the person.")
+    rejected_by = PersonSerializer()
 
     class Meta:
         model = Rejection
@@ -300,17 +317,17 @@ class ProposalDetailSerializer(ProposalSerializer):
     def get_editors(self, proposal: Proposal) -> Any:
         edits = proposal.edits.select_related("edited_by")
         people = {edit.edited_by_id: edit.edited_by for edit in edits}
-        return PersonSerializer(list(people.values()), many=True).data
+        return PersonSerializer(list(people.values()), many=True, context=self.context).data
 
     @extend_schema_field(ApprovalSerializer(allow_null=True))
     def get_approval(self, proposal: Proposal) -> Any:
         latest = proposal.approvals.select_related("approved_by", "voided_by").last()
-        return ApprovalSerializer(latest).data if latest else None
+        return ApprovalSerializer(latest, context=self.context).data if latest else None
 
     @extend_schema_field(RejectionSerializer(allow_null=True))
     def get_rejection(self, proposal: Proposal) -> Any:
-        rejection = proposal.rejections.first()
-        return RejectionSerializer(rejection).data if rejection else None
+        rejection = proposal.rejections.select_related("rejected_by").first()
+        return RejectionSerializer(rejection, context=self.context).data if rejection else None
 
     @extend_schema_field(_REFUSAL)
     def get_approve_refusal(self, proposal: Proposal) -> str | None:

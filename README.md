@@ -110,6 +110,7 @@ make test    # engine, backend and frontend tests
 make test-approval  # only the approval integrity suite, which is a CI check of its own
 make lint    # ruff, mypy, eslint, tsc
 make up      # docker compose up --build
+npm --prefix frontend run e2e    # the browser test; once before it: npx playwright install chromium
 ```
 
 The behaviour of the forecasting engine is pinned in `engine/tests/golden/`. When you change it on purpose, its README says how to update the files.

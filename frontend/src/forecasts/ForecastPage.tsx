@@ -14,13 +14,13 @@ import { NOTHING } from "../data/cells";
 import { parseRecordId } from "../data/RecordScreen";
 import { useLoad } from "../data/useLoad";
 import { formatDecimal } from "../i18n/decimals";
-import { formatDate, formatDay, formatNumber } from "../i18n/format";
+import { formatDate, formatDay } from "../i18n/format";
 import { unitWord } from "../i18n/units";
 import { useLanguage } from "../i18n/useLanguage";
 import { ErrorState, LoadingState, NotFoundState } from "../shell/States";
 import { ForecastBadges, TierBadge } from "./badges";
 import { ForecastChart } from "./ForecastChart";
-import { expected } from "./forecastText";
+import { ForecastWeeks, WeekTable } from "./WeekTable";
 
 const SPANS = { "26": 26, "52": 52, all: Infinity } as const;
 type Span = keyof typeof SPANS;
@@ -134,7 +134,7 @@ function Numbers({ forecast }: { forecast: ForecastDetail }): React.JSX.Element 
   const { t } = useTranslation();
   const { language } = useLanguage();
   const [span, setSpan] = useState<Span>("52");
-  const { periods, item_stock_unit: unit, low_level: low, high_level: high } = forecast;
+  const { periods, item_stock_unit: unit } = forecast;
   const history = forecast.history.slice(-SPANS[span]);
   const hasStockout = history.some((week) => week.state === "stockout");
   return (
@@ -160,12 +160,7 @@ function Numbers({ forecast }: { forecast: ForecastDetail }): React.JSX.Element 
       <div className="split">
         <section className="card">
           <h2>{t("forecast.weeks_title")}</h2>
-          <WeekTable
-            caption={t("forecast.weeks_title")}
-            headers={[t("forecast.week_of"), t("forecast.low"), t("forecast.median"), t("forecast.high")]}
-            rows={periods.map((week) => [week.week_start, formatDate(week.week_start, language), expected(week.low, language), <b key="median">{expected(week.median, language)}</b>, expected(week.high, language)])}
-          />
-          {low === null || high === null ? null : <p className="hint">{t("forecast.range_help", { share: formatNumber(high - low, language, { style: "percent" }) })}</p>}
+          <ForecastWeeks forecast={forecast} />
           <details>
             <summary>{t("forecast.past_table")}</summary>
             <WeekTable
@@ -199,37 +194,5 @@ function Numbers({ forecast }: { forecast: ForecastDetail }): React.JSX.Element 
         </div>
       </div>
     </>
-  );
-}
-
-/** Each row is its key (the ISO week) and its cells: the week, then numbers. */
-function WeekTable({ caption, headers, rows }: { caption: string; headers: string[]; rows: [string, ...React.ReactNode[]][] }): React.JSX.Element {
-  const align = (index: number): string | undefined => (index === 0 ? undefined : "num");
-  return (
-    <div className="tablewrap" tabIndex={0} role="region" aria-label={caption}>
-      <table>
-        <caption className="sr-only">{caption}</caption>
-        <thead>
-          <tr>
-            {headers.map((header, index) => (
-              <th scope="col" key={header} className={align(index)}>
-                {header}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map(([week, ...cells]) => (
-            <tr key={week}>
-              {cells.map((cell, index) => (
-                <td key={headers[index]} className={align(index)}>
-                  {cell}
-                </td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
   );
 }

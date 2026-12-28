@@ -7,6 +7,8 @@ export type IconName =
   | "language"
   | "account_circle"
   | "expand_more"
+  | "expand_less"
+  | "fact_check"
   | "password"
   | "logout"
   | "menu"
