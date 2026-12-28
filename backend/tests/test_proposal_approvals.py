@@ -20,7 +20,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.urls import reverse
 from django.utils import timezone
 from proposals import services
-from proposals.approvals import ProposalChanged, approve
+from proposals.approvals import ProposalChanged, WrongText, approve
 from proposals.contents import canonical_contents, content_hash
 from proposals.edits import InvalidEdit, LineEdit, NotEditable, edit_proposal
 from proposals.models import (
@@ -176,11 +176,13 @@ def test_contents_that_changed_since_they_were_seen_are_not_approved(
         assert not Approval.objects.exists()
 
 
-@pytest.mark.parametrize("reason", ["", "  ", "x" * 1001])
+@pytest.mark.parametrize(
+    ("reason", "error"), [("", WrongText), ("  ", WrongText), ("x" * 1001, ValueError)]
+)
 def test_an_approval_needs_a_reason(
-    world: World, tenant: Tenant, order: Proposal, reason: str
+    world: World, tenant: Tenant, order: Proposal, reason: str, error: type[Exception]
 ) -> None:
-    with tenant_context(tenant), pytest.raises(ValueError, match="needs a reason"):
+    with tenant_context(tenant), pytest.raises(error, match="reason"):
         approve(
             order.pk,
             actor=world.a.users["approver"],
