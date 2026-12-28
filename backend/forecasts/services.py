@@ -50,6 +50,8 @@ class ForecastOutcome:
     model that failed gives one too, with the status FAILED), or `failure` if an error came before
     any model was chosen.
 
+    `request` has every covariate that was offered; the choice says which of them the model got.
+
     `choice` says why this model made the forecast, and `backtest` is what the choice was based on.
     A run always gives the choice. Without one, the caller picked the model itself.
     """
@@ -180,7 +182,14 @@ def _row(outcome: ForecastOutcome | UntieredFailure) -> Forecast:
                 "low_level": request.levels.low,
                 "high_level": request.levels.high,
             }
-        made |= {"horizon_weeks": request.horizon_weeks, "inputs": dump_inputs(request)}
+        if outcome.choice is not None:
+            request = outcome.choice.request_for(request)
+        made |= {
+            "horizon_weeks": request.horizon_weeks,
+            "inputs": dump_inputs(request),
+            # A failure before the choice: nothing was used, `inputs` has what was offered.
+            "covariates": [] if result is None else [c.name for c in request.covariates],
+        }
     if (choice := outcome.choice) is not None:
         made |= {
             "model_choice": choice.reason.value,

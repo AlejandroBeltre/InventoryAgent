@@ -20,6 +20,10 @@ that must hold for any model, so an adapter cannot forget it:
 Quantiles leave the model as floats and are rounded once, here, to the 3 decimals of a quantity.
 From then on they are exact decimals, so the reorder policy never computes with floats.
 
+A forecast starts in the week after the series. That can be before the data cutoff, when the client
+has not sent the latest sales (see `engine.weekly`). The horizon of the request must then cover the
+missing weeks too, and `ForecastResult.missing_weeks` says how many of the periods they are.
+
 The quantiles are per week. The high quantile of a total over several weeks is not the sum of the
 weekly high quantiles: that sum overstates it unless the weeks move together.
 """
@@ -41,7 +45,7 @@ from typing import ClassVar, final
 from engine import __version__
 from engine.forecasting.quantiles import QuantileLevels
 from engine.stockouts import SeriesKey, Status
-from engine.weekly import WeeklySeries
+from engine.weekly import WeeklySeries, first_open_week
 
 _QUANTUM = Decimal("0.001")
 
@@ -64,11 +68,16 @@ class ForecastStatus(StrEnum):
 
 @dataclass(frozen=True)
 class Covariate:
-    """A known outside signal: one value per week of history, then one per week forecast."""
+    """An outside signal: one value per week of history, then one per week forecast."""
 
     name: str
     past: tuple[float, ...]
     future: tuple[float, ...]
+    # Covariates of one group are tried and kept together (engine.backtest).
+    group: str = ""
+    # False for a signal that nobody knows in advance, such as a price: `future` is then a guess,
+    # and a backtest may not use the values that came later.
+    known_ahead: bool = True
 
     def __post_init__(self) -> None:
         if not all(math.isfinite(value) for value in (*self.past, *self.future)):
@@ -130,6 +139,15 @@ class ForecastResult:
     levels: QuantileLevels
     periods: tuple[PeriodForecast, ...] = ()
     message: str = ""  # why the status is not OK; for logs, not for the interface
+
+    @property
+    def missing_weeks(self) -> int:
+        """How many of the first periods are over at the cutoff: weeks without imported sales.
+
+        The periods after them are the weeks to plan for.
+        """
+        upcoming = first_open_week(self.data_cutoff)
+        return sum(period.week_start < upcoming for period in self.periods)
 
 
 @cache

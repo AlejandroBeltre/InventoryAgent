@@ -24,6 +24,8 @@ quantities in them are strings, exact to 3 decimals; read them through `services
 
 from __future__ import annotations
 
+from datetime import date
+
 from catalog.models import Item, Location
 from django.conf import settings
 from django.db import models
@@ -35,6 +37,7 @@ from engine.backtest import BacktestStatus
 from engine.forecasting import ForecastStatus
 from engine.selection import ChoiceReason
 from engine.tiers import Tier, TierStatus
+from engine.weekly import missing_sales_weeks
 
 STATUSES = [status.value for status in ForecastStatus]
 TIER_STATUSES = [status.value for status in TierStatus]
@@ -55,6 +58,15 @@ WORKING = (RunStatus.QUEUED, RunStatus.RUNNING)
 COMPLETED = (RunStatus.SUCCEEDED, RunStatus.PARTIAL)  # every item of the run has its outcome
 
 
+class RateStatus(models.TextChoices):
+    """Whether a run had the exchange rate that its tenant chose. "" when it chose none, and until
+    the run starts."""
+
+    AVAILABLE = "available", "available"
+    # Recent rates were missing. The run went on without the exchange rate and raised an alert.
+    UNAVAILABLE = "unavailable", "unavailable"
+
+
 class RunError(models.TextChoices):
     """Why a run failed."""
 
@@ -73,8 +85,19 @@ class ForecastRun(TenantOwnedModel):
     status = models.CharField(max_length=20, choices=RunStatus.choices, default=RunStatus.QUEUED)
     error_code = models.CharField(max_length=40, choices=RunError.choices, blank=True)
     data_cutoff = models.DateField()
+    # The last sale of any item up to the cutoff. Null until a worker starts, and without any sale.
+    last_sales_date = models.DateField(null=True)
     # The tenant's. A category with its own review period uses that one (policies/).
     review_period_days = models.PositiveSmallIntegerField()
+    # Whose public holidays the models could use: the country of the tenant when the run was
+    # requested. "" when it had none, and then no forecast of the run uses holidays.
+    holiday_country = models.CharField(max_length=2, blank=True)
+    # The same for the exchange rate against the euro, and whether it was there when the run
+    # started.
+    exchange_rate_currency = models.CharField(max_length=3, blank=True)
+    exchange_rate_status = models.CharField(
+        max_length=20, choices=RateStatus.choices, blank=True, default=""
+    )
 
     total_items = models.PositiveIntegerField(null=True)  # null until a worker starts
     forecast_items = models.PositiveIntegerField(default=0)
@@ -104,6 +127,11 @@ class ForecastRun(TenantOwnedModel):
                 | (~Q(status__in=WORKING) & Q(finished_at__isnull=False)),
                 name="forecastrun_ended_has_time",
             ),
+            models.CheckConstraint(
+                condition=Q(exchange_rate_status="")
+                | (Q(exchange_rate_status__in=RateStatus.values) & ~Q(exchange_rate_currency="")),
+                name="forecastrun_rate_status_valid",
+            ),
             models.UniqueConstraint(
                 fields=["tenant"],
                 condition=Q(status__in=WORKING),
@@ -115,6 +143,14 @@ class ForecastRun(TenantOwnedModel):
 
     def __str__(self) -> str:
         return f"forecast run {self.pk}"
+
+    @property
+    def missing_sales_weeks(self) -> tuple[date, ...]:
+        """The Mondays of the weeks whose sales the client has not sent. The forecasts cover them
+        first, and only then the weeks to plan for."""
+        if self.last_sales_date is None:
+            return ()
+        return missing_sales_weeks(self.last_sales_date, as_of=self.data_cutoff)
 
 
 class Forecast(SoftDeletableModel):
@@ -159,6 +195,9 @@ class Forecast(SoftDeletableModel):
     )
     model_error = models.DecimalField(max_digits=24, decimal_places=6, null=True)
     baseline_error = models.DecimalField(max_digits=24, decimal_places=6, null=True)
+    # The names of the covariates that the model used, because it did better with them in the
+    # backtest. Their values are in `inputs`.
+    covariates = models.JSONField(default=list)
 
     class Meta(SoftDeletableModel.Meta):
         constraints = [
@@ -234,6 +273,11 @@ class Forecast(SoftDeletableModel):
             models.CheckConstraint(
                 condition=Q(model_choice="") | ~Q(model_name=""),
                 name="forecast_choice_has_a_model",
+            ),
+            models.CheckConstraint(
+                condition=Q(covariates=[])
+                | Q(model_choice__in=["", ChoiceReason.BEST_BACKTEST.value]),
+                name="forecast_covariates_won_a_backtest",
             ),
         ]
         indexes = [

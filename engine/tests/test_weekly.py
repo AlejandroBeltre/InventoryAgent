@@ -24,6 +24,7 @@ from engine.weekly import (
     WeekState,
     build_weekly_series,
     build_weekly_series_set,
+    missing_sales_weeks,
     week_start,
 )
 
@@ -43,10 +44,11 @@ def build(
     as_of: date,
     adjustments: list[StockAdjustmentEntry] | None = None,
     recorded: list[RecordedPeriod] | None = None,
+    client_last_sale: date | None = None,
 ) -> WeeklySeries:
     stock = SkuStockHistory(K, counts or [], adjustments or [], recorded or [])
     history = SkuHistory(stock, [SaleEntry(day, quantity) for day, quantity in sales])
-    return build_weekly_series(history, as_of=as_of)
+    return build_weekly_series(history, as_of=as_of, client_last_sale=client_last_sale)
 
 
 def demand(series: WeeklySeries) -> tuple[Any, ...]:
@@ -156,6 +158,46 @@ def test_sales_inside_a_stockout_are_reported() -> None:
     later = build([(d(0, 2), 5), (d(0, 4), 1), (d(0, 4), 1)], counts, as_of=d(1, 6))
     assert later.demand[0] is None
     assert [(w.code, w.on) for w in later.warnings] == [(IssueCode.SALES_DURING_STOCKOUT, d(0, 4))]
+
+
+@pytest.mark.parametrize(
+    ("last_sale", "as_of", "missing"),
+    [
+        (d(3, 6), d(3, 6), []),  # the last complete week has sales
+        (d(3, 0), d(4, 5), []),  # one sale is enough, and week 4 is not over
+        (d(4, 1), d(4, 2), []),  # sales in the open week: nothing before them is missing
+        (d(2, 6), d(3, 5), []),
+        (d(2, 6), d(3, 6), [d(3)]),
+        (d(1, 2), d(4, 1), [d(2), d(3)]),
+        (d(5), d(3, 6), []),  # after the cutoff
+    ],
+)
+def test_the_weeks_after_the_last_sale_of_the_client_are_missing(
+    last_sale: date, as_of: date, missing: list[date]
+) -> None:
+    assert missing_sales_weeks(last_sale, as_of=as_of) == tuple(missing)
+
+
+def test_missing_weeks_are_left_out_and_not_zero() -> None:
+    # This item last sold in week 1 and another one in week 2: week 2 is a real zero here.
+    sales, counts = [(d(0), 5), (d(1), 3)], [StockCount(d(w), 9) for w in range(5)]
+    r = build(sales, counts, as_of=d(4, 6), client_last_sale=d(2, 3))
+    assert (r.status, r.as_of, demand(r)) == (Status.OK, d(4, 6), (5, 3, 0))
+    assert states(r) == [OBS, OBS, OBS]
+    assert [(w.code, w.on) for w in r.warnings] == [(IssueCode.SALES_WEEKS_MISSING, d(3))]
+    # With the sales of the client up to date, the same weeks are zeros.
+    complete = build(sales, counts, as_of=d(4, 6), client_last_sale=d(4, 6))
+    assert demand(complete) == (5, 3, 0, 0, 0) and complete.warnings == ()
+    assert complete == build(sales, counts, as_of=d(4, 6))
+
+
+def test_a_sale_that_arrives_after_the_last_sale_was_read_is_reported() -> None:
+    r = build([(d(0), 5), (d(2), 3), (d(3), 1)], as_of=d(3, 2), client_last_sale=d(0))
+    assert demand(r) == (5,)
+    open_week, missing = r.warnings[-2:]
+    assert open_week.code is IssueCode.INCOMPLETE_WEEK_EXCLUDED and open_week.on == d(3)
+    assert missing.code is IssueCode.SALES_WEEKS_MISSING
+    assert "1 later sale(s)" in missing.message
 
 
 def test_the_order_of_the_records_does_not_matter() -> None:

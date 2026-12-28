@@ -15,12 +15,19 @@ Rules of the comparison
 * Only a model that forecast every past date can win. One that missed some was measured on other
   weeks, so its loss cannot be compared. The backtest keeps it, with what it missed.
 * On a tie the baseline wins, then the model that comes first in the backtest.
+* A model with covariates competes next to the same model without them, and with exchange rates on
+  top of holidays next to the one with holidays only. It can only win if those with fewer covariates
+  forecast every past date too and lost, so covariates are kept only where they earned it. Items
+  below the CALIBRATED tier have no backtest and get none.
 * The loss is that of the past. It is the best guess about the next weeks, not a promise.
 
 The candidates
 --------------
-* `auto_arima` is not one. On a year or more of history it takes about 10 times as long as all the
-  others together (0.9 to 1.9 seconds per item), which for 5,000 items is more than a run may take.
+* `arima_011` is the one that takes covariates. On one to two years of history its backtest takes
+  about 0.1 seconds per item without them and 0.3 more with three, most of the time of a run.
+* `auto_arima` is not one. On a year or more of history its backtest takes 0.9 to 1.9 seconds
+  per item, which for 5,000 items is more than a run may take, and longer with covariates. With
+  them its forecast can also differ between processors (tests/golden/README.md).
   On 108 synthetic items it lowered the mean loss relative to the baseline by 0.01.
 * `naive` is not one because the baseline is the same method.
 * `seasonal_naive` is not one: no seasonal model may run below the SEASONAL tier.
@@ -29,16 +36,16 @@ The candidates
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from enum import StrEnum
 
 from engine.backtest import BASELINE_MODEL, BacktestResult, BacktestStatus
-from engine.forecasting import ForecastResult
+from engine.forecasting import ForecastRequest, ForecastResult
 from engine.tiers import Tier
 from engine.weekly import WeeklySeries
 
-CANDIDATES = ("auto_ets", "croston", "adida", "imapa", "tsb")
+CANDIDATES = ("auto_ets", "croston", "adida", "imapa", "tsb", "arima_011")
 
 INTERMITTENT = "tsb"
 INTERMITTENT_MIN_WEEKS = 16  # the least that the model accepts; a test compares them
@@ -60,11 +67,14 @@ class ModelChoice:
     # on the same weeks. None without a backtest.
     error: Decimal | None = None
     baseline_error: Decimal | None = None
+    covariates: tuple[str, ...] = ()  # the names of those that the model gets
 
     def __post_init__(self) -> None:
         numbers = {self.error is None, self.baseline_error is None}
         if numbers != {not self.by_backtest}:
             raise ValueError(f"{self.reason} does not match the errors")
+        if self.covariates and self.reason is not ChoiceReason.BEST_BACKTEST:
+            raise ValueError("covariates are kept only when they win a backtest")
 
     @property
     def by_backtest(self) -> bool:
@@ -73,6 +83,13 @@ class ModelChoice:
     def made(self, result: ForecastResult) -> bool:
         """Whether the forecast comes from the chosen model."""
         return result.model == self.model_name
+
+    def request_for(self, request: ForecastRequest) -> ForecastRequest:
+        """The request as the chosen model gets it: without the covariates that did not win."""
+        kept = tuple(c for c in request.covariates if c.name in self.covariates)
+        if len(kept) != len(self.covariates):
+            raise ValueError(f"{request.series.key}: the request lacks a chosen covariate")
+        return replace(request, covariates=kept)
 
     @property
     def low_confidence(self) -> bool:
@@ -120,14 +137,18 @@ def choose_model(
     if backtest.status is not BacktestStatus.OK:
         return ModelChoice(default_model(tier, series), ChoiceReason.BACKTEST_NOT_POSSIBLE)
 
-    losses = {
-        model.name: model.accuracy.pinball
-        for model in backtest.models
-        if model.status is BacktestStatus.OK and model.accuracy is not None
-    }
+    losses: dict[tuple[str, tuple[str, ...]], Decimal] = {}
+    incomplete = set()
+    for model in backtest.models:  # one with fewer covariates comes before one with more
+        if model.status is not BacktestStatus.OK or model.accuracy is None:
+            incomplete.add(model.name)
+            continue
+        if model.covariates and model.name in incomplete:
+            continue  # nothing shows what the covariates add
+        losses[model.name, model.covariates] = model.accuracy.pinball
     # min() keeps the first of equals, and the baseline is always the first model of a backtest.
     best = min(losses, key=losses.__getitem__)
-    reason = (
-        ChoiceReason.BASELINE_NOT_BEATEN if best == BASELINE_MODEL else ChoiceReason.BEST_BACKTEST
-    )
-    return ModelChoice(best, reason, losses[best], losses[BASELINE_MODEL])
+    baseline = (BASELINE_MODEL, ())
+    reason = ChoiceReason.BASELINE_NOT_BEATEN if best == baseline else ChoiceReason.BEST_BACKTEST
+    name, covariates = best
+    return ModelChoice(name, reason, losses[best], losses[baseline], covariates)

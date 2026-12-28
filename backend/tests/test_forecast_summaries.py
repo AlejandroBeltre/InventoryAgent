@@ -10,6 +10,7 @@ import pytest
 from catalog.models import Item, Location
 from django.utils import timezone
 from forecasts.models import Forecast, ForecastRun
+from forecasts.serializers import ItemForecastSerializer
 from forecasts.services import save_forecasts
 from support.services import delete_records
 from tenants.context import tenant_context
@@ -90,6 +91,19 @@ def test_a_list_shows_the_first_week_of_the_forecast(
         "last_data_date": (CUTOFF - timedelta(days=6)).isoformat(),
         "first_period": saved.periods[0],
     }
+
+
+def test_the_weeks_without_imported_sales_are_not_the_first_week(
+    world: World, tenant: Tenant
+) -> None:
+    outcome = run(tenant, make_item(tenant))
+    made = make_run(world)
+    (saved,) = save_forecasts([outcome], run=made)
+    past = {"week_start": "2026-05-18", "low": "1.000", "median": "2.000", "high": "3.000"}
+    shown = Forecast(data_cutoff=saved.data_cutoff, periods=[past, *saved.periods])
+    first = ItemForecastSerializer().get_first_period(shown)
+    assert first is not None and first == saved.periods[0]
+    assert first["week_start"] == get(world, f"/api/forecast-runs/{made.pk}/")["first_week"]
 
 
 @pytest.mark.parametrize("later", ["queued", "running", "failed"])

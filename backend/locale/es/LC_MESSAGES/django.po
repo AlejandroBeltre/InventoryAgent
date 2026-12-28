@@ -757,6 +757,9 @@ msgstr "El cálculo de pronósticos %(run)s falló. Ábrelo para ver el motivo."
 msgid "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
 msgstr "El cálculo de pronósticos %(run)s terminó con errores: fallaron %(failed)s de %(total)s artículos."
 
+msgid "Forecast run %(run)s did not use the %(currency)s exchange rate, because recent rates are missing."
+msgstr "El cálculo de pronósticos %(run)s no usó el tipo de cambio de %(currency)s, porque faltan datos recientes."
+
 msgid "There are no active items to forecast."
 msgstr "No hay artículos activos para pronosticar."
 
@@ -898,3 +901,6 @@ msgstr "Ejecute de nuevo el cálculo de pronósticos."
 
 msgid "Nothing. This is the highest tier."
 msgstr "Nada. Es el nivel más alto."
+
+msgid "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
+msgstr "No hay ventas registradas del %(first)s al %(last)s (semanas: %(weeks)s). El pronóstico empieza el %(first)s y no cuenta estas semanas como ventas de cero. Importe las ventas que faltan y ejecute de nuevo el cálculo de pronósticos."
