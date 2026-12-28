@@ -17,10 +17,10 @@ from imports.entities import COLUMNS
 from imports.evaluate import evaluate
 from imports.messages import JOB_MESSAGES, ROW_MESSAGES, WARNING_MESSAGES, render
 from imports.models import Entity
-from imports.report import spreadsheet_safe
 from openpyxl import Workbook
 from tenants.context import tenant_context
 
+from core.downloads import spreadsheet_safe
 from tests.harness.world import World
 from tests.import_helpers import (
     ENTITIES,

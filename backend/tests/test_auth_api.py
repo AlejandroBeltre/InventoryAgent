@@ -13,6 +13,7 @@ from accounts._write_guard import service_writes
 from accounts.models import AuthThrottle, Membership, RefreshTokenRecord, User
 from django.core import mail
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 from tenants.context import tenant_context
 
@@ -459,6 +460,8 @@ def test_refresh_token_expires(world: World, clock: Clock) -> None:
 
 
 def test_access_token_expires_after_ten_minutes(world: World, clock: Clock) -> None:
+    # Token times are whole seconds. Start at a new one, or the rounding can use up the last second.
+    clock.advance(1 - timezone.now().timestamp() % 1)
     access = login(BUYER_A).json()["access_token"]
     clock.advance(600 + 4)
     assert me(access).status_code == 200  # inside the 5 second leeway
