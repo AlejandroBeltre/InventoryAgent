@@ -12,6 +12,9 @@ Rejected, expired, cancelled and ordered are final. `change_state` refuses every
 IllegalTransition, and records an audit event with every change. The model refuses to write `state`
 in any other way, and a database trigger refuses the same pairs again, whoever writes.
 
+A proposal expires at its `expires_at` (FR-F6). From then on `change_state` refuses to approve it
+with ProposalExpired, whether or not the job of expiry.py has run, and the database refuses it too.
+
 `change_state` knows which moves exist, not who may make them. The rules of an approval (another
 person, fresh MFA, the hash of the contents) belong to its caller, so nothing may pass APPROVED
 here except the approve endpoint. tests/test_proposal_states.py lists every caller.
@@ -20,6 +23,7 @@ here except the approve endpoint. tests/test_proposal_states.py lists every call
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime
 from typing import Any
 
 from audit.services import record_event
@@ -57,6 +61,15 @@ class IllegalTransition(Exception):
         self.wanted = wanted
 
 
+class ProposalExpired(Exception):
+    """The time to approve the proposal has passed. It may still be in the state proposed."""
+
+    def __init__(self, proposal_id: int, expires_at: datetime) -> None:
+        super().__init__(f"proposal {proposal_id} expired at {expires_at.isoformat()}")
+        self.proposal_id = proposal_id
+        self.expires_at = expires_at
+
+
 def change_state(
     proposal_id: int, to: State, *, actor: Any, details: Mapping[str, Any] | None = None
 ) -> Proposal:
@@ -65,7 +78,7 @@ def change_state(
     The state is read under a row lock, so of two changes at once the second sees the first.
     `actor` is None only for an expiry, which no person decides. `details` go in the audit event;
     to cancel an approved proposal they need a `reason`.
-    Raises IllegalTransition, or Proposal.DoesNotExist.
+    Raises IllegalTransition, ProposalExpired, or Proposal.DoesNotExist.
     """
     to = State(to)
     if actor is None and to is not State.EXPIRED:
@@ -75,6 +88,10 @@ def change_state(
         current = State(proposal.state)
         if to not in TRANSITIONS[current]:
             raise IllegalTransition(proposal_id, current, to)
+        if to is State.APPROVED and proposal.is_overdue():
+            raise ProposalExpired(proposal_id, proposal.expires_at)
+        if to is State.EXPIRED and not proposal.is_overdue():
+            raise ValueError("the time of the proposal has not passed")
         if current is State.APPROVED and to is State.CANCELLED:
             if not str((details or {}).get("reason") or "").strip():
                 raise ValueError("cancelling an approved proposal needs a reason")

@@ -1087,7 +1087,10 @@ def _seed_line(tenant: Tenant) -> ProposalLine:
     )
     line: ProposalLine = ProposalLine.objects.create(
         proposal=Proposal.objects.create(
-            run=run, supplier=part.supplier, created_by=run.created_by
+            run=run,
+            supplier=part.supplier,
+            created_by=run.created_by,
+            expires_at=timezone.now() + timedelta(days=7),
         ),
         plan=plan,
         item=part.item,

@@ -45,13 +45,15 @@ def test_only_the_work_on_a_file_goes_to_the_import_queue() -> None:
         "accounts.flush_login_failures",
         "imports.sweep",
         "forecasts.sweep",
+        "proposals.expire",
     }
 
 
 def test_the_sweep_runs_every_hour_and_every_scheduled_task_exists() -> None:
     schedule: dict[str, Any] = settings.CELERY_BEAT_SCHEDULE
     assert {entry["task"] for entry in schedule.values()} <= project_tasks()
-    for name, minute in (("imports.sweep", "17"), ("forecasts.sweep", "47")):
+    hourly = {"proposals.expire": "7", "imports.sweep": "17", "forecasts.sweep": "47"}
+    for name, minute in hourly.items():
         assert schedule[name]["schedule"] == crontab(minute=minute)  # once an hour, every hour
         assert schedule[name]["options"]["expires"] < 60 * 60
 

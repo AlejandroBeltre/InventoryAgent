@@ -32,6 +32,7 @@ from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import F, Q
+from django.utils import timezone
 from forecasts.models import Forecast, ForecastRun
 from tenants.context import get_current_tenant
 from tenants.exceptions import TenantScopingError
@@ -241,6 +242,9 @@ class Proposal(TenantOwnedModel):
     currency_code = models.CharField(  # noqa: DJ001
         max_length=3, choices=Currency.choices, null=True
     )
+    # From this moment nobody can approve it (FR-F6). Set once: a database trigger refuses a change,
+    # and an approval after it.
+    expires_at = models.DateTimeField(editable=False)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
@@ -267,6 +271,10 @@ class Proposal(TenantOwnedModel):
 
     def __str__(self) -> str:
         return f"proposal {self.pk}"
+
+    def is_overdue(self) -> bool:
+        """Whether its time to be approved has passed, also when the job has not expired it yet."""
+        return self.expires_at <= timezone.now()
 
     def save(self, *args: Any, **kwargs: Any) -> None:
         """A stored proposal is saved with `update_fields`, so that an old copy cannot bring back a
