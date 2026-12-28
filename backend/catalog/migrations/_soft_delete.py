@@ -9,7 +9,8 @@ Django raises IntegrityError and `CatalogViewSet._save` turns it into the normal
 400.
 
 SQLite (local tests only) has no row locks; its triggers check the same rule. A later migration
-that makes Django rebuild a table on SQLite drops them and must create them again.
+that makes Django rebuild a table on SQLite drops the triggers of that table and must create them
+again. If the triggers of other tables read the rebuilt table, wrap it in `sqlite_parent_rebuild`.
 
 `refuse_reverse_with_deleted_rows`: dropping `deleted_at` would bring deleted records back.
 """
@@ -114,6 +115,26 @@ def live_parent_triggers(tables: Mapping[str, Parents]) -> migrations.RunPython:
         run(schema_editor, 1)
 
     return migrations.RunPython(forwards, backwards)
+
+
+def sqlite_parent_rebuild() -> tuple[migrations.RunPython, migrations.RunPython]:
+    """Place around the operations that change a parent table. Does nothing on PostgreSQL.
+
+    To add a constraint, Django rebuilds the table on SQLite: it drops the old one and renames the
+    new one. By default that rename fails, because the triggers of the child tables name a table
+    that is missing at that moment. The legacy rename does not look at them, and they work again
+    once the table has its name back.
+    """
+
+    def switch(value: str) -> Callable[[Any, BaseDatabaseSchemaEditor], None]:
+        def run(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
+            if schema_editor.connection.vendor == "sqlite":
+                schema_editor.execute(f"PRAGMA legacy_alter_table = {value}")
+
+        return run
+
+    on, off = switch("ON"), switch("OFF")
+    return migrations.RunPython(on, off), migrations.RunPython(off, on)
 
 
 def refuse_reverse_with_deleted_rows(

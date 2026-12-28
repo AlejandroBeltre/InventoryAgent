@@ -9,8 +9,8 @@ import { signedInRoutes } from "../test/setupApi";
 
 // Records and helpers shared by the tests of the data screens.
 
-export const RICE: Item = { id: 1, sku: "ARR-001", name: "Arroz selecto", category: null, category_name: null, stock_unit: "bag", net_content_quantity: "5.000", net_content_unit: "lb", net_content_label: "5 lb", is_active: true };
-export const FLOUR: Item = { id: 2, sku: "HAR-010", name: "Harina de trigo", category: null, category_name: null, stock_unit: "kg", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: true };
+export const RICE: Item = { id: 1, sku: "ARR-001", name: "Arroz selecto", category: null, category_name: null, stock_unit: "bag", net_content_quantity: "5.000", net_content_unit: "lb", net_content_label: "5 lb", min_stock: null, max_stock: null, is_active: true };
+export const FLOUR: Item = { id: 2, sku: "HAR-010", name: "Harina de trigo", category: null, category_name: null, stock_unit: "kg", net_content_quantity: null, net_content_unit: null, net_content_label: null, min_stock: null, max_stock: null, is_active: true };
 export const MILL: Supplier = { id: 3, name: "Molinos del Cibao", is_active: true };
 export const PORT: Supplier = { id: 4, name: "Importadora Puerto", is_active: true };
 export const PART: SupplierPart = {

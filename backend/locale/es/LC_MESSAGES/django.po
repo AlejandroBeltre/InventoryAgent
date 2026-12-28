@@ -898,3 +898,9 @@ msgstr "Ejecute de nuevo el cálculo de pronósticos."
 
 msgid "Nothing. This is the highest tier."
 msgstr "Nada. Es el nivel más alto."
+
+msgid "Set both the minimum and the maximum stock, or neither."
+msgstr "Indique la existencia mínima y la máxima, o ninguna de las dos."
+
+msgid "The maximum stock cannot be below the minimum."
+msgstr "La existencia máxima no puede ser menor que la mínima."

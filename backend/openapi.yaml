@@ -4947,6 +4947,21 @@ components:
           type: string
           nullable: true
           readOnly: true
+        min_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: order when stock is below this.
+            Used only while the item is at tier 0. Set it together with max_stock;
+            null in both removes the rule.'
+        max_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: the level that an order fills
+            up to. At least min_stock.'
         is_active:
           type: boolean
       required:
@@ -4982,6 +4997,21 @@ components:
           allOf:
           - $ref: '#/components/schemas/NetContentUnitEnum'
           nullable: true
+        min_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: order when stock is below this.
+            Used only while the item is at tier 0. Set it together with max_stock;
+            null in both removes the rule.'
+        max_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: the level that an order fills
+            up to. At least min_stock.'
         is_active:
           type: boolean
       required:
@@ -5897,6 +5927,21 @@ components:
           allOf:
           - $ref: '#/components/schemas/NetContentUnitEnum'
           nullable: true
+        min_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: order when stock is below this.
+            Used only while the item is at tier 0. Set it together with max_stock;
+            null in both removes the rule.'
+        max_stock:
+          type: string
+          format: decimal
+          pattern: ^\d{1,11}(?:\.\d{1,3})?$
+          nullable: true
+          description: 'Manual rule, in stock units: the level that an order fills
+            up to. At least min_stock.'
         is_active:
           type: boolean
     PatchedPolicySettingsRequest:

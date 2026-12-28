@@ -167,6 +167,8 @@ def _item_payload(_: Any) -> dict[str, Any]:
         "stock_unit": "bag",
         "net_content_quantity": "5.000",
         "net_content_unit": "lb",
+        "min_stock": "2.500",
+        "max_stock": "10.000",
         "is_active": True,
     }
 

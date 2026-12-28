@@ -90,7 +90,7 @@ FORMULA_VERSION = "reorder-1"
 
 _ZERO = Decimal(0)
 _QUANTUM = Decimal("0.001")
-_PRECISION = 50
+PRECISION = 50
 
 
 class PolicyStatus(StrEnum):
@@ -123,12 +123,12 @@ _STATUS = {
 }
 
 
-def _check_quantity(name: str, value: Decimal, *, above_zero: bool = False) -> None:
+def check_quantity(name: str, value: Decimal, *, above_zero: bool = False) -> None:
     if not isinstance(value, Decimal) or not value.is_finite():
         raise ValueError(f"{name} must be a finite Decimal")
     if value < 0 or (above_zero and value == 0):
         raise ValueError(f"{name} must {'be above zero' if above_zero else 'not be negative'}")
-    with localcontext(prec=_PRECISION):
+    with localcontext(prec=PRECISION):
         if value % _QUANTUM:
             raise ValueError(f"{name} must have at most 3 decimals")
 
@@ -153,13 +153,13 @@ class ReorderInputs:
             or not Decimal("0.5") <= level < 1
         ):
             raise ValueError("service_level must be a Decimal of at least 0.5 and below 1")
-        _check_quantity("moq", self.moq, above_zero=True)
-        _check_quantity("pack_size", self.pack_size, above_zero=True)
-        _check_quantity("on_order", self.on_order)
+        check_quantity("moq", self.moq, above_zero=True)
+        check_quantity("pack_size", self.pack_size, above_zero=True)
+        check_quantity("on_order", self.on_order)
         if (self.on_hand is None) != (self.stock_date is None):
             raise ValueError("on_hand and stock_date must be given together")
         if self.on_hand is not None:
-            _check_quantity("on_hand", self.on_hand)
+            check_quantity("on_hand", self.on_hand)
 
 
 @dataclass(frozen=True)
@@ -225,7 +225,7 @@ def demand_total(
     """
     if not 0 <= skip < len(periods):
         raise ValueError("there are no weeks to add up")
-    with localcontext(prec=_PRECISION):
+    with localcontext(prec=PRECISION):
         below, above = -_normal_value(levels.low), _normal_value(levels.high)
         if below * above < 1:
             raise ValueError(f"the levels {levels.low} and {levels.high} are too near the median")
@@ -260,7 +260,7 @@ def packs_to_order(shortage: Decimal, moq: Decimal, pack_size: Decimal) -> int:
     """The fewest whole packs that cover the shortage and the minimum order. 0 for no shortage."""
     if shortage <= 0:
         return 0
-    with localcontext(prec=_PRECISION):
+    with localcontext(prec=PRECISION):
         packs, rest = divmod(max(shortage, moq), pack_size)
         return int(packs) + (rest > 0)
 
@@ -288,7 +288,7 @@ def plan_order(forecast: ForecastResult | None, inputs: ReorderInputs) -> OrderP
     # whole, which is the safe side.
     skip = sum(p.week_start + timedelta(days=6) <= inputs.stock_date for p in missing)
     demand = demand_total(forecast.periods[:end], forecast.levels, inputs.service_level, skip=skip)
-    with localcontext(prec=_PRECISION):
+    with localcontext(prec=PRECISION):
         position = inputs.on_hand + inputs.on_order
         shortage = max(_ZERO, demand.at_level - position)
         packs = packs_to_order(shortage, inputs.moq, inputs.pack_size)

@@ -898,3 +898,9 @@ msgstr "Run the forecast again."
 
 msgid "Nothing. This is the highest tier."
 msgstr "Nothing. This is the highest tier."
+
+msgid "Set both the minimum and the maximum stock, or neither."
+msgstr "Set both the minimum and the maximum stock, or neither."
+
+msgid "The maximum stock cannot be below the minimum."
+msgstr "The maximum stock cannot be below the minimum."

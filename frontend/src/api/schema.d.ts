@@ -1443,6 +1443,16 @@ export interface components {
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
             readonly net_content_label: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: order when stock is below this. Used only while the item is at tier 0. Set it together with max_stock; null in both removes the rule.
+             */
+            min_stock?: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: the level that an order fills up to. At least min_stock.
+             */
+            max_stock?: string | null;
             is_active?: boolean;
         };
         ItemRequest: {
@@ -1453,6 +1463,16 @@ export interface components {
             /** Format: decimal */
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: order when stock is below this. Used only while the item is at tier 0. Set it together with max_stock; null in both removes the rule.
+             */
+            min_stock?: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: the level that an order fills up to. At least min_stock.
+             */
+            max_stock?: string | null;
             is_active?: boolean;
         };
         /**
@@ -1945,6 +1965,16 @@ export interface components {
             /** Format: decimal */
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: order when stock is below this. Used only while the item is at tier 0. Set it together with max_stock; null in both removes the rule.
+             */
+            min_stock?: string | null;
+            /**
+             * Format: decimal
+             * @description Manual rule, in stock units: the level that an order fills up to. At least min_stock.
+             */
+            max_stock?: string | null;
             is_active?: boolean;
         };
         /** @description Null: not set here, so inherited. `effective` has the values that apply. */
