@@ -904,9 +904,9 @@ export interface paths {
         /**
          * @description Cancel an approved or ordered purchase order, for good.
          *
-         *     It stops counting as on order, so its items can be proposed again. A purchase that was
-         *     recorded for it still counts until it is received. Nobody tells the supplier: when the
-         *     order was placed, a person has to.
+         *     It stops counting as on order, so its items can be proposed again. So does a purchase that
+         *     names it, up to the quantity of the order. One that does not name it still counts until it
+         *     is received. Nobody tells the supplier: when the order was placed, a person has to.
          */
         post: operations["proposals_cancel_create"];
         delete?: never;
