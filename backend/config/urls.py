@@ -10,6 +10,7 @@ urlpatterns: list[URLPattern | URLResolver] = [
     path("api/auth/", include("accounts.urls")),
     path("api/", include("accounts.member_urls")),
     path("api/", include("catalog.urls")),
+    path("api/", include("policies.urls")),
     path("api/", include("history.urls")),
     path("api/", include("imports.urls")),
     path("api/", include("forecasts.urls")),

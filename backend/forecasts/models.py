@@ -73,6 +73,7 @@ class ForecastRun(TenantOwnedModel):
     status = models.CharField(max_length=20, choices=RunStatus.choices, default=RunStatus.QUEUED)
     error_code = models.CharField(max_length=40, choices=RunError.choices, blank=True)
     data_cutoff = models.DateField()
+    # The tenant's. A category with its own review period uses that one (policies/).
     review_period_days = models.PositiveSmallIntegerField()
     # Whose public holidays the models could use: the country of the tenant when the run was
     # requested. "" when it had none, and then no forecast of the run uses holidays.

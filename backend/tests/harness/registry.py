@@ -96,6 +96,8 @@ class Endpoint:
                some roles may read, the harness requires 403 for each of the others, so the
                declaration is itself tested and cannot hide a skipped check. Must include admin
                (the positive controls use it).
+    writer_roles  the roles that may write on a writable route (default: admin and buyer). The
+               harness runs the foreign-key checks for them and requires 403 for every other role.
     """
 
     url_name: str
@@ -122,6 +124,7 @@ class Endpoint:
     unpaginated_reason: str = ""
     no_foreign_keys_reason: str = ""
     reader_roles: frozenset[Role] = frozenset(Role)
+    writer_roles: frozenset[Role] = frozenset({Role.ADMIN, Role.BUYER})
 
     def __post_init__(self) -> None:
         if not self.writable and not self.read_only_reason.strip():
@@ -160,6 +163,8 @@ class Endpoint:
 
         if Role.ADMIN not in self.reader_roles:
             raise ValueError(f"{self.url_name}: reader_roles must include admin")
+        if Role.ADMIN not in self.writer_roles:
+            raise ValueError(f"{self.url_name}: writer_roles must include admin")
         if self.kind == "detail" and self.reader_roles != frozenset(Role):
             raise ValueError(f"{self.url_name}: reader_roles is for list routes only")
 

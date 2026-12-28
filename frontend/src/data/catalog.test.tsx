@@ -14,8 +14,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const RICE: Item = { id: 1, sku: "ARR-001", name: "Arroz selecto", stock_unit: "bag", net_content_quantity: "5.000", net_content_unit: "lb", net_content_label: "5 lb", is_active: true };
-const SOAP: Item = { id: 2, sku: "JAB-110", name: "Jabón de cuaba", stock_unit: "fl_oz", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: false };
+const RICE: Item = { id: 1, sku: "ARR-001", name: "Arroz selecto", category: null, category_name: null, stock_unit: "bag", net_content_quantity: "5.000", net_content_unit: "lb", net_content_label: "5 lb", is_active: true };
+const SOAP: Item = { id: 2, sku: "JAB-110", name: "Jabón de cuaba", category: null, category_name: null, stock_unit: "fl_oz", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: false };
 const MILL: Supplier = { id: 3, name: "Molinos del Cibao", is_active: true };
 const unit = (code: string, kind: string): Unit => ({ code, kind, name: code, name_plural: code, abbreviation: code });
 const UNITS = [unit("lb", "weight"), unit("l", "volume"), unit("dozen", "count"), unit("bag", "packaging")];

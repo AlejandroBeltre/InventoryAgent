@@ -150,7 +150,8 @@ def test_every_catalog_route_needs_a_role_permission_and_the_tenant_mixin() -> N
                 route.name,
                 method,
             )
-    assert seen == 8  # item, supplier, supplier part: list + detail each, location list, units
+    # category, item, supplier, supplier part: list + detail each, location list, units
+    assert seen == 10
 
 
 @pytest.mark.parametrize("role", [r.value for r in Role])
@@ -213,6 +214,8 @@ def test_create_item_returns_201_and_records_one_audit_event(world: World) -> No
         "id": data["id"],
         "net_content_quantity": None,
         "net_content_unit": None,
+        "category": None,
+        "category_name": None,
         "net_content_label": None,
         "is_active": True,
         **ITEM,
