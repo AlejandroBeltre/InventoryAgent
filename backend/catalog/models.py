@@ -19,7 +19,12 @@ from django.utils.translation import gettext_lazy as _
 from tenants.models import TenantOwnedModel
 from tenants.soft_delete import LIVE, SoftDeletableModel
 
-from .quantities import positive_quantity, positive_quantity_check
+from .quantities import (
+    QUANTITY_STEP,
+    QuantityField,
+    positive_quantity,
+    positive_quantity_check,
+)
 from .units import ALL_CODES, NET_CONTENT_CODES, PACKAGING_CODES, choices_of
 
 NET_CONTENT_MAX_DIGITS = 12
@@ -119,8 +124,8 @@ class Item(SoftDeletableModel):
     )
     # The manual reorder rule, in stock units (FR-C5). Both or neither. It is used only while the
     # item is at tier 0; from tier 1 the forecast decides, and the rule stays here unused.
-    min_stock = positive_quantity(null=True, blank=True)
-    max_stock = positive_quantity(null=True, blank=True)
+    min_stock = QuantityField(null=True, blank=True, validators=[MinValueValidator(QUANTITY_STEP)])
+    max_stock = QuantityField(null=True, blank=True, validators=[MinValueValidator(QUANTITY_STEP)])
     is_active = models.BooleanField(default=True)
 
     class Meta(SoftDeletableModel.Meta):
