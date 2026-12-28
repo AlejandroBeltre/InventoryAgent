@@ -40,7 +40,6 @@ from django.db.models import (
     Min,
     OuterRef,
     Q,
-    QuerySet,
     Subquery,
 )
 from django.db.models.functions import Coalesce
@@ -88,10 +87,10 @@ class _ItemFacts:
     orders: list[tuple[int, date, Decimal, bool]] = field(default_factory=list)
 
 
-def with_risk(proposals: QuerySet[Proposal]) -> QuerySet[Proposal]:
+def with_risk(proposals: Any) -> Any:
     """Adds high_risk_checks, medium_risk_checks and risk_checked: whether it has every check."""
 
-    def count(rows: QuerySet[Any]) -> Coalesce:
+    def count(rows: Any) -> Coalesce:
         # A subquery each: a join would multiply the rows of the others.
         per_proposal = rows.order_by().values("proposal").annotate(n=Count("pk")).values("n")
         return Coalesce(Subquery(per_proposal), 0)
