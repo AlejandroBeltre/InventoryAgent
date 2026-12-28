@@ -87,7 +87,7 @@ def drop_trigger(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
 
 
 class Migration(migrations.Migration):
-    dependencies = [("proposals", "0001_initial")]
+    dependencies = [("proposals", "0002_data_outdated")]
 
     operations = [
         migrations.RunPython(migrations.RunPython.noop, parents_on_sqlite),

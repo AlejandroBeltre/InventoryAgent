@@ -997,3 +997,6 @@ msgstr "Hay %(on_hand)s en existencias (conteo del %(count_date)s, más los movi
 
 msgid "The stock ends above the maximum by %(above_maximum)s."
 msgstr "Las existencias quedan %(above_maximum)s por encima del máximo."
+
+msgid "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
+msgstr "Hace demasiado tiempo que no hay ventas ni registros de existencias de este artículo, así que no tiene plan de pedido. Importe sus últimas ventas o agregue un conteo de existencias y ejecute de nuevo el cálculo de pronósticos."

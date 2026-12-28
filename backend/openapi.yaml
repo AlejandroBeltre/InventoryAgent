@@ -1780,6 +1780,7 @@ paths:
           - STOCK_UNKNOWN
           - STOCK_OUTDATED
           - FORECAST_FAILED
+          - DATA_OUTDATED
           - NOT_IN_RUN
           - NO_SUPPLIER
           - NEGATIVE_STOCK
@@ -7241,8 +7242,8 @@ components:
           type: string
           format: date
           nullable: true
-          description: The last sale or stock record. Null without a manual rule,
-            or without any.
+          description: The last sale or stock record. Null without a forecast, or
+            without any.
         inconsistent_stock:
           type: boolean
           nullable: true
@@ -7332,6 +7333,7 @@ components:
       - STOCK_UNKNOWN
       - STOCK_OUTDATED
       - FORECAST_FAILED
+      - DATA_OUTDATED
       - NOT_IN_RUN
       - NO_SUPPLIER
       - NEGATIVE_STOCK
@@ -7347,6 +7349,7 @@ components:
         * `STOCK_UNKNOWN` - STOCK_UNKNOWN
         * `STOCK_OUTDATED` - STOCK_OUTDATED
         * `FORECAST_FAILED` - FORECAST_FAILED
+        * `DATA_OUTDATED` - DATA_OUTDATED
         * `NOT_IN_RUN` - NOT_IN_RUN
         * `NO_SUPPLIER` - NO_SUPPLIER
         * `NEGATIVE_STOCK` - NEGATIVE_STOCK

@@ -101,7 +101,7 @@ class PlanInputsSerializer(serializers.Serializer[Any]):
     max_stock = serializers.CharField(allow_null=True, help_text="Null without a manual rule.")
     last_data_date = serializers.DateField(
         allow_null=True,
-        help_text="The last sale or stock record. Null without a manual rule, or without any.",
+        help_text="The last sale or stock record. Null without a forecast, or without any.",
     )
     inconsistent_stock = serializers.BooleanField(
         allow_null=True,

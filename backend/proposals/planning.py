@@ -3,19 +3,26 @@
 An item at tier 0 has no forecast. If a buyer gave it a minimum and a maximum, `engine.min_max`
 makes its plan, with the source `manual_rule`. Without that rule it stays INSUFFICIENT_DATA.
 
+An item whose data stopped gets no plan either, whatever its tier. The tier gate says so: its status
+is STALE when the last sale or stock record is more than `TierConfig.stale_after_days` before the
+cutoff of the forecast run. The forecast counts the silent weeks as zero sales and the stock count
+is old, so both would say that there is enough stock. New data needs a new forecast run. The manual
+rule has the same limit of its own, and also accepts a count that is newer than the run.
+
 The rule for all others is `engine.policy`. This module gives it its inputs, stops before it when
 something is missing, and writes down everything that decided the outcome:
 
     inputs    stock_unit, service_level, review_period_days
               on_hand, count_date, stock_date, on_order, oldest_open_order
-              tier, tier_status, model, low_confidence    null without a forecast
+              tier, tier_status, last_data_date, model, low_confidence
+                                                          null without a forecast
               supplier, lead_time_days, moq, pack_size, pack_unit, unit_cost, horizon_weeks
                                                           null without a supplier
     numbers   demand_from, demand_to, missing_sales_weeks, expected_demand, reorder_point,
               position, shortage, packs, quantity
 
-A manual rule adds min_stock, max_stock, last_data_date and inconsistent_stock to the inputs. Its
-numbers are position, shortage, packs, quantity and above_maximum.
+A manual rule adds min_stock, max_stock and inconsistent_stock to the inputs. Its numbers
+are position, shortage, packs, quantity and above_maximum.
 
 `stock_date` is the last day whose sales are in `on_hand`. A forecast that starts in the past says
 that the client has not sent the sales after that, so the stock cannot be newer unless it was
@@ -48,7 +55,7 @@ from engine.policy import (
     ReorderInputs,
     plan_order,
 )
-from engine.tiers import Tier, TierReason
+from engine.tiers import Tier, TierReason, TierStatus
 from engine.weekly import PlanningHorizon, first_open_week
 
 from .models import ItemPlan, Reason, Source
@@ -102,10 +109,12 @@ def _outcome(
     forecast, on_hand = facts.forecast, facts.position.on_hand
     if forecast is None:
         return _INSUFFICIENT, Reason.NOT_IN_RUN, {}
-    if forecast.status == ForecastStatus.INSUFFICIENT_DATA:
-        return _INSUFFICIENT, Reason.NO_FORECAST, {}
     if forecast.status == ForecastStatus.FAILED:
         return _FAILED, Reason.FORECAST_FAILED, {}
+    if forecast.tier_status == TierStatus.STALE:
+        return _INSUFFICIENT, Reason.DATA_OUTDATED, {}
+    if forecast.status == ForecastStatus.INSUFFICIENT_DATA:
+        return _INSUFFICIENT, Reason.NO_FORECAST, {}
     if part is None:
         return _INSUFFICIENT, Reason.NO_SUPPLIER, {}
     if on_hand is not None and on_hand < 0:
@@ -148,7 +157,6 @@ def _manual_plan(
             **_inputs(facts, part),
             "min_stock": _text(rule.minimum),
             "max_stock": _text(rule.maximum),
-            "last_data_date": _iso(forecast.last_data_date),
             # `tier_status` hides this behind INSUFFICIENT_DATA.
             "inconsistent_stock": TierReason.INCONSISTENT_STOCK in forecast.tier_reasons,
         },
@@ -236,6 +244,7 @@ def _inputs(facts: ItemFacts, part: SupplierPart | None) -> dict[str, Any]:
         "oldest_open_order": _iso(position.oldest_open_order),
         "tier": forecast and forecast.tier,
         "tier_status": forecast and forecast.tier_status,
+        "last_data_date": _iso(forecast.last_data_date) if forecast else None,
         "model": forecast and forecast.model_name,
         "low_confidence": forecast and forecast.low_confidence,
         "supplier": part and part.supplier_id,
