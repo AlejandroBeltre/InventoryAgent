@@ -167,9 +167,8 @@ def recheck_proposal(proposal: Proposal, user: Any) -> bool:
     True when a check has another status, severity or reason than the stored one, better or worse,
     or was never stored. Only the reasons of two passed checks may differ. The numbers of a HIGH
     check count too: a justification for 1 % over a limit is not one for 300 %. The new outcomes are
-    then
-    stored as a new revision of the proposal, and the earlier ones stay as the record of what was
-    known before. False writes nothing.
+    then stored as a new revision of the proposal, and the earlier ones stay as the record of what
+    was known before. False writes nothing.
     """
     [(_same, checks)] = _outcomes([proposal], timezone.now().date())
     stored = RiskCheck.objects.filter(proposal=proposal, revision=proposal.revision)

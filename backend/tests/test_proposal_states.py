@@ -360,7 +360,8 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     assert deciding == {"proposals/serializers.py", "proposals/views.py"}
     assert editing == set()
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
-    assert "from .approvals import ProposalChanged, WrongText\n" in views and "approvals." not in views
+    assert "from .approvals import ProposalChanged, WrongText\n" in views
+    assert "approvals." not in views
     serializers = (BACKEND / "proposals/serializers.py").read_text(encoding="utf-8")
     assert "from .decisions import REFUSALS, Refusal, approval_refusal, refusal\n" in serializers
 

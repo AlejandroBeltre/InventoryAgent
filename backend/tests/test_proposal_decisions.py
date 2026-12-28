@@ -15,11 +15,12 @@ from accounts._write_guard import service_writes
 from accounts.models import Membership, MfaCredential, User
 from accounts.permissions import lock_allowed_actions
 from audit.models import AuditEvent
-from catalog.models import Item, Supplier, SupplierPart
+from catalog.models import Item, Location, Supplier, SupplierPart
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.urls import reverse
 from django.utils import timezone
+from history.models import Purchase
 from policies.models import PolicySettings
 from proposals import decisions, services
 from proposals.contents import content_hash
@@ -679,6 +680,31 @@ def test_other_numbers_of_a_high_check_are_shown_before_a_justification_counts(
     assert undecided(risky)
     checks = {row["kind"]: row for row in get(world, "riskcheck", proposal=risky.pk)}
     assert checks["BUDGET_CAP"]["numbers"]["budgets"][0]["cap"] == "0.50"
+    response = justify(risky, elevated)
+    assert response.status_code == 200, response.content
+    assert response.json()["approval"]["revision"] == 2
+
+
+def test_the_same_numbers_do_not_ask_for_another_look(
+    world: World, tenant: Tenant, risky: Proposal, elevated: User
+) -> None:
+    """Stored numbers are JSON, and compare equal with new ones: decimals, dates and lists."""
+    with tenant_context(tenant):
+        item, other = Item.objects.get(sku="A"), Supplier.objects.create(name="Other")
+        day = timezone.now().date() - timedelta(days=30)
+        for _ in range(3):
+            Purchase.objects.create(
+                supplier=other,
+                item=item,
+                location=Location.objects.get(is_default=True),
+                ordered_date=day,
+                received_date=day,
+                quantity=5,
+                unit_cost=1,
+            )
+    assert answer(justify(risky, elevated)) == (409, "risk_changed")
+    rows = get(world, "riskcheck", proposal=risky.pk, severity="HIGH")
+    assert {row["kind"] for row in rows} == {"UNIT_PRICE", "NEW_SUPPLIER", "BUDGET_CAP"}
     response = justify(risky, elevated)
     assert response.status_code == 200, response.content
     assert response.json()["approval"]["revision"] == 2
