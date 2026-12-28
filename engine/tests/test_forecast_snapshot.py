@@ -52,7 +52,8 @@ def test_a_request_survives_json_unchanged(contradicting: bool) -> None:
         assert {w.state for w in history.weeks} == set(WeekState)
     past = tuple(0.1 * i for i in range(len(history.weeks)))
     covariate = Covariate("rate", past, (1e22, 1 / 3, 0.0))
-    request = ForecastRequest(history, 3, QuantileLevels(0.05, 0.975), (covariate,))
+    guess = Covariate("guess", past, (0.0, 0.0, 0.0), group="rate", known_ahead=False)
+    request = ForecastRequest(history, 3, QuantileLevels(0.05, 0.975), (covariate, guess))
     assert reload(request) == request
 
 

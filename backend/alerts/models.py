@@ -16,6 +16,8 @@ class Code(models.TextChoices):
     FORECAST_RUN_FAILED = "forecast_run_failed", "forecast_run_failed"
     # params: run, failed, total
     FORECAST_RUN_PARTIAL = "forecast_run_partial", "forecast_run_partial"
+    # params: run, currency (a code of tenants.models.RateCurrency)
+    FORECAST_RUN_WITHOUT_RATES = "forecast_run_without_rates", "forecast_run_without_rates"
 
 
 class Alert(TenantOwnedModel):

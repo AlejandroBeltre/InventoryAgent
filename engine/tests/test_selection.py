@@ -98,6 +98,14 @@ def test_covariates_need_the_same_model_without_them_to_compare_with() -> None:
     ) == (ModelChoice("b", ChoiceReason.BEST_BACKTEST, Decimal("1.3"), Decimal(2)))
 
 
+def test_a_second_group_has_to_beat_the_first() -> None:
+    plain, first = judged("a", "1.5"), judged("a", "1.4", covariates=("h",))
+    assert choose(plain, first, judged("a", "1.3", covariates=("h", "r"))).covariates == ("h", "r")
+    assert choose(plain, first, judged("a", "1.4", covariates=("h", "r"))).covariates == ("h",)
+    gap = judged("a", "1.4", "PARTIAL", covariates=("h",))
+    assert choose(plain, gap, judged("a", "0.1", covariates=("h", "r"))).covariates == ()
+
+
 def test_the_chosen_model_gets_only_the_covariates_that_won() -> None:
     signal = Covariate("holidays", (0.0, 1.0) * 30, (0.0, 1.0))
     request = ForecastRequest(HISTORY, 2, covariates=(signal,))
