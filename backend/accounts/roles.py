@@ -24,6 +24,9 @@ class Action(StrEnum):
     CREATE_PO = "create_po"  # create and edit draft / proposed POs
     APPROVE_PO = "approve_po"  # approve a non-risky PO
     APPROVE_RISKY_PO = "approve_risky_po"  # needs the elevated permission as well
+    # Owner decision 2026-12-28: buyers and admins cancel an approved or ordered PO. An action of
+    # its own, so that it can change without changing who creates POs.
+    CANCEL_PO = "cancel_po"
     MANAGE_USERS = "manage_users"  # memberships, roles, MFA policy
     # Owner decision 2026-12-20: granting or revoking the elevated approver flag is its
     # own admin-only action, so holding MANAGE_USERS alone cannot hand out risky approval.
@@ -33,13 +36,14 @@ class Action(StrEnum):
 
 ROLE_ACTIONS: dict[Role, frozenset[Action]] = {
     Role.VIEWER: frozenset({Action.VIEW}),
-    Role.BUYER: frozenset({Action.VIEW, Action.EDIT_DATA, Action.CREATE_PO}),
+    Role.BUYER: frozenset({Action.VIEW, Action.EDIT_DATA, Action.CREATE_PO, Action.CANCEL_PO}),
     Role.APPROVER: frozenset({Action.VIEW, Action.APPROVE_PO}),
     Role.ADMIN: frozenset(
         {
             Action.VIEW,
             Action.EDIT_DATA,
             Action.CREATE_PO,
+            Action.CANCEL_PO,
             Action.MANAGE_USERS,
             Action.MANAGE_APPROVAL_FLAGS,
             Action.MANAGE_SETTINGS,

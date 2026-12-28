@@ -2904,6 +2904,58 @@ paths:
                 $ref: '#/components/schemas/Error'
           description: proposal_not_waiting, proposal_expired, proposal_inactive,
             proposal_changed, risk_changed, proposal_busy.
+  /api/proposals/{id}/cancel/:
+    post:
+      operationId: proposals_cancel_create
+      description: |-
+        Cancel an approved or ordered purchase order, for good.
+
+        It stops counting as on order, so its items can be proposed again. A purchase that was
+        recorded for it still counts until it is received. Nobody tells the supplier: when the
+        order was placed, a person has to.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - proposals
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CancelRequest'
+        required: true
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProposalDetail'
+          description: ''
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: permission_denied, step_up_required, role.
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: proposal_not_approved, proposal_changed, proposal_busy.
   /api/proposals/{id}/reject/:
     post:
       operationId: proposals_reject_create
@@ -4958,9 +5010,76 @@ components:
       - content_hash
       - reason
       - revision
+    ApprovedStateEnum:
+      enum:
+      - approved
+      - ordered
+      type: string
+      description: |-
+        * `approved` - approved
+        * `ordered` - ordered
     BlankEnum:
       enum:
       - ''
+    CancelRefusalEnum:
+      enum:
+      - proposal_not_approved
+      - role
+      type: string
+    CancelRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 1000
+        content_hash:
+          type: string
+          minLength: 1
+          description: content_hash of the proposal that the person saw.
+          maxLength: 80
+        state:
+          allOf:
+          - $ref: '#/components/schemas/ApprovedStateEnum'
+          description: |-
+            state of the proposal that the person saw.
+
+            * `approved` - approved
+            * `ordered` - ordered
+      required:
+      - content_hash
+      - reason
+      - state
+    Cancellation:
+      type: object
+      properties:
+        cancelled_by:
+          type: integer
+          description: Id of the person.
+        cancelled_at:
+          type: string
+          format: date-time
+          readOnly: true
+        cancelled_from:
+          allOf:
+          - $ref: '#/components/schemas/ApprovedStateEnum'
+          description: |-
+            Its state before: ordered when it had been placed.
+
+            * `approved` - approved
+            * `ordered` - ordered
+        reason:
+          type: string
+          readOnly: true
+        content_hash:
+          type: string
+          readOnly: true
+      required:
+      - cancelled_at
+      - cancelled_by
+      - cancelled_from
+      - content_hash
+      - reason
     Category:
       type: object
       properties:
@@ -8328,9 +8447,26 @@ components:
           oneOf:
           - $ref: '#/components/schemas/ProposalRefusalEnum'
           - $ref: '#/components/schemas/NullEnum'
+        cancellation:
+          allOf:
+          - $ref: '#/components/schemas/Cancellation'
+          nullable: true
+          readOnly: true
+          description: Null unless somebody cancelled it after its approval. When
+            a proposal run cancelled it, see replaced_by_run.
+        cancel_refusal:
+          description: Why the caller cannot cancel it. Null when they can, after
+            a fresh MFA check.
+          nullable: true
+          readOnly: true
+          oneOf:
+          - $ref: '#/components/schemas/CancelRefusalEnum'
+          - $ref: '#/components/schemas/NullEnum'
       required:
       - approval
       - approve_refusal
+      - cancel_refusal
+      - cancellation
       - content_hash
       - created_at
       - created_by

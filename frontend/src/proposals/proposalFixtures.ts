@@ -36,6 +36,8 @@ export const DETAIL: ProposalDetail = {
   replaced_by_run: null,
   content_hash: "v1:abc",
   approval: null,
+  cancellation: null,
+  cancel_refusal: "proposal_not_approved",
   rejection: null,
   approve_refusal: null,
   reject_refusal: null,

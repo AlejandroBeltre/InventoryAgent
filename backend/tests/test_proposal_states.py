@@ -23,7 +23,7 @@ from forecasts.models import ForecastRun
 from proposals import services, states
 from proposals.approvals import approve
 from proposals.contents import content_hash
-from proposals.models import Approval, DirectWriteForbidden, Proposal, State
+from proposals.models import Approval, Cancellation, DirectWriteForbidden, Proposal, State
 from proposals.positions import StockPosition, read_positions
 from proposals.states import TRANSITIONS, IllegalTransition, change_state
 from tenants.context import tenant_context
@@ -57,6 +57,7 @@ ALLOWED = {
     ("approved", "ordered"),
     ("approved", "cancelled"),
     ("approved", "proposed"),
+    ("ordered", "cancelled"),
 }
 REASON: dict[str, Any] = {"reason": "no longer needed"}
 
@@ -91,6 +92,20 @@ def test_the_list_splits_into_those_that_wait_and_the_others(
         assert [row["id"] for row in rows] == ([proposal.pk] if asked is waits else [])
 
 
+def record_cancellation(proposal: Proposal, actor: Any) -> Cancellation:
+    """What the database asks for before an approved or ordered proposal is cancelled."""
+    proposal.refresh_from_db()
+    cancellation: Cancellation = Cancellation.objects.create(
+        proposal=proposal,
+        cancelled_from=proposal.state,
+        content_hash=content_hash(proposal.pk),
+        cancelled_by=actor,
+        cancelled_at=timezone.now(),
+        **REASON,
+    )
+    return cancellation
+
+
 def an_approver(tenant: Tenant) -> User:
     user = User.objects.create_user("second@example.com", PASSWORD)
     return member(user, tenant, "approver").user
@@ -100,6 +115,8 @@ def move(world: World, proposal: Proposal, state: State) -> Proposal:
     actor = world.a.users["approver"]
     if state in (State.APPROVED, State.ORDERED):
         approve_now(proposal, actor)
+    if state is State.CANCELLED and Approval.objects.filter(proposal=proposal).exists():
+        record_cancellation(proposal, actor)
     if state not in (State.PROPOSED, State.APPROVED):
         change_state(proposal.pk, state, actor=actor, details=REASON)
     proposal.refresh_from_db()
@@ -134,6 +151,8 @@ def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: Sta
             if new is State.APPROVED:
                 approve_now(proposal, user)
             else:
+                if new is State.CANCELLED and old is not State.PROPOSED:
+                    record_cancellation(proposal, user)
                 change_state(proposal.pk, new, actor=user, details=REASON)
             if approval := Approval.objects.first():
                 expected["approval"] = approval.pk
@@ -182,6 +201,10 @@ def test_the_database_has_the_same_table(world: World, tenant: Tenant, old: Stat
                 continue
             if (old, new) in ALLOWED:
                 with transaction.atomic():
+                    if new == "cancelled" and old != "proposed":
+                        with pytest.raises(IntegrityError, match="only with a record"):
+                            raw_state(proposal, new)
+                        record_cancellation(proposal, world.a.users["admin"])
                     raw_state(proposal, new)
                     transaction.set_rollback(True)
             else:
@@ -271,13 +294,16 @@ def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
             with pytest.raises(ValueError, match="a person must"):
                 change_state(proposal.pk, state, actor=None)
         approve_now(proposal, world.a.users["approver"])
-        for details in (None, {}, {"reason": None}, {"reason": "  "}):
-            with pytest.raises(ValueError, match="needs a reason"):
-                change_state(
-                    proposal.pk, State.CANCELLED, actor=world.a.users["buyer"], details=details
-                )
-        proposal.refresh_from_db()
-        assert proposal.state == "approved"
+        for state in (State.APPROVED, State.ORDERED):
+            if state is State.ORDERED:
+                change_state(proposal.pk, state, actor=world.a.users["buyer"])
+            for details in (None, {}, {"reason": None}, {"reason": "  "}):
+                with pytest.raises(ValueError, match="needs a reason"):
+                    change_state(
+                        proposal.pk, State.CANCELLED, actor=world.a.users["buyer"], details=details
+                    )
+            proposal.refresh_from_db()
+            assert proposal.state == state
 
 
 def test_the_system_can_expire_a_proposal(world: World, tenant: Tenant) -> None:
@@ -312,7 +338,8 @@ def test_another_tenant_cannot_change_a_state(world: World, tenant: Tenant) -> N
 
 
 def test_every_caller_that_changes_a_state_is_listed() -> None:
-    """CLAUDE.md rule 1: only the approve endpoint may approve. Each caller is reviewed here."""
+    """CLAUDE.md rule 1: only the approve endpoint may approve, and only the cancel endpoint may
+    cancel what was approved. Each caller is reviewed here."""
     writers: set[tuple[str, str]] = set()
     deciding: set[str] = set()
     raw: set[str] = set()
@@ -339,7 +366,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
                     approving.add(name)
                 if "edits" in parts:
                     editing.add(name)
-                if parts & {"approve_proposal", "reject_proposal", "decisions"}:
+                if parts & {"approve_proposal", "reject_proposal", "cancel_proposal", "decisions"}:
                     deciding.add(name)
             if not isinstance(node, ast.Call):
                 continue
@@ -352,6 +379,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
         ("proposals/expiry.py", "State.EXPIRED"),
         ("proposals/approvals.py", "State.APPROVED"),
         ("proposals/decisions.py", "State.REJECTED"),
+        ("proposals/decisions.py", "State.CANCELLED"),
         ("proposals/edits.py", "State.PROPOSED"),
     }
     # risk.py raises the revision when an approval finds another outcome.
@@ -368,7 +396,15 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
     assert "from .approvals import ProposalChanged\n" in views and "approvals." not in views
     serializers = (BACKEND / "proposals/serializers.py").read_text(encoding="utf-8")
-    assert "from .decisions import REFUSALS, Refusal, approval_refusal, refusal\n" in serializers
+    (imported,) = re.findall(r"from \.decisions import \(([^)]*)\)", serializers)
+    assert set(imported.replace(",", " ").split()) == {
+        "CANCEL_REFUSALS",
+        "REFUSALS",
+        "Refusal",
+        "approval_refusal",
+        "cancel_refusal",
+        "refusal",
+    }
 
 
 # ---- a new generation replaces the earlier proposals (owner decision 2026-12-28) ----------------

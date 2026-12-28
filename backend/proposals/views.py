@@ -4,13 +4,15 @@
     GET  proposal-runs/, proposal-runs/<id>/   what was generated, with counts
     GET  proposals/?run=<id>, proposals/<id>/  one draft purchase order per supplier
     POST proposals/<id>/approve/, .../reject/  decide on it (decisions.py has the rules)
+    POST proposals/<id>/cancel/                cancel it after its approval
     GET  proposal-lines/?proposal=<id>         its lines, with explanation, inputs and versions
     GET  item-plans/?run=<id>&status=NO_ORDER  the outcome of every item, ordered or not
     GET  risk-checks/?proposal=<id>            what the risk checks found, passed ones included
 
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW, another
 tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO. Approving and
-rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5).
+rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5). Cancelling needs Action.CANCEL_PO
+and that proof too.
 """
 
 from __future__ import annotations
@@ -40,7 +42,7 @@ from rest_framework.response import Response
 from . import decisions, services
 from .approvals import ProposalChanged
 from .contents import content_hash
-from .decisions import Refusal
+from .decisions import CancelRefusal, Refusal
 from .filters import parse_ordered, parse_waiting
 from .models import (
     RISK_KINDS,
@@ -59,6 +61,7 @@ from .models import (
 from .risk import with_risk
 from .serializers import (
     ApproveSerializer,
+    CancelSerializer,
     ItemPlanSerializer,
     ProposalDetailSerializer,
     ProposalLineSerializer,
@@ -70,8 +73,19 @@ from .serializers import (
 
 CAN_CREATE_PO = require(Action.CREATE_PO)
 CAN_DECIDE = require(Action.APPROVE_PO)
+CAN_CANCEL = require(Action.CANCEL_PO)
 
-_DECISION_REFUSALS: dict[Refusal, tuple[int, Any]] = {
+_CANCEL_REFUSALS: dict[str, tuple[int, Any]] = {
+    CancelRefusal.NOT_APPROVED: (
+        409,
+        _("Only an approved or ordered purchase order can be cancelled."),
+    ),
+    CancelRefusal.ROLE: (
+        403,
+        _("Only a buyer or an administrator can cancel a purchase order."),
+    ),
+}
+_DECISION_REFUSALS: dict[str, tuple[int, Any]] = {
     Refusal.DECIDED: (409, _("This proposal no longer waits for a decision.")),
     Refusal.EXPIRED: (
         409,
@@ -113,12 +127,14 @@ _DECISION_CONFLICTS: dict[type[Exception], tuple[str, Any]] = {
 
 
 def _decision_errors(
-    *conflicts: type[Exception], never: tuple[Refusal, ...] = ()
+    *conflicts: type[Exception],
+    never: tuple[Refusal, ...] = (),
+    refusals: dict[str, tuple[int, Any]] = _DECISION_REFUSALS,
 ) -> dict[int, OpenApiResponse]:
     codes: dict[int, list[str]] = {403: ["permission_denied", "step_up_required"], 409: []}
-    for reason, (status_code, _text) in _DECISION_REFUSALS.items():
+    for reason, (status_code, _text) in refusals.items():
         if reason not in never:
-            codes[status_code].append(reason.value)
+            codes[status_code].append(str(reason))
     codes[409] += [_DECISION_CONFLICTS[kind][0] for kind in conflicts]
     return {
         status_code: OpenApiResponse({"$ref": "#/components/schemas/Error"}, ", ".join(names) + ".")
@@ -225,7 +241,7 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     def get_permissions(self) -> list[BasePermission]:
         if self.request.method in SAFE_METHODS:
             return super().get_permissions()
-        return [CAN_DECIDE(), FreshMfa()]
+        return [CAN_CANCEL() if self.action == "cancel" else CAN_DECIDE(), FreshMfa()]
 
     @extend_schema(
         request=ApproveSerializer,
@@ -255,7 +271,28 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         """Reject what the caller saw, for good."""
         return self._decide(decisions.reject_proposal, RejectSerializer)
 
-    def _decide(self, decide: Callable[..., None], body: type[RejectSerializer]) -> Response:
+    @extend_schema(
+        request=CancelSerializer,
+        responses={
+            200: ProposalDetailSerializer,
+            **_decision_errors(ProposalChanged, decisions.Busy, refusals=_CANCEL_REFUSALS),
+        },
+    )
+    @action(detail=True, methods=["post"])
+    def cancel(self, request: Request, pk: str = "") -> Response:
+        """Cancel an approved or ordered purchase order, for good.
+
+        It stops counting as on order, so its items can be proposed again. A purchase that was
+        recorded for it still counts until it is received. Nobody tells the supplier: when the
+        order was placed, a person has to."""
+        return self._decide(decisions.cancel_proposal, CancelSerializer, _CANCEL_REFUSALS)
+
+    def _decide(
+        self,
+        decide: Callable[..., None],
+        body: type[RejectSerializer],
+        refusals: dict[str, tuple[int, Any]] = _DECISION_REFUSALS,
+    ) -> Response:
         request = self.request
         proposal = self.get_object()
         data = body(data=request.data)
@@ -264,12 +301,14 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         seen["seen_hash"] = seen.pop("content_hash")
         if "revision" in seen:
             seen["seen_revision"] = seen.pop("revision")
+        if "state" in seen:
+            seen["seen_state"] = seen.pop("state")
         try:
             decide(
                 proposal.pk, actor=request.user, check_mfa=lambda: ensure_step_up(request), **seen
             )
         except decisions.Refused as exc:
-            status_code, message = _DECISION_REFUSALS[exc.reason]
+            status_code, message = refusals[exc.reason]
             raise api_error(exc.reason.value, message, status_code=status_code) from None
         except tuple(_DECISION_CONFLICTS) as exc:
             code, message = next(

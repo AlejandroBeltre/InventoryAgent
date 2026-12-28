@@ -25,7 +25,7 @@ from tenants.models import Tenant
 
 from engine.risk import DEFAULT_THRESHOLDS, RiskReason
 from tests.harness.world import World
-from tests.test_proposal_states import approve_now
+from tests.test_proposal_states import approve_now, record_cancellation
 from tests.test_proposals import (
     PRIVATE,
     TODAY,
@@ -210,6 +210,7 @@ def new_generation(world: World) -> Proposal:
         (["rejected"], "NO_DUPLICATE"),
         (["expired"], "NO_DUPLICATE"),
         (["approved", "cancelled"], "NO_DUPLICATE"),
+        (["approved", "ordered", "cancelled"], "NO_DUPLICATE"),
     ],
 )
 def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
@@ -226,6 +227,8 @@ def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
             if state == "approved":
                 approve_now(first, world.a.users["approver"])
             else:
+                if state == "cancelled":
+                    record_cancellation(first, world.a.users["approver"])
                 change_state(
                     first.pk, State(state), actor=world.a.users["approver"], details={"reason": "x"}
                 )

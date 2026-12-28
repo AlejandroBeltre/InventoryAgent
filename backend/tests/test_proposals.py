@@ -33,7 +33,7 @@ from proposals.messages import REASON_MESSAGES
 from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun, Reason
 from proposals.positions import StockPosition, read_positions
 from proposals.sourcing import choose_part
-from proposals.views import CAN_CREATE_PO, CAN_DECIDE
+from proposals.views import CAN_CANCEL, CAN_CREATE_PO, CAN_DECIDE
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -502,9 +502,12 @@ def test_every_route_names_its_permission() -> None:
         for method in seen[route.name]:
             view = view_class()
             view.request = RequestFactory().generic(method.upper(), "/")
+            view.action = getattr(route.callback, "actions", {})[method]
             needed: list[Any] = [CAN_VIEW if method == "get" else CAN_CREATE_PO]
             if route.name in ("proposals:proposal-approve", "proposals:proposal-reject"):
                 needed = [CAN_DECIDE, FreshMfa]
+            if route.name == "proposals:proposal-cancel":
+                needed = [CAN_CANCEL, FreshMfa]
             assert [type(p) for p in view.get_permissions()] == needed
     assert seen == {
         "proposals:proposalrun-list": {"get", "post"},
@@ -513,6 +516,7 @@ def test_every_route_names_its_permission() -> None:
         "proposals:proposal-detail": {"get"},
         "proposals:proposal-approve": {"post"},
         "proposals:proposal-reject": {"post"},
+        "proposals:proposal-cancel": {"post"},
         "proposals:proposalline-list": {"get"},
         "proposals:itemplan-list": {"get"},
         "proposals:riskcheck-list": {"get"},
