@@ -997,3 +997,6 @@ msgstr "There are %(on_hand)s in stock (counted on %(count_date)s, plus the move
 
 msgid "The stock ends above the maximum by %(above_maximum)s."
 msgstr "The stock ends above the maximum by %(above_maximum)s."
+
+msgid "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
+msgstr "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."

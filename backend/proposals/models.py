@@ -52,6 +52,8 @@ class Reason(models.TextChoices):
     STOCK_UNKNOWN = (PolicyReason.STOCK_UNKNOWN.value,) * 2
     STOCK_OUTDATED = (PolicyReason.STOCK_OUTDATED.value,) * 2
     FORECAST_FAILED = (PolicyReason.FORECAST_FAILED.value,) * 2
+    # No sale and no stock record for too long, so the forecast took the silent weeks as zero sales.
+    DATA_OUTDATED = "DATA_OUTDATED", "DATA_OUTDATED"
     NOT_IN_RUN = "NOT_IN_RUN", "NOT_IN_RUN"  # added or activated after the forecast run
     NO_SUPPLIER = "NO_SUPPLIER", "NO_SUPPLIER"  # no active part of an active supplier
     # More was taken out since the last count than it had.

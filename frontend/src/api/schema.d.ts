@@ -2509,7 +2509,7 @@ export interface components {
             max_stock: string | null;
             /**
              * Format: date
-             * @description The last sale or stock record. Null without a manual rule, or without any.
+             * @description The last sale or stock record. Null without a forecast, or without any.
              */
             last_data_date: string | null;
             /** @description The stock records contradict each other. Null without a manual rule. */
@@ -2546,6 +2546,7 @@ export interface components {
          *     * `STOCK_UNKNOWN` - STOCK_UNKNOWN
          *     * `STOCK_OUTDATED` - STOCK_OUTDATED
          *     * `FORECAST_FAILED` - FORECAST_FAILED
+         *     * `DATA_OUTDATED` - DATA_OUTDATED
          *     * `NOT_IN_RUN` - NOT_IN_RUN
          *     * `NO_SUPPLIER` - NO_SUPPLIER
          *     * `NEGATIVE_STOCK` - NEGATIVE_STOCK
@@ -2553,7 +2554,7 @@ export interface components {
          *     * `CALCULATION_FAILED` - CALCULATION_FAILED
          * @enum {string}
          */
-        PlanReasonEnum: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
+        PlanReasonEnum: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "DATA_OUTDATED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
         /**
          * @description * `forecast` - forecast
          *     * `manual_rule` - manual_rule
@@ -4619,7 +4620,7 @@ export interface operations {
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
-                reason?: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
+                reason?: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "DATA_OUTDATED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
                 run?: number;
                 /** @description Search terms (at most 5) over: item__sku, item__name */
                 search?: string;
