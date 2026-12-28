@@ -5,6 +5,8 @@
     GET  proposals/?run=<id>, proposals/<id>/  one draft purchase order per supplier
     POST proposals/<id>/approve/, .../reject/  decide on it (decisions.py has the rules)
     POST proposals/<id>/cancel/                cancel it after its approval
+    POST proposals/<id>/mark-ordered/          a person placed it with the supplier
+    GET  proposals/<id>/pdf/                   the approved order, to print
     GET  proposal-lines/?proposal=<id>         its lines, with explanation, inputs and versions
     GET  item-plans/?run=<id>&status=NO_ORDER  the outcome of every item, ordered or not
     GET  risk-checks/?proposal=<id>            what the risk checks found, passed ones included
@@ -12,12 +14,14 @@
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW, another
 tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO. Approving and
 rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5). Cancelling needs Action.CANCEL_PO
-and that proof too.
+and that proof too. Marking as ordered needs Action.PLACE_PO. Nothing here contacts a supplier.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Any
 
 from accounts.permissions import require
@@ -29,7 +33,10 @@ from catalog.services import InactiveReference
 from catalog.views import CAN_VIEW, ListMixin, RetrieveMixin
 from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import Round
+from django.http import HttpResponse
+from django.utils.translation import gettext
 from django.utils.translation import gettext_lazy as _
+from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from history.filters import choice_param
 from history.services import DefaultLocationMissing
@@ -39,10 +46,12 @@ from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
 
-from . import decisions, services
+from core.downloads import AnyAcceptNegotiation, file_response
+
+from . import decisions, documents, services
 from .approvals import ProposalChanged
 from .contents import content_hash
-from .decisions import CancelRefusal, Refusal
+from .decisions import CancelRefusal, OrderRefusal, Refusal
 from .models import (
     RISK_KINDS,
     RISK_SEVERITIES,
@@ -62,6 +71,7 @@ from .serializers import (
     ApproveSerializer,
     CancelSerializer,
     ItemPlanSerializer,
+    MarkOrderedSerializer,
     ProposalDetailSerializer,
     ProposalLineSerializer,
     ProposalRunSerializer,
@@ -69,10 +79,15 @@ from .serializers import (
     RejectSerializer,
     RiskCheckSerializer,
 )
+from .states import ApprovalMismatch
+
+logger = logging.getLogger(__name__)
 
 CAN_CREATE_PO = require(Action.CREATE_PO)
 CAN_DECIDE = require(Action.APPROVE_PO)
 CAN_CANCEL = require(Action.CANCEL_PO)
+CAN_PLACE = require(Action.PLACE_PO)
+PDF_TYPE = "application/pdf"
 
 _CANCEL_REFUSALS: dict[str, tuple[int, Any]] = {
     CancelRefusal.NOT_APPROVED: (
@@ -82,6 +97,24 @@ _CANCEL_REFUSALS: dict[str, tuple[int, Any]] = {
     CancelRefusal.ROLE: (
         403,
         _("Only a buyer or an administrator can cancel a purchase order."),
+    ),
+}
+_ORDER_REFUSALS: dict[str, tuple[int, Any]] = {
+    OrderRefusal.NOT_APPROVED: (
+        409,
+        _("This purchase order is not approved, so it cannot be printed or marked as ordered."),
+    ),
+    OrderRefusal.ALREADY_ORDERED: (409, _("This purchase order is already marked as ordered.")),
+    OrderRefusal.ROLE: (
+        403,
+        _("Only a buyer or an administrator can mark a purchase order as ordered."),
+    ),
+    OrderRefusal.INACTIVE: (
+        409,
+        _(
+            "The supplier, an item or a supplier part of this order was deactivated after the "
+            "approval. Activate it again or cancel the order."
+        ),
     ),
 }
 _DECISION_REFUSALS: dict[str, tuple[int, Any]] = {
@@ -114,6 +147,10 @@ _DECISION_CONFLICTS: dict[type[Exception], tuple[str, Any]] = {
         "proposal_changed",
         _("The proposal changed after you opened it. Look at the current version."),
     ),
+    ApprovalMismatch: (
+        "approval_mismatch",
+        _("The contents of this order are not the ones that were approved."),
+    ),
     decisions.RiskChanged: (
         "risk_changed",
         _("The risk checks have a new result. Look at it before you decide."),
@@ -127,10 +164,13 @@ _DECISION_CONFLICTS: dict[type[Exception], tuple[str, Any]] = {
 
 def _decision_errors(
     *conflicts: type[Exception],
-    never: tuple[Refusal, ...] = (),
+    never: tuple[Refusal | OrderRefusal, ...] = (),
     refusals: dict[str, tuple[int, Any]] = _DECISION_REFUSALS,
+    mfa: bool = True,
 ) -> dict[int, OpenApiResponse]:
-    codes: dict[int, list[str]] = {403: ["permission_denied", "step_up_required"], 409: []}
+    codes: dict[int, list[str]] = {403: ["permission_denied"], 409: []}
+    if mfa:
+        codes[403].append("step_up_required")
     for reason, (status_code, _text) in refusals.items():
         if reason not in never:
             codes[status_code].append(str(reason))
@@ -139,6 +179,23 @@ def _decision_errors(
         status_code: OpenApiResponse({"$ref": "#/components/schemas/Error"}, ", ".join(names) + ".")
         for status_code, names in codes.items()
     }
+
+
+_SEEN = {"content_hash": "seen_hash", "revision": "seen_revision", "state": "seen_state"}
+
+
+@contextmanager
+def _refusals_as_errors(refusals: dict[str, tuple[int, Any]]) -> Iterator[None]:
+    try:
+        yield
+    except decisions.Refused as exc:
+        status_code, message = refusals[exc.reason]
+        raise api_error(exc.reason.value, message, status_code=status_code) from None
+    except tuple(_DECISION_CONFLICTS) as exc:
+        code, message = next(
+            text for kind, text in _DECISION_CONFLICTS.items() if isinstance(exc, kind)
+        )
+        raise api_error(code, message, status_code=status.HTTP_409_CONFLICT) from None
 
 
 _REFUSALS: dict[type[Exception], tuple[str, Any]] = {
@@ -238,6 +295,8 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     def get_permissions(self) -> list[BasePermission]:
         if self.request.method in SAFE_METHODS:
             return super().get_permissions()
+        if self.action == "mark_ordered":
+            return [CAN_PLACE()]
         return [CAN_CANCEL() if self.action == "cancel" else CAN_DECIDE(), FreshMfa()]
 
     @extend_schema(
@@ -284,6 +343,62 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         order was placed, a person has to."""
         return self._decide(decisions.cancel_proposal, CancelSerializer, _CANCEL_REFUSALS)
 
+    @extend_schema(
+        request=MarkOrderedSerializer,
+        responses={
+            200: ProposalDetailSerializer,
+            **_decision_errors(
+                ProposalChanged,
+                ApprovalMismatch,
+                decisions.Busy,
+                refusals=_ORDER_REFUSALS,
+                mfa=False,
+            ),
+        },
+    )
+    @action(detail=True, methods=["post"], url_path="mark-ordered")
+    def mark_ordered(self, request: Request, pk: str = "") -> Response:
+        """Record that a person placed the approved order with the supplier, and its reference.
+
+        Nothing is sent to the supplier. The reference cannot be changed afterwards."""
+        proposal = self.get_object()  # before the body, so that a foreign id is always a 404
+        seen = self._valid(MarkOrderedSerializer)
+        with _refusals_as_errors(_ORDER_REFUSALS):
+            decisions.mark_ordered(proposal.pk, actor=request.user, **seen)
+        return self.retrieve(request)
+
+    @extend_schema(
+        responses={
+            (200, PDF_TYPE): OpenApiTypes.BINARY,
+            **_decision_errors(
+                ApprovalMismatch,
+                never=(OrderRefusal.ALREADY_ORDERED,),
+                refusals={k: v for k, v in _ORDER_REFUSALS.items() if k != OrderRefusal.ROLE},
+                mfa=False,
+            ),
+            503: OpenApiResponse({"$ref": "#/components/schemas/Error"}, "order_pdf_unavailable."),
+        }
+    )
+    @action(detail=True, methods=["get"], content_negotiation_class=AnyAcceptNegotiation)
+    def pdf(self, request: Request, pk: str = "") -> HttpResponse:
+        """The approved or ordered purchase order as a PDF, in the caller's language.
+
+        It is made at the first request and stored. It does not go to the supplier: a person does
+        that."""
+        proposal = self.get_object()
+        with _refusals_as_errors(_ORDER_REFUSALS):
+            try:
+                content = documents.order_pdf(proposal.pk, request.user)
+            except documents.StorageFailed as exc:
+                logger.error("no PDF of proposal %s: %s", proposal.pk, exc, exc_info=True)
+                raise api_error(
+                    "order_pdf_unavailable",
+                    _("The PDF could not be stored or read. Try again later."),
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                ) from None
+        name = gettext("purchase-order-%(number)s") % {"number": proposal.pk}
+        return file_response(content, PDF_TYPE, f"{name}.pdf")
+
     def _decide(
         self,
         decide: Callable[..., None],
@@ -292,27 +407,22 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     ) -> Response:
         request = self.request
         proposal = self.get_object()
-        data = body(data=request.data)
-        data.is_valid(raise_exception=True)
-        seen = dict(data.validated_data)
-        seen["seen_hash"] = seen.pop("content_hash")
-        if "revision" in seen:
-            seen["seen_revision"] = seen.pop("revision")
-        if "state" in seen:
-            seen["seen_state"] = seen.pop("state")
-        try:
+        seen = self._valid(body)
+        with _refusals_as_errors(refusals):
             decide(
                 proposal.pk, actor=request.user, check_mfa=lambda: ensure_step_up(request), **seen
             )
-        except decisions.Refused as exc:
-            status_code, message = refusals[exc.reason]
-            raise api_error(exc.reason.value, message, status_code=status_code) from None
-        except tuple(_DECISION_CONFLICTS) as exc:
-            code, message = next(
-                text for kind, text in _DECISION_CONFLICTS.items() if isinstance(exc, kind)
-            )
-            raise api_error(code, message, status_code=status.HTTP_409_CONFLICT) from None
         return self.retrieve(request)
+
+    def _valid(self, body: type[Any]) -> dict[str, Any]:
+        """The body, with what the person saw under the names of decisions.py."""
+        data = body(data=self.request.data)
+        data.is_valid(raise_exception=True)
+        seen = dict(data.validated_data)
+        for name, seen_name in _SEEN.items():
+            if name in seen:
+                seen[seen_name] = seen.pop(name)
+        return seen
 
     def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
         # The hash is read before what is shown with it. After an edit in between, the approval of

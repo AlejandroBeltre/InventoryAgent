@@ -330,7 +330,9 @@ def test_the_orders_are_read_at_one_moment(world: World, tenant: Tenant) -> None
         order(world)
         with CaptureQueriesContext(connection) as queries:
             read_spending(MONTH)
-    assert len([q for q in queries if "proposals_proposal" in q["sql"]]) == 1
+    # The other query, of the cancelled orders, counts none.
+    found = [q["sql"] for q in queries if "proposals_proposal" in q["sql"]]
+    assert len([sql for sql in found if "proposals_cancellation" not in sql]) == 1
 
 
 def test_only_a_waiting_proposal_can_be_checked(world: World, tenant: Tenant) -> None:

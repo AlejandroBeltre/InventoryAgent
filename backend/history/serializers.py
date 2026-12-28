@@ -33,6 +33,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from forecasts.serializers import ItemForecastSerializer
+from proposals.models import Proposal
+from proposals.positions import can_be_recorded
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail
 
@@ -285,6 +287,13 @@ class PurchaseSerializer(HistorySerializer):
     )
     quantity = _quantity()
     unit_cost = _money()
+    proposal = ExactRelatedField(
+        model=Proposal,
+        required=False,
+        allow_null=True,
+        help_text="The purchase order made here that this purchase records. Its quantity then "
+        "counts as recorded, and the rest of the order stays on order. Null: not named.",
+    )
 
     record_model = Purchase
 
@@ -299,6 +308,7 @@ class PurchaseSerializer(HistorySerializer):
             "item_name",
             "item_stock_unit",
             "supplier_part",
+            "proposal",
             "location",
             "location_code",
             "use_default_location",
@@ -345,6 +355,28 @@ class PurchaseSerializer(HistorySerializer):
                     _("The supplier part must belong to the selected supplier and item."),
                     "supplier_part_mismatch",
                 )
+        self._check_proposal(attrs)
+
+    def _check_proposal(self, attrs: dict[str, Any]) -> None:
+        """Only when the purchase names another order, item or supplier than before: an old link
+        never stops the change of a received date."""
+        proposal, supplier, item = (
+            self.merged(attrs, "proposal"),
+            self.merged(attrs, "supplier"),
+            self.merged(attrs, "item"),
+        )
+        old = self.instance
+        if old is not None and (proposal, supplier, item) == (old.proposal, old.supplier, old.item):
+            return
+        if proposal is not None and not can_be_recorded(proposal, supplier, item):
+            raise _fail(
+                "proposal",
+                _(
+                    "Choose a purchase order that was approved, of the selected supplier and with "
+                    "the selected item."
+                ),
+                "proposal_mismatch",
+            )
 
 
 # ---- stock record (a count) ------------------------------------------------------------------

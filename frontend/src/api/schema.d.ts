@@ -914,6 +914,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proposals/{id}/mark-ordered/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Record that a person placed the approved order with the supplier, and its reference.
+         *
+         *     Nothing is sent to the supplier. The reference cannot be changed afterwards.
+         */
+        post: operations["proposals_mark_ordered_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{id}/pdf/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description The approved or ordered purchase order as a PDF, in the caller's language.
+         *
+         *     It is made at the first request and stored. It does not go to the supplier: a person does
+         *     that.
+         */
+        get: operations["proposals_pdf_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/proposals/{id}/reject/": {
         parameters: {
             query?: never;
@@ -2039,6 +2082,14 @@ export interface components {
          * @enum {string}
          */
         LogoutResponseStatusEnum: "logged_out";
+        /** @enum {string} */
+        MarkOrderedRefusalEnum: "proposal_not_approved" | "proposal_already_ordered" | "role" | "proposal_inactive";
+        MarkOrderedRequest: {
+            /** @description How the supplier or the buyer names the order. */
+            order_reference: string;
+            /** @description content_hash of the proposal that the person saw. */
+            content_hash: string;
+        };
         /** @description One member of the organisation. `id` is the membership id the member actions take. */
         Member: {
             readonly id: number;
@@ -2639,6 +2690,8 @@ export interface components {
             supplier?: number;
             item?: number;
             supplier_part?: number | null;
+            /** @description The purchase order made here that this purchase records. Its quantity then counts as recorded, and the rest of the order stays on order. Null: not named. */
+            proposal?: number | null;
             location?: number;
             use_default_location?: boolean;
             /** Format: date */
@@ -2773,10 +2826,22 @@ export interface components {
             name?: string;
             is_active?: boolean;
         };
+        /** @enum {string} */
+        PdfRefusalEnum: "proposal_not_approved" | "proposal_inactive";
         Person: {
             id: number;
             /** Format: email */
             email: string;
+        };
+        Placement: {
+            readonly order_reference: string;
+            /** @description Id of the person. */
+            placed_by: number;
+            /**
+             * Format: date-time
+             * @description When it was marked as ordered.
+             */
+            placed_at: string;
         };
         /** @description What the plan was computed from. Quantities are in stock units. */
         PlanInputs: {
@@ -2796,6 +2861,10 @@ export interface components {
             on_order: string;
             /** Format: date */
             oldest_open_order: string | null;
+            /** @description The part of on_order that is approved here and that no purchase records yet. Null in older plans. */
+            on_order_approved: string | null;
+            /** @description The proposals of on_order_approved. Null in older plans. */
+            open_proposals: number[] | null;
             tier: number | null;
             tier_status: string | null;
             model: string | null;
@@ -3019,6 +3088,12 @@ export interface components {
             readonly cancellation: components["schemas"]["Cancellation"] | null;
             /** @description Why the caller cannot cancel it. Null when they can, after a fresh MFA check. */
             readonly cancel_refusal: (components["schemas"]["CancelRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Null unless somebody marked it as ordered. It stays after a cancellation. */
+            readonly placement: components["schemas"]["Placement"] | null;
+            /** @description Why the caller cannot mark it as ordered. Null when they can. */
+            readonly mark_ordered_refusal: (components["schemas"]["MarkOrderedRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Why it has no PDF now. Null when it can be downloaded. */
+            readonly pdf_refusal: (components["schemas"]["PdfRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
         };
         ProposalLine: {
             readonly id: number;
@@ -3089,6 +3164,8 @@ export interface components {
             readonly item_name: string;
             readonly item_stock_unit: string;
             supplier_part?: number | null;
+            /** @description The purchase order made here that this purchase records. Its quantity then counts as recorded, and the rest of the order stays on order. Null: not named. */
+            proposal?: number | null;
             location?: number;
             readonly location_code: string;
             /** Format: date */
@@ -3107,6 +3184,8 @@ export interface components {
             supplier: number;
             item: number;
             supplier_part?: number | null;
+            /** @description The purchase order made here that this purchase records. Its quantity then counts as recorded, and the rest of the order stays on order. Null: not named. */
+            proposal?: number | null;
             location?: number;
             use_default_location?: boolean;
             /** Format: date */
@@ -6064,6 +6143,104 @@ export interface operations {
             };
         };
     };
+    proposals_mark_ordered_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MarkOrderedRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied, role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description proposal_not_approved, proposal_already_ordered, proposal_inactive, proposal_changed, approval_mismatch, proposal_busy. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proposals_pdf_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description proposal_not_approved, proposal_inactive, approval_mismatch. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description order_pdf_unavailable. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     proposals_reject_create: {
         parameters: {
             query?: never;
@@ -6124,6 +6301,7 @@ export interface operations {
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
+                proposal?: number;
                 received?: boolean;
                 /** @description Search terms (at most 5) over: item__sku, item__name, supplier__name, location__code */
                 search?: string;

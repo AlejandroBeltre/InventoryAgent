@@ -235,6 +235,13 @@ except ValueError as _exc:
 if not 1 <= IMPORT_DETAILS_RETENTION_DAYS <= 3650:
     raise RuntimeError("IMPORT_DETAILS_RETENTION_DAYS must be between 1 and 3650")
 
+# ---- PDFs of approved orders (S5-08, NFR-8). In production this is the volume of the API service,
+# the only one that writes and reads them. Without it a PDF is refused with an error, and the
+# other services do not need it. A relative path would depend on where the process starts.
+ORDER_PDF_DIR = os.environ.get("ORDER_PDF_DIR", str(BASE_DIR / "order-pdfs") if DEBUG else "")
+if ORDER_PDF_DIR and not os.path.isabs(ORDER_PDF_DIR):
+    raise RuntimeError("ORDER_PDF_DIR must be an absolute path")
+
 # ---- Forecast runs (S3-07). Every value is a proposed default, not a decision: see the PR. ---
 FORECAST_RUN_MAX_MINUTES = 120  # a run that takes longer ends as failed (`timed_out`)
 # A run saves its progress every few seconds. Silence for this long means that its worker is gone.

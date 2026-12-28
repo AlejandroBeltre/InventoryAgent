@@ -58,6 +58,13 @@ ALLOWED = {
     ("approved", "proposed"),
     ("ordered", "cancelled"),
 }
+DECISIONS = {
+    "approve_proposal",
+    "reject_proposal",
+    "cancel_proposal",
+    "mark_ordered",
+    "decisions",
+}
 REASON: dict[str, Any] = {"reason": "no longer needed"}
 
 
@@ -353,7 +360,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
                     approving.add(name)
                 if "edits" in parts:
                     editing.add(name)
-                if parts & {"approve_proposal", "reject_proposal", "cancel_proposal", "decisions"}:
+                if parts & DECISIONS:
                     deciding.add(name)
             if not isinstance(node, ast.Call):
                 continue
@@ -367,6 +374,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
         ("proposals/approvals.py", "State.APPROVED"),
         ("proposals/decisions.py", "State.REJECTED"),
         ("proposals/decisions.py", "State.CANCELLED"),
+        ("proposals/decisions.py", "State.ORDERED"),
         ("proposals/edits.py", "State.PROPOSED"),
     }
     # risk.py raises the revision when an approval finds another outcome.
@@ -375,10 +383,17 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     # The other three only mention it in a comment.
     comments = {"accounts/locking.py", "proposals/models.py", "proposals/contents.py"}
     assert named == comments | {name for name, _state in writers} | {"proposals/states.py"}
+    # documents.py asks whether an order may be printed (S5-08).
     # Only decisions.py approves, and views.py has the endpoints that call it (S5-03). The
     # serializers ask it who may decide. No endpoint edits yet.
     assert approving == {"proposals/decisions.py", "proposals/views.py"}
-    assert deciding == {"proposals/serializers.py", "proposals/views.py"}
+    assert deciding == {
+        "proposals/documents.py",
+        "proposals/serializers.py",
+        "proposals/views.py",
+    }
+    documents = (BACKEND / "proposals/documents.py").read_text(encoding="utf-8")
+    assert "from .decisions import Refused, pdf_refusal\n" in documents
     assert editing == set()
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
     assert "from .approvals import ProposalChanged\n" in views and "approvals." not in views
@@ -386,10 +401,14 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     (imported,) = re.findall(r"from \.decisions import \(([^)]*)\)", serializers)
     assert set(imported.replace(",", " ").split()) == {
         "CANCEL_REFUSALS",
+        "ORDER_REFUSALS",
+        "PDF_REFUSALS",
         "REFUSALS",
         "Refusal",
         "approval_refusal",
         "cancel_refusal",
+        "mark_ordered_refusal",
+        "pdf_refusal",
         "refusal",
     }
 

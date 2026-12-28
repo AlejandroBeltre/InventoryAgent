@@ -20,7 +20,8 @@ A stored proposal and its lines change in two ways only, and every other write i
 * `edits.edit_proposal` changes the contents. It voids an approval first (FR-F3), and the database
   refuses other contents in any state but `proposed`.
 
-`decisions.py` says who may approve, reject or cancel, and is the only way to do it (FR-F2).
+`decisions.py` says who may approve, reject, cancel or mark as ordered, and is the only way to do it
+(FR-F2, FR-F7). `documents.py` makes the PDF of an approved order.
 
 Lines and proposals are not deletable, by support either: they are the record of what was proposed.
 """
@@ -55,6 +56,7 @@ from engine.risk import STATUS_OF_REASON, RiskKind, RiskReason, RiskSeverity, Ri
 
 CENT = Decimal("0.01")
 REASON_LENGTH = 1000  # of an approval, a rejection or a cancellation
+REFERENCE_LENGTH = 100  # of the order at the supplier
 
 
 def line_amount(quantity: Decimal, unit_cost: Decimal) -> Decimal:
@@ -501,6 +503,63 @@ class Cancellation(OrderRecord):
 
     def __str__(self) -> str:
         return f"cancellation of proposal {self.proposal_id}"
+
+
+class Placement(OrderRecord):
+    """A person placed the approved order with the supplier, outside of this system, and marked it
+    as ordered with the reference of that order (FR-F7). It never changes."""
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="placements")
+    order_reference = models.CharField(max_length=REFERENCE_LENGTH)
+    content_hash = models.CharField(max_length=80)  # of the contents that the person saw
+    placed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    placed_at = models.DateTimeField()  # when it was marked
+
+    class Meta(OrderRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "proposal"], name="uniq_placement_proposal"),
+            models.CheckConstraint(
+                condition=~Q(content_hash="") & ~Q(order_reference=""),
+                name="placement_hash_and_reference",
+            ),
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"placement of proposal {self.proposal_id}"
+
+
+class OrderDocument(OrderRecord):
+    """A stored PDF of an approved or ordered proposal (FR-F7). See documents.py.
+
+    The file is in ORDER_PDF_DIR and `sha256` says what must be in it. A row never changes. The
+    latest one of an approval, state and language counts.
+    """
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="documents")
+    approval = models.ForeignKey(Approval, on_delete=models.PROTECT, related_name="documents")
+    state = models.CharField(max_length=20, choices=[(s, s) for s in WITH_APPROVAL])
+    language = models.CharField(max_length=5)
+    file_name = models.CharField(max_length=100)  # below ORDER_PDF_DIR, without any client text
+    sha256 = models.CharField(max_length=64)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    created_at = models.DateTimeField()
+
+    class Meta(OrderRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["tenant", "file_name"], name="uniq_orderdocument_file"),
+            models.CheckConstraint(
+                condition=Q(state__in=WITH_APPROVAL), name="orderdocument_state_valid"
+            ),
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"PDF {self.pk} of proposal {self.proposal_id}"
 
 
 RISK_KINDS = [kind.value for kind in RiskKind]
