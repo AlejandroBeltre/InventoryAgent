@@ -11,7 +11,12 @@ Weeks
 * The series starts in the week of the first sale. Earlier weeks cannot be told apart from "not on
   sale yet", so they are not read as zero demand. If the client's data starts in the middle of a
   week, the first week can be too low; nothing in the data shows it.
-* The series has no holes: every week from the first to the last complete one is present.
+* The series has no holes: every week from the first to the last one is present.
+* It ends with the last complete week, or earlier if the client has not sent the latest sales. Pass
+  `client_last_sale`, the date of the last sale of any item of the client: the complete weeks after
+  it are missing, not zero, and are left out with a warning. In a week when another item sold, an
+  item without sales does have zero demand. A forecast starts in the week after the series, so its
+  horizon must cover the missing weeks too (`missing_sales_weeks`).
 
 What each week says
 -------------------
@@ -142,6 +147,21 @@ def week_start(day: date) -> date:
     return day - timedelta(days=day.weekday())
 
 
+def first_open_week(as_of: date) -> date:
+    """The Monday after the last week that is complete on this day."""
+    return week_start(as_of + timedelta(days=1))
+
+
+def missing_sales_weeks(client_last_sale: date, *, as_of: date) -> tuple[date, ...]:
+    """The Mondays of the complete weeks after the last sale of any item, oldest first.
+
+    Usually empty. A week without any sale before that last sale is not missing: the client sent
+    sales after it, so it was a week without sales.
+    """
+    monday, end = week_start(client_last_sale) + _WEEK, first_open_week(as_of)
+    return tuple(monday + i * _WEEK for i in range(max(0, (end - monday).days // 7)))
+
+
 def _weeks_touched(spans: Sequence[tuple[date, date]], first: date, end: date) -> set[date]:
     """Mondays in [first, end) of the weeks that share a day with a span."""
     touched: set[date] = set()
@@ -167,23 +187,40 @@ def _sales_during_stockout(sales: Sequence[SaleEntry], stockouts: SkuStockoutRes
 
 
 def build_weekly_series(
-    history: SkuHistory, *, as_of: date, max_gap_days: int = DEFAULT_MAX_GAP_DAYS
+    history: SkuHistory,
+    *,
+    as_of: date,
+    client_last_sale: date | None = None,
+    max_gap_days: int = DEFAULT_MAX_GAP_DAYS,
 ) -> WeeklySeries:
-    """The weekly series of one item at one location. See the module docstring for the rules."""
+    """The weekly series of one item at one location. See the module docstring for the rules.
+
+    Without `client_last_sale` no week counts as missing, so every week without sales is a zero.
+    """
     stockouts = derive_sku_stockouts(history.stock, as_of=as_of, max_gap_days=max_gap_days)
     errors = list(stockouts.errors)
     warnings = list(stockouts.warnings)
 
-    end = week_start(as_of + timedelta(days=1))  # the Monday after the last complete week
+    open_week = first_open_week(as_of)
+    missing = missing_sales_weeks(client_last_sale, as_of=as_of) if client_last_sale else ()
+    end = missing[0] if missing else open_week  # the Monday after the last week of the series
     sales = [s for s in history.sales if s.date < end]
     after = sum(s.date > as_of for s in history.sales)
-    incomplete = len(history.sales) - len(sales) - after
+    late = sum(end <= s.date < open_week for s in history.sales)
+    incomplete = len(history.sales) - len(sales) - late - after
     if after:
         message = f"{after} sale(s) dated after {as_of.isoformat()} were ignored"
         warnings.append(Issue(IssueCode.RECORDS_AFTER_AS_OF_IGNORED, message, as_of))
     if incomplete:
-        message = f"{incomplete} sale(s) in the incomplete week of {end.isoformat()} were left out"
-        warnings.append(Issue(IssueCode.INCOMPLETE_WEEK_EXCLUDED, message, end))
+        message = (
+            f"{incomplete} sale(s) in the incomplete week of {open_week.isoformat()} were left out"
+        )
+        warnings.append(Issue(IssueCode.INCOMPLETE_WEEK_EXCLUDED, message, open_week))
+    if missing:
+        message = f"no item has sales in the last {len(missing)} complete week(s)"
+        if late:  # they arrived after the caller asked for the last sale
+            message += f"; {late} later sale(s) of this item were left out"
+        warnings.append(Issue(IssueCode.SALES_WEEKS_MISSING, message, end))
     if not sales:
         errors.append(Issue(IssueCode.NO_SALES, "no sales in any complete week"))
         return WeeklySeries(

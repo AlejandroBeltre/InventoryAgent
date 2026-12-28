@@ -83,7 +83,7 @@ from enum import StrEnum
 from statistics import NormalDist
 
 from engine.forecasting import ForecastResult, ForecastStatus, PeriodForecast, QuantileLevels
-from engine.weekly import PlanningHorizon, week_start
+from engine.weekly import PlanningHorizon
 
 # Stored with every plan. Change it with every change that can alter a number; never reuse one.
 FORMULA_VERSION = "reorder-1"
@@ -274,8 +274,7 @@ def plan_order(forecast: ForecastResult | None, inputs: ReorderInputs) -> OrderP
     # The horizon starts after the last complete week before the cutoff. Earlier weeks of the
     # forecast are those whose sales are missing. It can also be longer than the horizon, because
     # it covers the slowest supplier of the item.
-    planning_start = week_start(forecast.data_cutoff + timedelta(days=1))
-    missing = [p for p in forecast.periods if p.week_start < planning_start]
+    missing = forecast.periods[: forecast.missing_weeks]
     end = len(missing) + inputs.horizon.weeks
     if len(forecast.periods) < end:
         return OrderPlan(PolicyReason.FORECAST_TOO_SHORT, inputs)

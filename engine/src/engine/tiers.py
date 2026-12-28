@@ -19,8 +19,8 @@ history it needs or how far ahead to look, and a made-up lead time would be a gu
 
 How history is measured
 -----------------------
-* Only up to the last sale or stock record. The series continues to the cutoff with weeks without
-  sales, and an item must not climb a tier because nobody sends data.
+* Only up to the last sale or stock record. The series can go on after it with weeks without sales,
+  and an item must not climb a tier because nobody sends data.
 * In whole weeks. A year is 52 weeks and two are 104, the cycles that a weekly model sees.
 * A week is usable when its demand is known. Stockout weeks are not usable, so they do not count for
   the BASELINE minimum, even with some sales. They do count for the length in weeks, because a year

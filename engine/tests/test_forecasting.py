@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -70,6 +72,16 @@ def test_naive_counts_masked_weeks_as_distance() -> None:
 
 def test_naive_is_never_negative() -> None:
     assert naive([9, 0], 1)[0][:2] == (Decimal(0), Decimal(0))
+
+
+def test_a_forecast_counts_the_weeks_that_are_already_over() -> None:
+    known = series([4, 5, 6])
+    last = known.weeks[-1].week_start
+    for days, missing in ((6, 0), (12, 0), (13, 1), (20, 2)):  # 6 and 13 are Sundays
+        request = ForecastRequest(replace(known, as_of=last + timedelta(days=days)), 4)
+        (result,) = registry.create("naive_baseline").forecast([request])
+        assert result.missing_weeks == missing
+        assert result.periods[0].week_start == last + timedelta(days=7)
 
 
 # --- what the base class refuses -------------------------------------------------------------

@@ -10,6 +10,7 @@ from test_forecaster_contract import series
 
 from engine.backtest import (
     Accuracy,
+    BacktestConfig,
     BacktestResult,
     BacktestStatus,
     ModelBacktest,
@@ -20,10 +21,14 @@ from engine.selection import (
     CANDIDATES,
     INTERMITTENT,
     INTERMITTENT_MIN_WEEKS,
+    SEASONAL_CANDIDATES,
     ChoiceReason,
     ModelChoice,
+    backtest_config,
+    candidates,
     choose_model,
     default_model,
+    may_use,
 )
 from engine.tiers import Tier
 
@@ -159,8 +164,47 @@ def test_a_choice_has_errors_exactly_when_a_backtest_made_it(
         ModelChoice("a", reason, error, error)
 
 
-def test_the_candidates_run_and_none_is_seasonal() -> None:
-    assert not {"seasonal_naive", "naive_baseline"} & set(CANDIDATES)
+# --- the seasonal gate (FR-C5) ---------------------------------------------------------------
+
+
+def test_only_the_top_tier_gets_seasonal_candidates() -> None:
+    assert registry.seasonal_names() == set(SEASONAL_CANDIDATES)
+    assert candidates(Tier.MANUAL) == candidates(Tier.BASELINE) == ()
+    assert candidates(Tier.CALIBRATED) == CANDIDATES
+    assert candidates(Tier.SEASONAL) == (*CANDIDATES, *SEASONAL_CANDIDATES)
+    for tier in Tier:
+        for name in registry.names():
+            seasonal = name in SEASONAL_CANDIDATES
+            assert may_use(tier, name) is (tier is Tier.SEASONAL or not seasonal)
+
+
+@pytest.mark.parametrize("name", SEASONAL_CANDIDATES)
+def test_a_seasonal_model_is_refused_below_the_top_tier_even_if_it_lost(name: str) -> None:
+    for loss in ("0.1", "9"):
+        with pytest.raises(ValueError, match=name):
+            choose(judged(name, loss), judged("a", "1"), tier=Tier.CALIBRATED)
+    assert choose(judged(name, "0.1"), tier=Tier.SEASONAL).model_name == name
+
+
+@pytest.mark.parametrize("tier", [t for t in Tier if t >= Tier.BASELINE])
+@pytest.mark.parametrize("demand", [[5] * 120, [5, 0] * 60])
+def test_the_default_model_is_never_seasonal(tier: Tier, demand: list[int | None]) -> None:
+    assert default_model(tier, series(demand)) not in registry.seasonal_names()
+
+
+def test_the_backtest_covers_a_year_at_the_top_tier_only() -> None:
+    assert backtest_config(Tier.CALIBRATED) == BacktestConfig()
+    config = backtest_config(Tier.SEASONAL)
+    assert 48 <= config.max_origins * config.step_weeks <= 52
+    needed = max(registry.create(name).min_observed_weeks for name in SEASONAL_CANDIDATES)
+    assert config.min_train_weeks >= needed
+
+
+# --- the candidates --------------------------------------------------------------------------
+
+
+def test_the_candidates_of_tier_2_run() -> None:
+    assert "naive_baseline" not in candidates(Tier.SEASONAL)
     models = [registry.create(name) for name in CANDIDATES]
     (result,) = backtest([ForecastRequest(HISTORY, 2)], models)
     assert {m.status for m in result.models} == {BacktestStatus.OK}

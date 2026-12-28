@@ -1,7 +1,8 @@
 """StatsForecast models behind the forecaster interface.
 
-    naive, seasonal_naive, auto_ets, auto_arima      regular demand
-    croston, adida, imapa, tsb                       intermittent demand (many weeks without sales)
+    naive, auto_ets, auto_arima      regular demand
+    seasonal_naive, seasonal_ets     regular demand with a yearly pattern
+    croston, adida, imapa, tsb       intermittent demand (many weeks without sales)
 
 Covariates: only auto_arima takes them here, and `arima_011` in arima.py. The intermittent-demand
 models are covariate-free by design: they see the sizes of the demands and the time between them,
@@ -15,6 +16,8 @@ zero. So no NaN is ever passed to it.
 * Every model except seasonal_naive gets the observed weeks only, joined together. No value is made
   up, but the change across a gap counts as the change of one week. Weeks masked at the end of the
   history are forecast too and then dropped, so the forecast is for the right weeks.
+* seasonal_ets first takes out the yearly pattern, which it fits on the observed weeks in their own
+  places, so a gap does not shift the season. Then it goes on as above.
 * seasonal_naive needs every week in its place, so it reads "the same week a year ago" as the last
   year in which that week was observed. If there is none, the series fails with a message.
 
@@ -33,9 +36,14 @@ Quantiles
 A series that the library cannot forecast becomes a SeriesFailure with the message of the library.
 It does not stop the other series and no other model takes its place.
 
-A year is 52 weeks, as in `engine.tiers`. Only seasonal_naive is seasonal: the library's AutoETS
-has no seasons this long, and AutoARIMA is too slow with them. Yearly patterns can reach auto_arima
-as covariates.
+Yearly patterns
+---------------
+Only seasonal_naive and seasonal_ets have them, and only items of the SEASONAL tier may use these
+two (`engine.selection`). A year is 52 weeks, as in `engine.tiers`, except in the waves of
+seasonal_ets, which have the length of a calendar year. The seasonal models of the library do not
+fit: its AutoETS has no seasons this long, AutoARIMA is too slow with them, the Theta models leave
+the season out without saying so on less than two years, MSTL and SeasonalWindowAverage cannot skip
+a masked week, and MFLES needs scikit-learn, another dependency.
 """
 
 from __future__ import annotations
@@ -62,6 +70,9 @@ from engine.forecasting.registry import registry
 Array = NDArray[np.float64]
 
 SEASON = 52
+_YEAR = 365.25 / 7  # weeks
+_MAX_WAVES = 3
+_MIN_FACTOR = 0.1
 _WARM_UP = 8  # observed weeks before the first past forecast of an intermittent model
 
 
@@ -193,6 +204,7 @@ class SeasonalNaive(_StatsForecastModel):
     """The same week of the last year in which it was observed."""
 
     name = "seasonal_naive"
+    seasonal = True
     min_observed_weeks = SEASON + 2  # two yearly changes, to estimate the range
 
     def _one(self, library: Any, request: ForecastRequest) -> list[Quantiles]:
@@ -219,6 +231,73 @@ class SeasonalNaive(_StatsForecastModel):
         # masked week adds no change, so without this the range would be too narrow.
         scale = math.sqrt((len(demand) - SEASON) / changes)
         return _quantiles(median - scale * (median - low), median, median + scale * (high - median))
+
+
+@registry.register
+class SeasonalETS(_StatsForecastModel):
+    """Exponential smoothing of the demand without its yearly pattern, which is then put back.
+
+    The pattern is a sum of up to three waves: one, two and three per year. They are fitted by least
+    squares on the observed weeks, next to a straight trend so that growth is not taken for a
+    season. AICc chooses how many waves, and zero is one of the choices: an item without a clear
+    pattern gets the forecast of auto_ets. Three waves follow a season of some weeks, not a peak of
+    a single one, such as a holiday.
+
+    The pattern is a factor on the demand, so the range is wide in the high season and narrow in the
+    low one. A factor below 0.1 counts as 0.1: dividing by almost nothing would turn the few sales
+    of a dead season into a high level.
+    """
+
+    name = "seasonal_ets"
+    seasonal = True
+    min_observed_weeks = 40  # 5 for each number that the largest pattern has
+
+    def _one(self, library: Any, request: ForecastRequest) -> list[Quantiles]:
+        weeks, y = _observed_weeks(request)
+        if weeks[-1] - weeks[0] < SEASON:
+            raise _CannotForecast("the observed weeks do not cover a year")
+        past = len(request.series.demand)
+        factors = _yearly_factors(weeks, y, past + request.horizon_weeks)
+        masked_at_end = past - 1 - weeks[-1]
+        parts = _interval_forecast(
+            library.AutoETS(season_length=1),
+            y / factors[weeks],
+            masked_at_end + request.horizon_weeks,
+            request.levels,
+        )
+        return _quantiles(*(part[masked_at_end:] * factors[past:] for part in parts))
+
+
+def _waves(weeks: Array, count: int) -> Array:
+    """A cosine and a sine for each of 1 to `count` waves per year, as columns."""
+    angles = 2 * np.pi / _YEAR * np.outer(weeks, np.arange(1, count + 1))
+    return np.hstack([np.cos(angles), np.sin(angles)])
+
+
+def _yearly_factors(weeks: list[int], y: Array, length: int) -> Array:
+    """For each of `length` weeks from the first of the series, the demand of its time of the year
+    relative to the mean level without the pattern."""
+    if not y.any():
+        return np.ones(length)
+    at = np.array(weeks, dtype=np.float64)
+    trend = np.column_stack([np.ones(len(y)), at / _YEAR])
+    # Below this the pattern is exact, and what is left is only rounding.
+    exact = 1e-12 * float(y @ y)
+    best_score, best = math.inf, np.ones(length)
+    for count in range(_MAX_WAVES + 1):
+        table = np.hstack([trend, _waves(at, count)])
+        fitted = np.linalg.lstsq(table, y, rcond=None)[0]
+        # Not the mean of y: more high than low seasons in the history would raise that.
+        level = float((trend @ fitted[:2]).mean())
+        if level <= 0:
+            continue  # this pattern explains more than all the demand; without waves it cannot be
+        squares = max(float(((y - table @ fitted) ** 2).sum()), exact)
+        numbers = table.shape[1] + 1
+        score = len(y) * math.log(squares / len(y)) + 2 * numbers * len(y) / (len(y) - numbers - 1)
+        if score < best_score:
+            pattern = _waves(np.arange(length, dtype=np.float64), count) @ fitted[2:]
+            best_score, best = score, np.maximum(1 + pattern / level, _MIN_FACTOR)
+    return best
 
 
 # --- intermittent demand ---------------------------------------------------------------------

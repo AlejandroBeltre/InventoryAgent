@@ -20,6 +20,10 @@ that must hold for any model, so an adapter cannot forget it:
 Quantiles leave the model as floats and are rounded once, here, to the 3 decimals of a quantity.
 From then on they are exact decimals, so the reorder policy never computes with floats.
 
+A forecast starts in the week after the series. That can be before the data cutoff, when the client
+has not sent the latest sales (see `engine.weekly`). The horizon of the request must then cover the
+missing weeks too, and `ForecastResult.missing_weeks` says how many of the periods they are.
+
 The quantiles are per week. The high quantile of a total over several weeks is not the sum of the
 weekly high quantiles: that sum overstates it unless the weeks move together.
 """
@@ -41,7 +45,7 @@ from typing import ClassVar, final
 from engine import __version__
 from engine.forecasting.quantiles import QuantileLevels
 from engine.stockouts import SeriesKey, Status
-from engine.weekly import WeeklySeries
+from engine.weekly import WeeklySeries, first_open_week
 
 _QUANTUM = Decimal("0.001")
 
@@ -136,6 +140,15 @@ class ForecastResult:
     periods: tuple[PeriodForecast, ...] = ()
     message: str = ""  # why the status is not OK; for logs, not for the interface
 
+    @property
+    def missing_weeks(self) -> int:
+        """How many of the first periods are over at the cutoff: weeks without imported sales.
+
+        The periods after them are the weeks to plan for.
+        """
+        upcoming = first_open_week(self.data_cutoff)
+        return sum(period.week_start < upcoming for period in self.periods)
+
 
 @cache
 def _library_versions(libraries: tuple[str, ...]) -> dict[str, str]:
@@ -153,6 +166,9 @@ class Forecaster(ABC):
     # False: the other series in a call can move a quantile by its last digits (see the model's
     # documentation). Only a call with the same requests in the same order repeats exactly.
     batch_invariant: ClassVar[bool] = True
+    # True: the model has terms for the time of the year. It may forecast only items of the SEASONAL
+    # tier (FR-C5); `engine.selection` holds that gate.
+    seasonal: ClassVar[bool] = False
     # The distributions (names as in pip) whose version can change the numbers, also those that
     # the model's own library uses. Their installed versions are stored with every forecast.
     libraries: ClassVar[tuple[str, ...]] = ()

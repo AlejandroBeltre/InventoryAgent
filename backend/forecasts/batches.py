@@ -29,9 +29,20 @@ from engine.backtest import BacktestResult, backtest
 from engine.calendar_covariates import calendar_covariates
 from engine.forecasting import Covariate, Forecaster, ForecastRequest, ForecastResult
 from engine.rate_covariates import rate_covariate
-from engine.selection import CANDIDATES, ModelChoice, choose_model, chosen_by_backtest
-from engine.tiers import TierResult, assign_tier
-from engine.weekly import PlanningHorizon, WeeklySeries, build_weekly_series
+from engine.selection import (
+    ModelChoice,
+    backtest_config,
+    candidates,
+    choose_model,
+    chosen_by_backtest,
+)
+from engine.tiers import Tier, TierResult, assign_tier
+from engine.weekly import (
+    PlanningHorizon,
+    WeeklySeries,
+    build_weekly_series,
+    missing_sales_weeks,
+)
 
 from .histories import ItemRecords
 from .services import ForecastOutcome, UntieredFailure
@@ -60,15 +71,30 @@ class BatchForecaster:
     """Make one per run, inside the tenant's context: the models stay the same for all its items."""
 
     def __init__(
-        self, *, cutoff: date, holiday_country: str, exchange_rate: ExchangeRates | None, label: str
+        self,
+        *,
+        cutoff: date,
+        client_last_sale: date | None,
+        holiday_country: str,
+        exchange_rate: ExchangeRates | None,
+        label: str,
     ) -> None:
         self._cutoff = cutoff
+        self._client_last_sale = client_last_sale  # None: the client has no sales at all
+        # Every forecast starts with these weeks, so its horizon is longer by them.
+        self._missing_weeks = (
+            len(missing_sales_weeks(client_last_sale, as_of=cutoff)) if client_last_sale else 0
+        )
         self._holiday_country = holiday_country  # "" for none
         self._exchange_rate = exchange_rate
         self._label = label  # for the log
         self._models: dict[str, Forecaster] = {}
-        names = (*CANDIDATES, *switched_on_models(get_current_tenant()))
-        self._candidates = [self._model(name) for name in names]
+        switched_on = switched_on_models(get_current_tenant())
+        self._candidates = {
+            tier: [self._model(name) for name in (*candidates(tier), *switched_on)]
+            for tier in Tier
+            if chosen_by_backtest(tier)
+        }
 
     def outcomes(
         self, records: Sequence[ItemRecords], review_periods: Sequence[int]
@@ -86,7 +112,9 @@ class BatchForecaster:
             else:
                 found[index] = prepared
 
-        tested = self._backtests([t for t in tasks if chosen_by_backtest(t.gate.tier)], found)
+        tested: dict[int, BacktestResult] = {}
+        for tier in self._candidates:
+            tested |= self._backtests(tier, [t for t in tasks if t.gate.tier is tier], found)
         by_model: dict[str, list[tuple[_Task, ModelChoice]]] = {}
         for task in tasks:
             if task.index not in found:
@@ -118,15 +146,18 @@ class BatchForecaster:
             else PlanningHorizon(item.lead_time_days, review_period_days)
         )
         try:
-            series = build_weekly_series(history, as_of=self._cutoff)
+            series = build_weekly_series(
+                history, as_of=self._cutoff, client_last_sale=self._client_last_sale
+            )
             gate = assign_tier(history, series, purchases=item.purchases, horizon=horizon)
             if horizon is None or not gate.can_forecast:
                 return ForecastOutcome(gate)
-            covariates = self._covariates(gate, series, horizon.weeks)
+            horizon_weeks = self._missing_weeks + horizon.weeks
+            covariates = self._covariates(gate, series, horizon_weeks)
         except Exception as exc:
             self._log(f"item {history.key.item}, before the model", exc)
             return UntieredFailure(history.key, self._cutoff, type(exc).__name__)
-        request = ForecastRequest(series, horizon.weeks, covariates=covariates)
+        request = ForecastRequest(series, horizon_weeks, covariates=covariates)
         return _Task(index, gate, request)
 
     def _covariates(
@@ -145,10 +176,15 @@ class BatchForecaster:
         return found
 
     def _backtests(
-        self, tasks: Sequence[_Task], found: dict[int, ForecastOutcome | UntieredFailure]
+        self,
+        tier: Tier,
+        tasks: Sequence[_Task],
+        found: dict[int, ForecastOutcome | UntieredFailure],
     ) -> dict[int, BacktestResult]:
-        """By the place of the item. An item whose backtest raises gets its outcome in `found`."""
-        answers = _apart(lambda requests: backtest(requests, self._candidates), tasks)
+        """Of items of one tier, by their place. An item whose backtest raises gets its outcome in
+        `found`."""
+        models, config = self._candidates[tier], backtest_config(tier)
+        answers = _apart(lambda requests: backtest(requests, models, config=config), tasks)
         tested = {}
         for task, answer in zip(tasks, answers, strict=True):
             if isinstance(answer, Exception):
