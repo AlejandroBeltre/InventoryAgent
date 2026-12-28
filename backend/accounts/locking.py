@@ -64,7 +64,7 @@ supplier parts, the ordered items and the suppliers as a bulk load does, and onl
 `proposals.states.change_state` locks one proposal row, FOR NO KEY UPDATE, and then inserts its
 audit event. A caller that needs a user, membership or tenant row locks it before the proposal.
 `proposals.approvals.approve` (S5-02) locks the same row first. `proposals.decisions` (S5-03) locks
-the membership of the approver, then the tenant row (only to approve), then the proposal, and to
+the membership of the person, then the tenant row (not to reject), then the proposal, and to
 approve then its supplier parts, items and supplier in the usual order.
 `proposals.edits.edit_proposal` locks the tenant row and then the proposal, so that its risk checks
 see every other edit (S5-06). An edit of the supplier then takes the supplier

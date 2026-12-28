@@ -38,7 +38,7 @@ from tests.harness.endpoints import REGISTRY
 from tests.harness.registry import Endpoint
 from tests.harness.world import World
 from tests.test_policies import call, code
-from tests.test_proposal_states import a_proposal, approve_now
+from tests.test_proposal_states import a_proposal, approve_now, record_cancellation
 from tests.test_proposals import TODAY, at, generate, get, make_item, tenant
 from tests.test_risk_checks import bought, new_generation, outcomes
 
@@ -180,6 +180,7 @@ def test_purchases_of_the_month_count_whatever_their_date_after_it(
         (["expired"], {}),
         (["cancelled"], {}),
         (["approved", "cancelled"], {}),
+        (["approved", "ordered", "cancelled"], {}),
     ],
 )
 def test_which_proposals_count(
@@ -188,6 +189,8 @@ def test_which_proposals_count(
     with tenant_context(tenant):
         proposal = a_proposal(world, State(moves[0]) if moves else State.PROPOSED)
         for state in moves[1:]:
+            if state == "cancelled":
+                record_cancellation(proposal, world.a.users["buyer"])
             change_state(
                 proposal.pk, State(state), actor=world.a.users["buyer"], details={"reason": "x"}
             )
