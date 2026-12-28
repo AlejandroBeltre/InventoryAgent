@@ -727,16 +727,13 @@ def test_a_manual_plan_that_fails_fails_alone(
 # ---- what the database refuses ------------------------------------------------------------------
 
 
-def test_a_plan_never_changes_and_no_other_state_is_possible(world: World, tenant: Tenant) -> None:
+def test_a_plan_never_changes(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
         make_item("A")
         generate(world)
-        plan, proposal = ItemPlan.objects.get(), Proposal.objects.get()
+        plan = ItemPlan.objects.get()
         with pytest.raises(DatabaseError, match="never change"), transaction.atomic():
             ItemPlan.objects.filter(pk=plan.pk).update(numbers={"quantity": "1.000"})
-        for state in ("approved", "ordered"):
-            with pytest.raises(IntegrityError, match="state_valid"), transaction.atomic():
-                Proposal.objects.filter(pk=proposal.pk).update(state=state)
 
 
 @pytest.mark.skipif(connection.vendor != "postgresql", reason="needs the PostgreSQL trigger")

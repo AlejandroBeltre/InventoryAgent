@@ -11,15 +11,18 @@ A `ProposalRun` turns one completed forecast run into proposals, once. It leaves
 
 `ItemPlan.source` says which rule made the plan. `services.generate` is the only writer.
 
-A proposal can only be `proposed`: the database refuses every other state until the state machine
-with its approval rules exists (FR-F1).
+`Proposal.state` changes only through `states.change_state` (FR-F1). Every other write of it is
+refused here, and the database refuses a move that is not in the table of states.py.
 
 Lines and proposals are not deletable, by support either: they are the record of what was proposed.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from catalog.models import Item, Supplier, SupplierPart
 from catalog.quantities import positive_quantity, positive_quantity_check
@@ -28,7 +31,15 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import F, Q
 from forecasts.models import Forecast, ForecastRun
-from tenants.models import Currency, TenantOwnedModel
+from tenants.context import get_current_tenant
+from tenants.exceptions import TenantScopingError
+from tenants.models import (
+    Currency,
+    TenantManager,
+    TenantOwnedModel,
+    TenantQuerySet,
+    UnscopedTenantQuerySet,
+)
 from tenants.soft_delete import LIVE, SoftDeletableModel
 
 from engine.policy import PolicyReason, PolicyStatus
@@ -157,12 +168,70 @@ class ItemPlan(SoftDeletableModel):
 
 class State(models.TextChoices):
     PROPOSED = "proposed", "proposed"
+    APPROVED = "approved", "approved"
+    REJECTED = "rejected", "rejected"
+    EXPIRED = "expired", "expired"
+    CANCELLED = "cancelled", "cancelled"
+    ORDERED = "ordered", "ordered"
+
+
+# Somebody approved it and that still counts.
+WITH_APPROVAL = [State.APPROVED.value, State.ORDERED.value]
+_STATE_FIELDS = frozenset({"state", "approved_at"})
+
+
+class StateWriteForbidden(Exception):
+    """The state of a proposal changes only through proposals.states.change_state."""
+
+
+def _refuse_state(names: Iterable[str]) -> None:
+    if _STATE_FIELDS & set(names):
+        raise StateWriteForbidden("use proposals.states.change_state")
+
+
+class _StateReadOnly:
+    def update(self, **kwargs: Any) -> int:
+        _refuse_state(kwargs)
+        result: int = super().update(**kwargs)  # type: ignore[misc]
+        return result
+
+    def bulk_update(self, objs: Iterable[Any], fields: Iterable[str], *a: Any, **k: Any) -> int:
+        names = list(fields)
+        _refuse_state(names)
+        result: int = super().bulk_update(objs, names, *a, **k)  # type: ignore[misc]
+        return result
+
+
+class ProposalQuerySet(_StateReadOnly, TenantQuerySet["Proposal"]):
+    """Proposals of the current tenant."""
+
+
+class UnscopedProposalQuerySet(_StateReadOnly, UnscopedTenantQuerySet["Proposal"]):
+    """Proposals of every tenant. See TenantManager.all_tenants()."""
+
+
+class ProposalManager(TenantManager["Proposal"]):
+    def get_queryset(self) -> ProposalQuerySet:
+        tenant = get_current_tenant()
+        return ProposalQuerySet(self.model, using=self._db).filter(tenant_id=tenant.pk)
+
+    def all_tenants(self) -> UnscopedProposalQuerySet:
+        if hasattr(self, "instance"):
+            raise TenantScopingError("all_tenants() on a related manager would ignore the relation")
+        return UnscopedProposalQuerySet(self.model, using=self._db)
+
+    def write_state(self, proposal_id: int, state: State, approved_at: datetime | None) -> None:
+        """For states.change_state only: it checks the move and audits it."""
+        row = self.get_queryset().filter(pk=proposal_id)
+        TenantQuerySet.update(row, state=state, approved_at=approved_at)
 
 
 class Proposal(TenantOwnedModel):
     run = models.ForeignKey(ProposalRun, on_delete=models.PROTECT, related_name="proposals")
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="proposals")
     state = models.CharField(max_length=20, choices=State.choices, default=State.PROPOSED)
+    # Null unless the proposal is approved or ordered. A voided or cancelled one has no date.
+    approved_at = models.DateTimeField(null=True, editable=False)
     # The currency of the tenant at that moment. Null when the tenant had chosen none.
     currency_code = models.CharField(  # noqa: DJ001
         max_length=3, choices=Currency.choices, null=True
@@ -172,6 +241,8 @@ class Proposal(TenantOwnedModel):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
+    objects: ProposalManager = ProposalManager()
+
     class Meta(TenantOwnedModel.Meta):
         constraints = [
             models.UniqueConstraint(
@@ -180,12 +251,28 @@ class Proposal(TenantOwnedModel):
             models.CheckConstraint(
                 condition=Q(state__in=State.values), name="proposal_state_valid"
             ),
+            models.CheckConstraint(
+                condition=Q(state__in=WITH_APPROVAL, approved_at__isnull=False)
+                | (~Q(state__in=WITH_APPROVAL) & Q(approved_at__isnull=True)),
+                name="proposal_approved_at_with_approval",
+            ),
         ]
         indexes = [models.Index(fields=["tenant", "state", "-id"], name="proposal_state_idx")]
         ordering = ["-id"]
 
     def __str__(self) -> str:
         return f"proposal {self.pk}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """A stored proposal is saved with `update_fields`, so that an old copy cannot bring back a
+        state that changed meanwhile."""
+        if not self._state.adding:
+            fields = kwargs.get("update_fields")
+            if fields is None:
+                raise StateWriteForbidden("name the fields to save in update_fields")
+            fields = kwargs["update_fields"] = list(fields)
+            _refuse_state(fields)
+        super().save(*args, **kwargs)
 
 
 class ProposalLine(TenantOwnedModel):

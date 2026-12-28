@@ -1,0 +1,107 @@
+"""The states of a proposal and the only way to change them (FR-F1).
+
+    proposed  -> approved, rejected, expired, cancelled
+    approved  -> ordered, cancelled with a reason, or proposed again when a change of its contents
+                 voids the approval (FR-F3)
+
+Cancelling an approved proposal is a default that the owner has not confirmed. Without it, one that
+is never ordered counts as on order for ever. To switch it off, take CANCELLED out of the APPROVED
+row of TRANSITIONS and make the database trigger again in a migration.
+
+Rejected, expired, cancelled and ordered are final. `change_state` refuses every other pair with
+IllegalTransition, and records an audit event with every change. The model refuses to write `state`
+in any other way, and a database trigger refuses the same pairs again, whoever writes.
+
+`change_state` knows which moves exist, not who may make them. The rules of an approval (another
+person, fresh MFA, the hash of the contents) belong to its caller, so nothing may pass APPROVED
+here except the approve endpoint. tests/test_proposal_states.py lists every caller.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from audit.services import record_event
+from django.db import transaction
+from django.utils import timezone
+
+from .models import Proposal, State
+
+TRANSITIONS: Mapping[State, frozenset[State]] = {
+    State.PROPOSED: frozenset({State.APPROVED, State.REJECTED, State.EXPIRED, State.CANCELLED}),
+    State.APPROVED: frozenset({State.ORDERED, State.CANCELLED, State.PROPOSED}),
+    State.REJECTED: frozenset(),
+    State.EXPIRED: frozenset(),
+    State.CANCELLED: frozenset(),
+    State.ORDERED: frozenset(),
+}
+
+_EVENTS = {
+    State.PROPOSED: "proposal.approval_voided",
+    State.APPROVED: "proposal.approved",
+    State.REJECTED: "proposal.rejected",
+    State.EXPIRED: "proposal.expired",
+    State.CANCELLED: "proposal.cancelled",
+    State.ORDERED: "proposal.ordered",
+}
+
+
+class IllegalTransition(Exception):
+    """The proposal cannot go from its state to the one asked for."""
+
+    def __init__(self, proposal_id: int, current: State, wanted: State) -> None:
+        super().__init__(f"proposal {proposal_id} cannot go from {current} to {wanted}")
+        self.proposal_id = proposal_id
+        self.current = current
+        self.wanted = wanted
+
+
+def change_state(
+    proposal_id: int, to: State, *, actor: Any, details: Mapping[str, Any] | None = None
+) -> Proposal:
+    """Move a proposal of the current tenant to `to` and audit it, in one transaction.
+
+    The state is read under a row lock, so of two changes at once the second sees the first.
+    `actor` is None only for an expiry, which no person decides. `details` go in the audit event;
+    to cancel an approved proposal they need a `reason`.
+    Raises IllegalTransition, or Proposal.DoesNotExist.
+    """
+    to = State(to)
+    if actor is None and to is not State.EXPIRED:
+        raise ValueError(f"a person must make a proposal {to}")
+    with transaction.atomic():
+        proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
+        current = State(proposal.state)
+        if to not in TRANSITIONS[current]:
+            raise IllegalTransition(proposal_id, current, to)
+        if current is State.APPROVED and to is State.CANCELLED:
+            if not str((details or {}).get("reason") or "").strip():
+                raise ValueError("cancelling an approved proposal needs a reason")
+        if to is State.APPROVED:
+            proposal.approved_at = timezone.now()
+        elif to is not State.ORDERED:
+            proposal.approved_at = None
+        proposal.state = to
+        Proposal.objects.write_state(proposal_id, to, proposal.approved_at)
+        record_event(
+            event_type=_EVENTS[to],
+            actor=actor,
+            target=proposal,
+            payload={**(details or {}), "from": current, "to": to},
+        )
+    return proposal
+
+
+def lock_proposed() -> list[int]:
+    """Lock the proposals that wait for a decision, and return their ids.
+
+    An approval that is under way finishes first, and its proposal is then not in the list. One that
+    comes later waits until the caller's transaction ends.
+    """
+    return list(
+        Proposal.objects.select_for_update(no_key=True)
+        .filter(state=State.PROPOSED)
+        .order_by("pk")
+        .values_list("pk", flat=True)
+    )

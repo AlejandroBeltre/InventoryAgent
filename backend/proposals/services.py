@@ -3,6 +3,9 @@
 `generate` does everything in one transaction, inside the request: either every active item has its
 plan and every order its line, or nothing was written. There is no other way to create a proposal,
 and nothing here can approve one.
+
+New proposals replace the earlier ones that nobody approved: those are cancelled in the same
+transaction (owner decision 2026-12-28). Approved ones stay, and count as stock on order.
 """
 
 from __future__ import annotations
@@ -32,9 +35,10 @@ from engine.policy import PolicyStatus
 from engine.weekly import first_open_week, week_start
 
 from .explanations import explain
-from .models import ItemPlan, Proposal, ProposalLine, ProposalRun
+from .models import ItemPlan, Proposal, ProposalLine, ProposalRun, State
 from .planning import ItemFacts, plan_item
 from .positions import read_positions
+from .states import change_state, lock_proposed
 
 BATCH = 500  # rows per query, insert and audit event of plans
 LINES_PER_EVENT = 100  # their values fit in one audit event
@@ -63,6 +67,8 @@ def generate(user: Any) -> ProposalRun:
         tenant = Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         today = timezone.now().date()
         forecast_run = _usable_forecast_run(today)
+        # Before the stock is read: an approval meanwhile would be neither on order nor cancelled.
+        replaced = lock_proposed()
         plans = list(_plans(forecast_run, today))
         orders = [plan for plan in plans if plan.status == PolicyStatus.ORDER]
         _lock(plans, orders)
@@ -79,6 +85,10 @@ def generate(user: Any) -> ProposalRun:
             created_by=user,
         )
         with correlation_scope(f"proposal-run-{run.pk}"):
+            for proposal_id in replaced:
+                change_state(
+                    proposal_id, State.CANCELLED, actor=user, details={"replaced_by_run": run.pk}
+                )
             _save_plans(run, plans, user)
             proposals = _save_proposals(run, orders, tenant.currency_code, user)
             record_event(
@@ -89,6 +99,7 @@ def generate(user: Any) -> ProposalRun:
                     "forecast_run": forecast_run.pk,
                     "as_of": today,
                     "proposals": proposals,
+                    "cancelled": replaced,
                     "reasons": dict(Counter(str(plan.reason) for plan in plans)),
                 },
             )

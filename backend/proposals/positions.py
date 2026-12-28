@@ -2,24 +2,35 @@
 
     on hand  = last count + received + adjustments - sold, each after the day of that count
     on order = ordered, and not received yet
+             + approved here, and not recorded as a purchase yet
 
 A count is the stock at the end of its day, as in `engine.stockouts`. Everything is read up to
 `as_of`. The result can be negative when a movement is missing; it is reported as it is.
+
+A purchase does not name the proposal it came from. So the oldest approved line of an item and
+supplier is taken as recorded by the first purchase of both that was ordered from its approval on,
+whatever its quantity, and each purchase settles one line. A purchase made by hand in that time
+settles a line too.
 """
 
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
 from django.db.models import F, Max, Min, OuterRef, Q, Subquery, Sum
 from history.models import Purchase, Sale, StockAdjustment, StockRecord
 
+from .models import WITH_APPROVAL, ProposalLine
+
 CHUNK = 500
 _ZERO = Decimal(0)
+# The approval has a UTC time and the purchase a local date, which can be one day earlier.
+_TIME_ZONES = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -57,6 +68,9 @@ def read_positions(
         .annotate(Sum("quantity"), Min("ordered_date"))
     )
     orders = {item_id: (quantity, oldest) for item_id, quantity, oldest in open_orders}
+    for item_id, approved, quantity in _approved_not_recorded(item_ids, location_id, as_of):
+        total, oldest = orders.get(item_id, (_ZERO, approved))
+        orders[item_id] = (total + quantity, min(oldest, approved))
     return {
         item_id: StockPosition(
             on_hand.get(item_id),
@@ -65,6 +79,43 @@ def read_positions(
         )
         for item_id in item_ids
     }
+
+
+def _approved_not_recorded(
+    item_ids: Collection[int], location_id: int, as_of: date
+) -> Iterator[tuple[int, date, Decimal]]:
+    """(item, day of the approval, quantity) of the approved lines without their purchase.
+
+    Proposals have no location: they are all for the default one, the only one that is planned.
+    """
+    lines = (
+        ProposalLine.objects.filter(item_id__in=item_ids, proposal__state__in=WITH_APPROVAL)
+        .order_by("proposal__approved_at", "pk")
+        .values_list("item_id", "proposal__supplier_id", "proposal__approved_at", "quantity")
+    )
+    approved = [(item, supplier, at.date(), quantity) for item, supplier, at, quantity in lines]
+    if not approved:
+        return
+    recorded: defaultdict[tuple[int, int], list[date]] = defaultdict(list)
+    purchases = Purchase.objects.filter(
+        item_id__in={item for item, *_rest in approved},
+        location_id=location_id,
+        ordered_date__gte=approved[0][2] - _TIME_ZONES,
+        ordered_date__lte=as_of,
+    )
+    # The newest first, so that pop() gives the oldest.
+    for item, supplier, day in purchases.order_by("-ordered_date").values_list(
+        "item_id", "supplier_id", "ordered_date"
+    ):
+        recorded[item, supplier].append(day)
+    for item, supplier, approval, quantity in approved:
+        days = recorded[item, supplier]
+        while days and days[-1] < approval - _TIME_ZONES:
+            days.pop()
+        if days:
+            days.pop()
+        else:
+            yield item, approval, quantity
 
 
 def _last_counts(
