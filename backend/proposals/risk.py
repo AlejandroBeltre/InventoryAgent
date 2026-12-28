@@ -164,9 +164,10 @@ def recheck_proposal(proposal: Proposal, user: Any) -> bool:
     """Run every check again now, on the same contents. For decisions.py, before an approval, in its
     transaction and under its locks.
 
-    True when a check has another status or severity than the stored one, better or worse, or another
-    reason unless both passed, or was never stored. The new outcomes are then stored as a new revision of the proposal, and the
-    earlier ones stay as the record of what was known before. False writes nothing.
+    True when a check has another status, severity or reason than the stored one, better or worse,
+    or was never stored. Only the reasons of two passed checks may differ. The new outcomes are then
+    stored as a new revision of the proposal, and the earlier ones stay as the record of what was
+    known before. False writes nothing.
     """
     [(_same, checks)] = _outcomes([proposal], timezone.now().date())
     stored = RiskCheck.objects.filter(proposal=proposal, revision=proposal.revision)
@@ -180,9 +181,7 @@ def recheck_proposal(proposal: Proposal, user: Any) -> bool:
     return True
 
 
-def _comparable(
-    checks: Iterable[RiskCheck],
-) -> dict[tuple[str, int | None], tuple[str | None, ...]]:
+def _comparable(checks: Iterable[RiskCheck]) -> dict[Any, Any]:
     return {
         (row.kind, row.line_id): (row.status, row.severity, row.reason if row.severity else None)
         for row in checks

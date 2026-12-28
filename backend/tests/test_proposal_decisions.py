@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from accounts._write_guard import service_writes
 from accounts.models import Membership, MfaCredential, User
+from accounts.permissions import lock_allowed_actions
 from audit.models import AuditEvent
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
@@ -324,11 +325,10 @@ def test_a_proof_that_ends_during_the_wait_does_not_count(
 ) -> None:
     """The endpoint passes the real check into the transaction."""
     approver = world.a.users["approver"]
-    real = decisions.lock_allowed_actions
 
     def wait(user: User) -> Any:
         MfaCredential.objects.filter(user=user).delete()  # an administrator resets it meanwhile
-        return real(user)
+        return lock_allowed_actions(user)
 
     monkeypatch.setattr(decisions, "lock_allowed_actions", wait)
     assert answer(decide(verb, order, approver)) == (403, "step_up_required")
