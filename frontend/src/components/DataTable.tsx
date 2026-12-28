@@ -31,6 +31,8 @@ interface DataTableProps<Row> {
   onSort?: (sort: Sort) => void;
   /** Left out when a row has nothing to press. */
   actions?: (row: Row) => React.ReactNode;
+  /** Marks a whole row, such as one without data. The cells say why in words. */
+  rowClass?: (row: Row) => string | undefined;
   busy: boolean;
 }
 
@@ -39,7 +41,7 @@ const MANY_COLUMNS = 6;
 
 /** Server-sorted table (components.md: data table). */
 export function DataTable<Row>(props: DataTableProps<Row>): React.JSX.Element {
-  const { caption, columns, rows, rowKey, sort, onSort, actions, busy } = props;
+  const { caption, columns, rows, rowKey, sort, onSort, actions, rowClass, busy } = props;
   const { t } = useTranslation();
 
   const header = (column: Column<Row>): React.JSX.Element => {
@@ -83,7 +85,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): React.JSX.Element {
         </thead>
         <tbody>
           {rows.map((row) => (
-            <tr key={rowKey(row)}>
+            <tr key={rowKey(row)} className={rowClass?.(row)}>
               {columns.map((column) => (
                 <td key={column.key} className={column.numeric === true ? "num" : undefined}>{column.cell(row)}</td>
               ))}

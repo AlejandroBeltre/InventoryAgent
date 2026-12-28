@@ -1444,6 +1444,7 @@ def test_overview_shows_the_latest_count_of_active_items_and_says_when_there_is_
             "stock_unit": "unit",
             "latest_on_hand": "7.250",
             "latest_count_date": day(3),
+            "forecast": None,
         },
         {
             "id": never.pk,
@@ -1452,6 +1453,7 @@ def test_overview_shows_the_latest_count_of_active_items_and_says_when_there_is_
             "stock_unit": "unit",
             "latest_on_hand": None,
             "latest_count_date": None,
+            "forecast": None,
         },
     ]
 

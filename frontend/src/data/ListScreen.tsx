@@ -60,6 +60,13 @@ interface ListScreenProps<Row extends { id: number }, Ordering> {
   columns: Column<Row>[];
   rowName: (row: Row) => string;
   filterFields?: Readonly<Record<string, FilterField | undefined>>;
+  /** The button of a row in a list without forms (no `copy.create`). */
+  rowAction?: (row: Row) => React.ReactNode;
+  rowClass?: (row: Row) => string | undefined;
+  /** Above the toolbar: another way to set a filter of the definition. */
+  filterTiles?: (filters: Readonly<Record<string, string>>, setFilter: (name: string, value: string) => void) => React.ReactNode;
+  /** Asks the server again when it changes: something outside the list made its rows old. */
+  dataVersion?: number;
   /** A hook with more row buttons for those who may edit, after Edit. `reload` asks the server again. Never change it. */
   useRowButtons?: (reload: () => void) => { button: (row: Row) => React.ReactNode; feedback: React.ReactNode };
   /** Extra action next to "New" on the empty state. */
@@ -76,7 +83,7 @@ const useNoButtons = (): { button: () => null; feedback: null } => ({ button: ()
 
 /** List of records: search, filters, order and pages, all in the URL (flows.md S2-08). */
 export function ListScreen<Row extends { id: number }, Ordering>(props: ListScreenProps<Row, Ordering>): React.JSX.Element {
-  const { definition, copy, columns, rowName, filterFields, useRowButtons = useNoButtons, emptyAction, notice, footnote, embedded = false } = props;
+  const { definition, copy, columns, rowName, filterFields, rowAction, rowClass, filterTiles, dataVersion, useRowButtons = useNoButtons, emptyAction, notice, footnote, embedded = false } = props;
   const { path, orderings, load } = definition;
   const { t } = useTranslation();
   const { state } = useAuth();
@@ -115,6 +122,14 @@ export function ListScreen<Row extends { id: number }, Ordering>(props: ListScre
     ),
   );
   const extra = useRowButtons(reload);
+
+  const shownVersion = useRef(dataVersion);
+  useEffect(() => {
+    if (shownVersion.current !== dataVersion) {
+      shownVersion.current = dataVersion;
+      reload();
+    }
+  }, [dataVersion, reload]);
 
   // The list got shorter than the page in the URL (a filter, or a record that left it).
   const pageGone = page > 1 && isApiError(error) && error.code === "invalid_page";
@@ -244,7 +259,8 @@ export function ListScreen<Row extends { id: number }, Ordering>(props: ListScre
           onSort={(next) => {
             update({ sort: next });
           }}
-          actions={copy.create === undefined ? undefined : actions}
+          actions={copy.create === undefined ? rowAction : actions}
+          rowClass={rowClass}
           busy={loading}
         />
         <Pager
@@ -280,6 +296,7 @@ export function ListScreen<Row extends { id: number }, Ordering>(props: ListScre
       ) : (
         <>
           {!embedded || createButton === null ? null : <p>{createButton}</p>}
+          {filterTiles?.(filters, setFilter)}
           {toolbar}
           {results()}
         </>

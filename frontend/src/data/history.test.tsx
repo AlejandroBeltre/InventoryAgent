@@ -150,14 +150,13 @@ describe("purchases", () => {
 });
 
 describe("stock", () => {
-  test("overview: zero is a count, never counted says so, and the tier is not guessed", async () => {
+  test("overview: zero is a count, and never counted says so", async () => {
     api();
     await open("/stock");
     const rice = await rowOf("ARR-001");
     expect(rice.getByText("0 bags")).toBeInTheDocument();
     const flour = await rowOf("HAR-010");
     expect(flour.getByText(copy("en", "stock.no_count"))).toBeInTheDocument();
-    expect(flour.getByText(copy("en", "badge.not_evaluated"))).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /record|new/i })).toBeNull();
   });
 
@@ -232,7 +231,9 @@ describe("stock", () => {
     setDate(control("field.as_of_date"), "2026-12-02");
     await u.click(button("common.save"));
     expect(await screen.findByRole("tab", { name: "Counts" })).toHaveAttribute("aria-selected", "true");
-    expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { level: 1 })).toHaveFocus();
+    });
     expect(calls.filter((c) => c.method === "POST" && c.path === "/api/stock-records/").at(-1)?.body).toEqual({
       item: 1,
       as_of_date: "2026-12-02",

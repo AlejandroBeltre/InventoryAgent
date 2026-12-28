@@ -4,20 +4,19 @@ import { useTranslation } from "react-i18next";
 import { useSearchParams } from "react-router";
 
 import {
-  listStockOverview,
   stockAdjustments,
   stockCounts,
   stockouts,
   type AdjustmentQuery,
   type CountQuery,
   type OrderingOf,
-  type OverviewQuery,
   type StockoutQuery,
 } from "../api/history";
-import type { StockAdjustment, StockCount, StockOverviewRow, Stockout } from "../api/types";
+import type { StockAdjustment, StockCount, Stockout } from "../api/types";
 import type { Column } from "../components/DataTable";
 import { Icon } from "../components/Icon";
 import { Tabs, type Tab } from "../components/Tabs";
+import { ForecastOverview } from "../forecasts/ForecastOverview";
 import { formatDate } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
 import { DateCell, ItemCell, QuantityCell } from "./cells";
@@ -33,9 +32,9 @@ const TABS: readonly Tab<StockTab>[] = [
   { id: "stockouts", label: "stock.tab_stockouts" },
 ];
 
-const LISTS: Record<StockTab, () => React.JSX.Element> = { overview: Overview, counts: Counts, adjustments: Adjustments, stockouts: Stockouts };
+const LISTS: Record<StockTab, () => React.JSX.Element> = { overview: ForecastOverview, counts: Counts, adjustments: Adjustments, stockouts: Stockouts };
 
-/** Stock: an overview of the latest counts, and the three kinds of record (flows.md S2-08 Stock). */
+/** Stock: an overview with the forecasts, and the three kinds of record (flows.md S2-08 Stock). */
 export function StockPage(): React.JSX.Element {
   const { t } = useTranslation();
   const [query, setQuery] = useSearchParams();
@@ -62,50 +61,6 @@ export function StockPage(): React.JSX.Element {
 
 /** The same on every tab. Changing tab clears the search, because each tab has its own address. */
 const COPY = { title: "stock.title", searchPlaceholder: "items.search_placeholder", emptyTitle: "stock.empty_title", emptyBody: "stock.empty_body" } as const;
-
-const OVERVIEW: ListDefinition<StockOverviewRow, OrderingOf<OverviewQuery>> = {
-  path: "/stock",
-  orderings: { item: { asc: "sku", desc: "-sku" } },
-  load: ({ search, ordering, page, page_size }, signal) => listStockOverview({ search, ordering, page, page_size }, signal),
-};
-
-function Overview(): React.JSX.Element {
-  const { t } = useTranslation();
-  const columns = useMemo<Column<StockOverviewRow>[]>(
-    () => [
-      { key: "item", label: "field.item", sortable: true, cell: (row) => <ItemCell sku={row.sku} name={row.name} /> },
-      {
-        key: "on_hand",
-        label: "stock.latest_count",
-        numeric: true,
-        cell: (row) => (row.latest_on_hand === null ? <span className="muted">{t("stock.no_count")}</span> : <QuantityCell value={row.latest_on_hand} unit={row.stock_unit} />),
-      },
-      { key: "date", label: "field.as_of_date", cell: (row) => <DateCell value={row.latest_count_date} /> },
-      {
-        // The API has no tier until the forecasting engine is connected (docs/design/api-needs.md N11).
-        key: "tier",
-        label: "field.tier",
-        cell: () => (
-          <span className="badge badge-neutral">
-            <Icon name="circle" />
-            {t("badge.not_evaluated")}
-          </span>
-        ),
-      },
-    ],
-    [t],
-  );
-  return (
-    <ListScreen<StockOverviewRow, OrderingOf<OverviewQuery>>
-      embedded
-      definition={OVERVIEW}
-      copy={{ ...COPY, caption: "stock.tab_overview" }}
-      columns={columns}
-      rowName={(row) => row.name}
-      notice={<div className="notes"><p className="hint">{t("stock.overview_note")}</p></div>}
-    />
-  );
-}
 
 const COUNTS: ListDefinition<StockCount, OrderingOf<CountQuery>> = {
   path: "/stock/counts",

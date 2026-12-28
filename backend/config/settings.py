@@ -165,6 +165,8 @@ SPECTACULAR_SETTINGS = {
         "SourceEnum": "history.models.StockRecord.Source",
         "PolicySourceEnum": "policies.serializers.SOURCES",
         "TierNeedCodeEnum": "engine.tiers.NeedCode",
+        "ForecastRunStatusEnum": "forecasts.models.RunStatus",
+        "ForecastStatusEnum": "engine.forecasting.ForecastStatus",
     },
 }
 # Who may fetch GET /api/schema/ (see core/schema_view.py). Off unless DJANGO_DEBUG is on; even

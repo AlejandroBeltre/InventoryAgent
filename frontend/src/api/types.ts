@@ -39,6 +39,8 @@ export type MfaEnrolConfirmResponse = Schemas["MfaEnrolConfirmResponse"];
 export type Member = Required<Schemas["Member"]>;
 export type IssuedLink = Schemas["MfaEnrolmentLink"];
 export type Item = Required<Schemas["Item"]>;
+/** A row of the item list: the item and its forecast in the last completed run. */
+export type ItemRow = Required<Schemas["ItemRow"]>;
 export type Supplier = Required<Schemas["Supplier"]>;
 export type ItemPatch = Schemas["PatchedItemRequest"];
 export type ItemCreate = Schemas["ItemRequest"];
@@ -69,6 +71,14 @@ export type Stockout = Required<Schemas["StockoutPeriod"]>;
 export type StockoutCreate = Schemas["StockoutPeriodRequest"];
 export type StockoutPatch = Schemas["PatchedStockoutPeriodRequest"];
 export type StockOverviewRow = Required<Schemas["StockOverview"]>;
+
+/** What the last completed run says about an item, short enough for a list. */
+export type ItemForecast = Schemas["ItemForecast"];
+export type ForecastRun = Schemas["ForecastRun"];
+export type ForecastDetail = Schemas["ForecastDetail"];
+export type ForecastPeriod = Schemas["ForecastPeriod"];
+export type ForecastHistoryWeek = Schemas["ForecastHistoryWeek"];
+export type TierReport = Schemas["TierReport"];
 export type CountSource = Schemas["SourceEnum"];
 export type AdjustmentReason = Schemas["ReasonEnum"];
 

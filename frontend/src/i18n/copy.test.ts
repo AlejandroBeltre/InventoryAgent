@@ -118,7 +118,7 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("copy keys used in code", () => {
-  const areas = "app|a11y|common|role|nav|shell|user|lang|state|err|auth|pw|tenant|mfa|email|field|hint|val|dialog|toast|history|items|parts|suppliers|sales|purch|stock|source|reason|import|badge|banner|security|stepup|team";
+  const areas = "app|a11y|common|role|nav|shell|user|lang|state|err|auth|pw|tenant|mfa|email|field|hint|val|dialog|toast|history|items|parts|suppliers|sales|purch|stock|source|reason|import|badge|forecast|banner|security|stepup|team";
   const literalKey = new RegExp(`["'\`]((?:${areas})\\.[a-z0-9_.]+)["'\`]`, "g");
 
   test("every key literal in src exists in both languages", () => {

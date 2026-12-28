@@ -41,7 +41,9 @@ export type IconName =
   | "admin_panel_settings"
   | "link"
   | "lock_reset"
-  | "shield_lock";
+  | "shield_lock"
+  | "play_arrow"
+  | "show_chart";
 
 /** Decorative glyph. The accessible name always comes from visible text or an aria-label. */
 export function Icon({ name, className }: { name: IconName; className?: string }): React.JSX.Element {

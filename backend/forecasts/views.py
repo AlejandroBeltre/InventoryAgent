@@ -6,6 +6,7 @@
     GET  forecast-runs/<id>/tier-report/      items per tier and the data they lack (FR-C5)
     GET  forecast-runs/<id>/tier-report/csv/  the same per item, as a CSV file
     GET  forecasts/?run=<id>&status=FAILED    the outcome of each item
+    GET  forecasts/<id>/                      one outcome with the weekly sales behind it
 
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW and the start
 needs Action.EDIT_DATA, another tenant's id is a 404 like one that does not exist.
@@ -37,7 +38,12 @@ from . import runs, tasks, tier_report
 from .filters import parse_completed
 from .messages import RUN_MESSAGES
 from .models import COMPLETED, Forecast, ForecastRun, RunError, RunStatus
-from .serializers import ForecastRunSerializer, ForecastSerializer, TierReportSerializer
+from .serializers import (
+    ForecastDetailSerializer,
+    ForecastRunSerializer,
+    ForecastSerializer,
+    TierReportSerializer,
+)
 
 ERROR = {"$ref": "#/components/schemas/Error"}
 
@@ -122,7 +128,7 @@ class ForecastRunViewSet(ListMixin, RetrieveMixin):
         return file_response(tier_report.csv_report(run), CSV_TYPE, name)
 
 
-class ForecastViewSet(ListMixin):
+class ForecastViewSet(ListMixin, RetrieveMixin):
     """What each item got: a forecast, or the reason why it has none. Filter by `run`."""
 
     serializer_class = ForecastSerializer
@@ -144,5 +150,9 @@ class ForecastViewSet(ListMixin):
     }
 
     def get_queryset(self) -> Any:
-        # `inputs` is the whole weekly series, and no response shows it.
-        return Forecast.objects.select_related("item").defer("inputs")
+        forecasts = Forecast.objects.select_related("item")
+        # `inputs` is the whole weekly series, and only the detail shows it.
+        return forecasts if self.action == "retrieve" else forecasts.defer("inputs")
+
+    def get_serializer_class(self) -> Any:
+        return ForecastDetailSerializer if self.action == "retrieve" else ForecastSerializer

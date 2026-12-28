@@ -20,6 +20,10 @@ from catalog.filters import QueryFilter, parse_bool_param, parse_id_param
 from catalog.models import Item
 from catalog.views import CreateMixin, ListMixin, RetrieveMixin, UpdateMixin
 from django.db.models import OuterRef, Q, Subquery
+from django.utils.functional import cached_property
+from forecasts import summaries
+from forecasts.models import ForecastRun
+from forecasts.runs import latest_completed_run
 
 from .filters import (
     DATE_FROM,
@@ -40,6 +44,9 @@ from .serializers import (
     StockOverviewSerializer,
     StockRecordSerializer,
 )
+
+TIER = "tier"
+FORECAST_STATUS = "forecast_status"
 
 
 class HistoryViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin):
@@ -161,7 +168,7 @@ class StockoutPeriodViewSet(HistoryViewSet):
     default_ordering = ["start_date"]
     # Overlap semantics: date_from becomes "end >= from or open", date_to "start <= to".
     query_filters = {**item_location_filters()}
-    extra_params = (DATE_FROM, DATE_TO)
+    extra_params = {DATE_FROM: parse_date_param, DATE_TO: parse_date_param}
 
     def filter_queryset(self, queryset: Any) -> Any:
         params = self.request.query_params
@@ -177,17 +184,47 @@ class StockoutPeriodViewSet(HistoryViewSet):
 
 
 class StockOverviewViewSet(ListMixin):
-    """Active items with their latest stock count, read only. The count is the one with the latest
-    date (then the highest id), at any location; adjustments are not added to it."""
+    """Active items with their latest stock count and their forecast in the last completed run, read
+    only. The count is the one with the latest date (then the highest id), at any location;
+    adjustments are not added to it.
+
+    `tier` is 0 to 3, or `none` for items that failed before they had a tier or that the run did
+    not cover. `forecast_status` is what needs attention, and an item can match several."""
 
     serializer_class = StockOverviewSerializer
     search_fields = ["sku", "name"]
-    ordering_map = {"id": "id", "sku": "sku", "name": "name"}
+    ordering_map = {"id": "id", "sku": "sku", "name": "name", "tier": "forecast_tier"}
     default_ordering = ["sku"]
+    extra_params = {
+        TIER: choice_param(summaries.TIER_CHOICES),
+        FORECAST_STATUS: choice_param(summaries.FLAG_CHOICES),
+    }
+
+    @cached_property
+    def run(self) -> ForecastRun | None:
+        """One run for the filters and the rows, also if another ends during the request."""
+        return latest_completed_run()
+
+    def filter_queryset(self, queryset: Any) -> Any:
+        params = self.request.query_params
+        for name, apply in (
+            (TIER, summaries.filter_tier),
+            (FORECAST_STATUS, summaries.filter_flag),
+        ):
+            if name in params:
+                choice = self.extra_params[name](name, params[name])
+                queryset = apply(queryset, self.run, choice)
+        return super().filter_queryset(queryset)
+
+    def paginate_queryset(self, queryset: Any) -> Any:
+        page = super().paginate_queryset(queryset)
+        summaries.attach(page or [], self.run)
+        return page
 
     def get_queryset(self) -> Any:
         latest = StockRecord.objects.filter(item=OuterRef("pk")).order_by("-as_of_date", "-id")
-        return Item.objects.filter(is_active=True).annotate(
+        items = summaries.with_tier(Item.objects.filter(is_active=True), self.run)
+        return items.annotate(
             latest_on_hand=Subquery(latest.values("on_hand")[:1]),
             latest_count_date=Subquery(latest.values("as_of_date")[:1]),
         )
