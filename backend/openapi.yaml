@@ -2334,8 +2334,9 @@ paths:
   /api/policy-settings/:
     get:
       operationId: policy_settings_list
-      description: Service level, monthly budget cap and review period, by organisation
-        and by category.
+      description: |-
+        Service level, monthly budget cap and review period, by organisation and by category, and
+        the days a proposal can be approved, for the organisation.
       parameters:
       - in: query
         name: category
@@ -2399,8 +2400,9 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       operationId: policy_settings_create
-      description: Service level, monthly budget cap and review period, by organisation
-        and by category.
+      description: |-
+        Service level, monthly budget cap and review period, by organisation and by category, and
+        the days a proposal can be approved, for the organisation.
       tags:
       - policy-settings
       requestBody:
@@ -2427,8 +2429,9 @@ paths:
   /api/policy-settings/{id}/:
     get:
       operationId: policy_settings_retrieve
-      description: Service level, monthly budget cap and review period, by organisation
-        and by category.
+      description: |-
+        Service level, monthly budget cap and review period, by organisation and by category, and
+        the days a proposal can be approved, for the organisation.
       parameters:
       - in: path
         name: id
@@ -2456,8 +2459,9 @@ paths:
           $ref: '#/components/responses/NotFound'
     put:
       operationId: policy_settings_update
-      description: Service level, monthly budget cap and review period, by organisation
-        and by category.
+      description: |-
+        Service level, monthly budget cap and review period, by organisation and by category, and
+        the days a proposal can be approved, for the organisation.
       parameters:
       - in: path
         name: id
@@ -2493,8 +2497,9 @@ paths:
           $ref: '#/components/responses/NotFound'
     patch:
       operationId: policy_settings_partial_update
-      description: Service level, monthly budget cap and review period, by organisation
-        and by category.
+      description: |-
+        Service level, monthly budget cap and review period, by organisation and by category, and
+        the days a proposal can be approved, for the organisation.
       parameters:
       - in: path
         name: id
@@ -2730,10 +2735,12 @@ paths:
             type: string
             enum:
             - created_at
+            - expires_at
             - id
             - supplier_name
             - total
             - -created_at
+            - -expires_at
             - -id
             - -supplier_name
             - -total
@@ -4747,10 +4754,23 @@ components:
           $ref: '#/components/schemas/EffectiveBudgetCap'
         review_period_days:
           $ref: '#/components/schemas/EffectiveReviewPeriod'
+        proposal_expiry_days:
+          $ref: '#/components/schemas/EffectiveProposalExpiry'
       required:
       - monthly_budget_cap
+      - proposal_expiry_days
       - review_period_days
       - service_level
+    EffectiveProposalExpiry:
+      type: object
+      properties:
+        value:
+          type: integer
+        source:
+          $ref: '#/components/schemas/PolicySourceEnum'
+      required:
+      - source
+      - value
     EffectiveReviewPeriod:
       type: object
       properties:
@@ -7121,6 +7141,13 @@ components:
           maximum: 365
           minimum: 1
           nullable: true
+        proposal_expiry_days:
+          type: integer
+          maximum: 90
+          minimum: 1
+          nullable: true
+          description: Days in which a new proposal can be approved. Always null for
+            a category. A change does not move the date of the proposals that exist.
     PatchedPurchaseRequest:
       type: object
       properties:
@@ -7521,6 +7548,13 @@ components:
           maximum: 365
           minimum: 1
           nullable: true
+        proposal_expiry_days:
+          type: integer
+          maximum: 90
+          minimum: 1
+          nullable: true
+          description: Days in which a new proposal can be approved. Always null for
+            a category. A change does not move the date of the proposals that exist.
         effective:
           allOf:
           - $ref: '#/components/schemas/EffectivePolicy'
@@ -7558,6 +7592,13 @@ components:
           maximum: 365
           minimum: 1
           nullable: true
+        proposal_expiry_days:
+          type: integer
+          maximum: 90
+          minimum: 1
+          nullable: true
+          description: Days in which a new proposal can be approved. Always null for
+            a category. A change does not move the date of the proposals that exist.
       required:
       - category
     PolicySourceEnum:
@@ -7619,6 +7660,11 @@ components:
         medium_risk_checks:
           type: integer
           description: With the severity MEDIUM.
+        expires_at:
+          type: string
+          format: date-time
+          description: From this moment nobody can approve it, also while its state
+            is still proposed.
         created_at:
           type: string
           format: date-time
@@ -7626,6 +7672,7 @@ components:
       required:
       - created_at
       - currency_code
+      - expires_at
       - high_risk_checks
       - id
       - line_count

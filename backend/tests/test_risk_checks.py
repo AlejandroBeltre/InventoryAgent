@@ -16,7 +16,7 @@ from catalog.models import Item, Supplier
 from django.db import DatabaseError, IntegrityError, transaction
 from history.models import Purchase, Sale
 from policies.models import PolicySettings
-from proposals import risk
+from proposals import risk, services
 from proposals.messages import RISK_MESSAGES
 from proposals.models import Proposal, ProposalLine, ProposalRun, RiskCheck, State
 from proposals.states import change_state
@@ -208,7 +208,10 @@ def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
 ) -> None:
     with tenant_context(tenant):
         item = make_item("A")
-        generate(world)
+        with pytest.MonkeyPatch.context() as patch:
+            if "expired" in moves:
+                patch.setattr(services, "expires_at_of_new", lambda now: now)
+            generate(world)
         first = Proposal.objects.get()
         for state in moves:
             change_state(

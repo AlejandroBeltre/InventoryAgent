@@ -57,10 +57,16 @@ ALLOWED = {
 REASON = {"reason": "no longer needed"}
 
 
-def a_proposal(world: World, state: State = State.PROPOSED) -> Proposal:
-    """A proposal of 24 of item A by supplier Main, brought to `state` through legal moves."""
+def a_proposal(
+    world: World, state: State = State.PROPOSED, *, overdue: bool | None = None
+) -> Proposal:
+    """A proposal of 24 of item A by supplier Main, brought to `state` through legal moves. Its time
+    has passed when `overdue`, which only an expired one needs."""
     make_item("A")
-    assert generate(world).status_code == 201
+    with pytest.MonkeyPatch.context() as patch:
+        if state is State.EXPIRED if overdue is None else overdue:
+            patch.setattr(services, "expires_at_of_new", lambda now: now - timedelta(minutes=1))
+        assert generate(world).status_code == 201
     proposal: Proposal = Proposal.objects.get()
     return move(world, proposal, state)
 
@@ -90,7 +96,8 @@ def on_order(item: Item) -> tuple[Decimal, Any]:
 def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: State) -> None:
     """Allowed moves change the state and are audited. The others raise and change nothing."""
     with tenant_context(tenant):
-        proposal = a_proposal(world, old)
+        to_expire = old is State.PROPOSED and new is State.EXPIRED
+        proposal = a_proposal(world, old, overdue=to_expire or None)
         before = (proposal.state, proposal.approved_at)
         events = AuditEvent.objects.filter(
             target_model="proposals.Proposal", target_id=str(proposal.pk)
@@ -161,6 +168,7 @@ def test_a_proposal_starts_as_proposed_and_has_a_date_only_with_an_approval(
                             run=proposal.run,
                             supplier=Supplier.objects.create(name=f"new {state}"),
                             created_by=proposal.created_by,
+                            expires_at=proposal.expires_at,
                             state=state,
                             approved_at=approved_at,
                         )
@@ -245,7 +253,7 @@ def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
 
 def test_the_system_can_expire_a_proposal(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
-        proposal = change_state(a_proposal(world).pk, State.EXPIRED, actor=None)
+        proposal = change_state(a_proposal(world, overdue=True).pk, State.EXPIRED, actor=None)
         assert proposal.state == "expired"
         assert AuditEvent.objects.get(event_type="proposal.expired").actor_id is None
 
@@ -295,9 +303,16 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
             if called == "change_state":
                 wanted = node.args[1] if len(node.args) > 1 else None
                 writers.add((name, ast.unparse(wanted) if wanted else "?"))
-    assert writers == {("proposals/services.py", "State.CANCELLED")}
+    assert writers == {
+        ("proposals/services.py", "State.CANCELLED"),
+        ("proposals/expiry.py", "State.EXPIRED"),
+    }
     assert raw == {"proposals/models.py", "proposals/states.py"}
-    assert named == raw | {"proposals/services.py", "accounts/locking.py"}  # locking: a comment
+    assert named == raw | {
+        "proposals/services.py",
+        "proposals/expiry.py",
+        "accounts/locking.py",  # a comment
+    }
 
 
 # ---- a new generation replaces the earlier proposals (owner decision 2026-12-28) ----------------
