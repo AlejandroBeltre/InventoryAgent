@@ -15,6 +15,7 @@ import { LoadFailedBanner, LoadingState } from "../shell/States";
 import { FailedImportBanner } from "./FailedImportBanner";
 import { isWorking } from "./jobState";
 import { JobStatus } from "./parts";
+import { STALLED_MS } from "./useImportJob";
 
 const REFRESH_MS = 5000;
 
@@ -37,16 +38,17 @@ export function RecentImports({ openJob, version }: { openJob: number | null; ve
     ),
   );
 
-  const waiting = data?.results.some((job) => isWorking(job) && !job.is_stalled) ?? false;
+  const working = data?.results.filter(isWorking) ?? [];
+  const pace = working.length === 0 ? null : working.every((job) => job.is_stalled) ? STALLED_MS : REFRESH_MS;
   useEffect(() => {
-    if (!waiting || loading || error !== null) {
+    if (pace === null || loading || error !== null) {
       return undefined;
     }
-    const timer = setTimeout(reload, REFRESH_MS);
+    const timer = setTimeout(reload, pace);
     return () => {
       clearTimeout(timer);
     };
-  }, [waiting, loading, error, reload]);
+  }, [pace, loading, error, reload]);
 
   const columns = useMemo<Column<ImportJob>[]>(
     () => [

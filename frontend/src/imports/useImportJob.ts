@@ -10,6 +10,8 @@ import { isWorking } from "./jobState";
 
 const FAST_MS = 1000;
 const SLOW_MS = 5000;
+/** A stalled job either recovers or is marked as failed by the server, minutes later: keep asking, but gently. */
+export const STALLED_MS = 15_000;
 /** Most files are done within these; a longer job is asked about less often. */
 const FAST_POLLS = 15;
 
@@ -53,9 +55,9 @@ export function useImportJob(id: number | null): WatchedJob {
           return;
         }
         setAnswer({ id, job, error: null });
-        if (isWorking(job) && !job.is_stalled) {
+        if (isWorking(job)) {
           polls += 1;
-          timer = setTimeout(() => void ask(), polls <= FAST_POLLS ? FAST_MS : SLOW_MS);
+          timer = setTimeout(() => void ask(), job.is_stalled ? STALLED_MS : polls <= FAST_POLLS ? FAST_MS : SLOW_MS);
         }
       } catch (error) {
         if (controller.signal.aborted || endsSession(error)) {
