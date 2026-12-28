@@ -344,6 +344,7 @@ def check_duplicate(
                 not o.same_supplier,
                 difference(o),
                 -o.ordered_on.toordinal(),
+                o.quantity,  # so that the order of `earlier` never matters
             ),
         )
         same = same_order(closest)

@@ -25,11 +25,13 @@ from proposals.approvals import approve
 from proposals.contents import content_hash
 from proposals.models import Approval, Cancellation, DirectWriteForbidden, Proposal, State
 from proposals.positions import StockPosition, read_positions
+from proposals.risk import risk_severity, with_risk
 from proposals.states import TRANSITIONS, IllegalTransition, change_state
 from tenants.context import tenant_context
 from tenants.exceptions import TenantContextMissing
 from tenants.models import Tenant
 
+from engine.risk import RiskSeverity
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
 from tests.test_proposals import (
@@ -77,7 +79,11 @@ def a_proposal(
 
 
 def approve_now(proposal: Proposal, actor: Any) -> Approval:
-    return approve(proposal.pk, actor=actor, seen_hash=content_hash(proposal.pk), **REASON)
+    """With the text that its risk demands. Who may do it is not checked here."""
+    severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal.pk))
+    text = {"justification" if severity is RiskSeverity.HIGH else "reason": REASON["reason"]}
+    seen = content_hash(proposal.pk)
+    return approve(proposal.pk, actor=actor, seen_hash=seen, **text)
 
 
 @pytest.mark.parametrize("state", list(State))
@@ -150,6 +156,7 @@ def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: Sta
             expected: dict[str, Any] = {**REASON, "from": old, "to": new}
             if new is State.APPROVED:
                 approve_now(proposal, user)
+                expected |= {"revision": 1, "risk_severity": "MEDIUM"}
             else:
                 if new is State.CANCELLED and old is not State.PROPOSED:
                     record_cancellation(proposal, user)
@@ -394,7 +401,8 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     assert deciding == {"proposals/serializers.py", "proposals/views.py"}
     assert editing == set()
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
-    assert "from .approvals import ProposalChanged\n" in views and "approvals." not in views
+    assert "from .approvals import ProposalChanged, WrongText\n" in views
+    assert "approvals." not in views
     serializers = (BACKEND / "proposals/serializers.py").read_text(encoding="utf-8")
     (imported,) = re.findall(r"from \.decisions import \(([^)]*)\)", serializers)
     assert set(imported.replace(",", " ").split()) == {

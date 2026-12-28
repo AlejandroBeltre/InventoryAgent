@@ -92,6 +92,11 @@ class Reason(models.TextChoices):
 STATUSES = [status.value for status in PolicyStatus]
 WITH_NUMBERS = [PolicyStatus.ORDER.value, PolicyStatus.NO_ORDER.value]
 
+RISK_KINDS = [kind.value for kind in RiskKind]
+RISK_STATUSES = [status.value for status in RiskStatus]
+RISK_SEVERITIES = [severity.value for severity in RiskSeverity]
+RISK_REASONS = [reason.value for reason in RiskReason]
+
 
 class ProposalRun(TenantOwnedModel):
     forecast_run = models.ForeignKey(
@@ -402,6 +407,8 @@ class Approval(OrderRecord):
     `content_hash` is of the contents that the approver saw. The row never changes, except that it
     is marked void once. A proposal is approved or ordered exactly while it has an approval that is
     not void: a database trigger checks that at the end of every transaction.
+
+    A high-risk order is approved with a justification, any other with a reason (FR-F4).
     """
 
     proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="approvals")
@@ -410,7 +417,14 @@ class Approval(OrderRecord):
         settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
     )
     approved_at = models.DateTimeField()
-    reason = models.TextField(max_length=REASON_LENGTH)
+    reason = models.TextField(max_length=REASON_LENGTH)  # empty when there is a justification
+    justification = models.TextField(max_length=REASON_LENGTH, default="")
+    # The risk that was approved: its checks are the RiskCheck rows of this revision. The severity
+    # is null when every check passed. An approval from before these columns has neither.
+    revision = models.PositiveIntegerField(null=True)
+    risk_severity = models.CharField(  # noqa: DJ001
+        max_length=10, choices=[(s, s) for s in RISK_SEVERITIES], null=True
+    )
     voided_at = models.DateTimeField(null=True, editable=False)
     voided_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -433,7 +447,24 @@ class Approval(OrderRecord):
                 name="approval_voided_by_someone",
             ),
             models.CheckConstraint(
-                condition=~Q(content_hash="") & ~Q(reason=""), name="approval_hash_and_reason"
+                condition=~Q(content_hash=""), name="approval_content_hash_not_empty"
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    risk_severity=RiskSeverity.HIGH.value,
+                    # `= 'HIGH'` is unknown for null, which a check lets through.
+                    risk_severity__isnull=False,
+                    revision__isnull=False,
+                    reason="",
+                )
+                & ~Q(justification="")
+                | (
+                    Q(risk_severity__isnull=True)
+                    | Q(risk_severity=RiskSeverity.MEDIUM.value, revision__isnull=False)
+                )
+                & Q(justification="")
+                & ~Q(reason=""),
+                name="approval_high_risk_justified",
             ),
         ]
         ordering = ["id"]
@@ -503,10 +534,6 @@ class Cancellation(OrderRecord):
         return f"cancellation of proposal {self.proposal_id}"
 
 
-RISK_KINDS = [kind.value for kind in RiskKind]
-RISK_STATUSES = [status.value for status in RiskStatus]
-RISK_SEVERITIES = [severity.value for severity in RiskSeverity]
-RISK_REASONS = [reason.value for reason in RiskReason]
 # The checks of the whole order. The others check one line.
 ORDER_RISK_KINDS = [
     RiskKind.NEW_SUPPLIER.value,
