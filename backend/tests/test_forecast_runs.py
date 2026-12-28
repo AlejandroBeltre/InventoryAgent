@@ -45,7 +45,7 @@ from tests.membership_helpers import member
 PRIVATE = "Client's 12.5 units"  # in an exception, never in a log
 TODAY = timezone.now().date()
 CUTOFF = TODAY - timedelta(days=1)
-MONDAY = CUTOFF - timedelta(days=CUTOFF.weekday())  # of the week that contains the cutoff
+MONDAY = TODAY - timedelta(days=TODAY.weekday())  # of the first week that is not over
 
 
 @pytest.fixture
@@ -463,6 +463,8 @@ def test_every_route_names_its_permission() -> None:
     assert seen == {
         "forecasts:forecastrun-list": {"get", "post"},
         "forecasts:forecastrun-detail": {"get"},
+        "forecasts:forecastrun-tier-report": {"get"},
+        "forecasts:forecastrun-tier-report-csv": {"get"},
         "forecasts:forecast-list": {"get"},
         "alerts:alert-list": {"get"},
     }
@@ -555,7 +557,14 @@ def test_without_a_lead_time_there_is_no_forecast_and_the_item_says_why(
     make_item(tenant, "NO-SUPPLIER", lead_time=None)
     row = outcomes(world, start(world).json())["NO-SUPPLIER"]
     assert (row["status"], row["tier"]) == ("INSUFFICIENT_DATA", 0)
-    assert row["tier_needs"] == [{"code": "SUPPLIER_LEAD_TIME", "have": None, "required": None}]
+    assert row["tier_needs"] == [
+        {
+            "code": "SUPPLIER_LEAD_TIME",
+            "have": None,
+            "required": None,
+            "message": "Add an active supplier part with its lead time.",
+        }
+    ]
 
 
 # ---- the default model --------------------------------------------------------------------------

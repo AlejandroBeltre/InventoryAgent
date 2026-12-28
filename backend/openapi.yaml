@@ -928,6 +928,10 @@ paths:
       description: Forecast runs. A tenant has at most one that is queued or running.
       parameters:
       - in: query
+        name: completed
+        schema:
+          type: boolean
+      - in: query
         name: ordering
         schema:
           type: array
@@ -1053,6 +1057,80 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+  /api/forecast-runs/{id}/tier-report/:
+    get:
+      operationId: forecast_runs_tier_report_retrieve
+      description: How many active items are at each tier, and what data would raise
+        them.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - forecast-runs
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TierReport'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: forecast_run_not_completed.
+  /api/forecast-runs/{id}/tier-report/csv/:
+    get:
+      operationId: forecast_runs_tier_report_csv_retrieve
+      description: |-
+        One row per active item with its tier and what would raise it, in the caller's
+        language.
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - forecast-runs
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+          description: forecast_run_not_completed.
   /api/forecasts/:
     get:
       operationId: forecasts_list
@@ -1122,6 +1200,15 @@ paths:
           - OK
           - INSUFFICIENT_DATA
           - FAILED
+      - in: query
+        name: tier
+        schema:
+          type: string
+          enum:
+          - '0'
+          - '1'
+          - '2'
+          - '3'
       - in: query
         name: tier_status
         schema:
@@ -5197,6 +5284,19 @@ components:
       required:
       - challenge
       - code
+    NeedCount:
+      type: object
+      properties:
+        code:
+          $ref: '#/components/schemas/TierNeedCodeEnum'
+        label:
+          type: string
+        items:
+          type: integer
+      required:
+      - code
+      - items
+      - label
     NetContentUnitEnum:
       type: string
       enum:
@@ -6685,6 +6785,31 @@ components:
       - id
       - name
       - slug
+    TierCount:
+      type: object
+      properties:
+        tier:
+          $ref: '#/components/schemas/TierEnum'
+        name:
+          type: string
+        items:
+          type: integer
+      required:
+      - items
+      - name
+      - tier
+    TierEnum:
+      enum:
+      - 0
+      - 1
+      - 2
+      - 3
+      type: integer
+      description: |-
+        * `0` - 0
+        * `1` - 1
+        * `2` - 2
+        * `3` - 3
     TierNeed:
       type: object
       properties:
@@ -6696,9 +6821,14 @@ components:
         required:
           type: integer
           nullable: true
+        message:
+          type: string
+          readOnly: true
+          description: What to add or correct.
       required:
       - code
       - have
+      - message
       - required
     TierNeedCodeEnum:
       enum:
@@ -6736,6 +6866,44 @@ components:
         * `MEETS_SEASONAL` - MEETS_SEASONAL
         * `STALE_DATA` - STALE_DATA
         * `INCONSISTENT_STOCK` - INCONSISTENT_STOCK
+    TierReport:
+      type: object
+      description: The items that are active now, by the tier that the run gave them.
+      properties:
+        run:
+          type: integer
+        data_cutoff:
+          type: string
+          format: date
+        total_items:
+          type: integer
+          description: 'The active items: the sum of the tiers, failed_items and not_covered_items.'
+        tiers:
+          type: array
+          items:
+            $ref: '#/components/schemas/TierCount'
+          description: Every tier, also those without items.
+        failed_items:
+          type: integer
+          description: Items that failed before they had a tier.
+        not_covered_items:
+          type: integer
+          description: 'Items that are not in the run: added or activated after it
+            started.'
+        needs:
+          type: array
+          items:
+            $ref: '#/components/schemas/NeedCount'
+          description: How many items need each kind of data to rise one tier, the
+            most common first. An item can need several.
+      required:
+      - data_cutoff
+      - failed_items
+      - needs
+      - not_covered_items
+      - run
+      - tiers
+      - total_items
     TierStatusEnum:
       enum:
       - INSUFFICIENT_DATA

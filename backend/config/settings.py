@@ -156,6 +156,7 @@ SPECTACULAR_SETTINGS = {
         "ImportStatusEnum": "imports.models.Status",
         "SourceEnum": "history.models.StockRecord.Source",
         "PolicySourceEnum": "policies.serializers.SOURCES",
+        "TierNeedCodeEnum": "engine.tiers.NeedCode",
     },
 }
 # Who may fetch GET /api/schema/ (see core/schema_view.py). Off unless DJANGO_DEBUG is on; even

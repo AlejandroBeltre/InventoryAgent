@@ -390,6 +390,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/forecast-runs/{id}/tier-report/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description How many active items are at each tier, and what data would raise them. */
+        get: operations["forecast_runs_tier_report_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/forecast-runs/{id}/tier-report/csv/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description One row per active item with its tier and what would raise it, in the caller's
+         *     language.
+         */
+        get: operations["forecast_runs_tier_report_csv_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/forecasts/": {
         parameters: {
             query?: never;
@@ -1554,6 +1591,11 @@ export interface components {
             challenge: string;
             code: string;
         };
+        NeedCount: {
+            code: components["schemas"]["TierNeedCodeEnum"];
+            label: string;
+            items: number;
+        };
         /** @enum {string} */
         NetContentUnitEnum: "g" | "kg" | "oz" | "lb" | "ml" | "l" | "fl_oz" | "gal";
         /** @enum {unknown} */
@@ -2304,10 +2346,25 @@ export interface components {
              */
             currency_code: (components["schemas"]["CurrencyCodeEnum"] | components["schemas"]["NullEnum"]) | null;
         };
+        TierCount: {
+            tier: components["schemas"]["TierEnum"];
+            name: string;
+            items: number;
+        };
+        /**
+         * @description * `0` - 0
+         *     * `1` - 1
+         *     * `2` - 2
+         *     * `3` - 3
+         * @enum {integer}
+         */
+        TierEnum: 0 | 1 | 2 | 3;
         TierNeed: {
             code: components["schemas"]["TierNeedCodeEnum"];
             have: number | null;
             required: number | null;
+            /** @description What to add or correct. */
+            readonly message: string;
         };
         /**
          * @description * `SUPPLIER_LEAD_TIME` - SUPPLIER_LEAD_TIME
@@ -2331,6 +2388,22 @@ export interface components {
          * @enum {string}
          */
         TierReasonsEnum: "BELOW_MINIMUM" | "MEETS_BASELINE" | "MEETS_CALIBRATED" | "MEETS_SEASONAL" | "STALE_DATA" | "INCONSISTENT_STOCK";
+        /** @description The items that are active now, by the tier that the run gave them. */
+        TierReport: {
+            run: number;
+            /** Format: date */
+            data_cutoff: string;
+            /** @description The active items: the sum of the tiers, failed_items and not_covered_items. */
+            total_items: number;
+            /** @description Every tier, also those without items. */
+            tiers: components["schemas"]["TierCount"][];
+            /** @description Items that failed before they had a tier. */
+            failed_items: number;
+            /** @description Items that are not in the run: added or activated after it started. */
+            not_covered_items: number;
+            /** @description How many items need each kind of data to rise one tier, the most common first. An item can need several. */
+            needs: components["schemas"]["NeedCount"][];
+        };
         /**
          * @description * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
          *     * `STALE` - STALE
@@ -3383,6 +3456,7 @@ export interface operations {
     forecast_runs_list: {
         parameters: {
             query?: {
+                completed?: boolean;
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
                 ordering?: ("created_at" | "id" | "status" | "-created_at" | "-id" | "-status")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */
@@ -3476,6 +3550,74 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    forecast_runs_tier_report_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TierReport"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description forecast_run_not_completed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    forecast_runs_tier_report_csv_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description forecast_run_not_completed. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     forecasts_list: {
         parameters: {
             query?: {
@@ -3490,6 +3632,7 @@ export interface operations {
                 /** @description Search terms (at most 5) over: item__sku, item__name */
                 search?: string;
                 status?: "OK" | "INSUFFICIENT_DATA" | "FAILED";
+                tier?: "0" | "1" | "2" | "3";
                 tier_status?: "INSUFFICIENT_DATA" | "STALE" | "INCONSISTENT_STOCK" | "OK";
             };
             header?: never;
