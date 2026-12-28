@@ -60,7 +60,7 @@ export function DecisionCard({ proposal, state, loading, onDecide }: DecisionCar
         <dt>{t("proposal.created")}</dt>
         <dd>
           {formatDay(proposal.created_at, language)}
-          {proposal.created_by.email === null ? null : <span className="sub">{proposal.created_by.email}</span>}
+          <span className="sub">{proposal.created_by.email}</span>
         </dd>
         {state === "proposed" ? (
           <>
@@ -95,12 +95,8 @@ function Taken({ proposal: { cancellation, rejection, approval } }: { proposal: 
   }
   return (
     <>
-      {taken.person.email === null ? null : (
-        <>
-          <dt>{t(taken.by)}</dt>
-          <dd>{taken.person.email}</dd>
-        </>
-      )}
+      <dt>{t(taken.by)}</dt>
+      <dd>{taken.person.email}</dd>
       <dt>{t("proposal.decided_on")}</dt>
       <dd>{formatDateTime(taken.at, language)}</dd>
       <dt>{t(taken.justification === "" ? "proposal.reason" : "proposal.justification")}</dt>

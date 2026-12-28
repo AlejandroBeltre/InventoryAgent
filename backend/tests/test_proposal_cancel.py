@@ -257,12 +257,11 @@ def test_a_cancelled_order_is_final(world: World, tenant: Tenant, order: Proposa
         assert Cancellation.objects.count() == 1
 
 
-def test_who_only_looks_does_not_see_the_email(world: World, order: Proposal) -> None:
+def test_a_viewer_sees_who_cancelled_it(world: World, order: Proposal) -> None:
     buyer = world.a.users["buyer"]
     assert cancel(order, buyer).status_code == 200
     body = detail(order, world.a.users["viewer"])
-    assert body["cancellation"]["cancelled_by"] == {"id": buyer.pk, "email": None}
-    assert buyer.email not in str(body)
+    assert body["cancellation"]["cancelled_by"] == {"id": buyer.pk, "email": buyer.email}
 
 
 def test_an_inactive_supplier_does_not_stop_a_cancellation(

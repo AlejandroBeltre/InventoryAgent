@@ -949,11 +949,9 @@ def test_the_list_says_which_ones_the_reader_created(world: World, order: Propos
         assert row["created_by_me"] is expected
 
 
-@pytest.mark.parametrize(
-    ("role", "sees"), [("viewer", False), ("buyer", True), ("approver", True), ("admin", True)]
-)
-def test_who_only_looks_does_not_see_the_emails(
-    world: World, tenant: Tenant, order: Proposal, role: str, sees: bool
+@pytest.mark.parametrize("role", ["viewer", "buyer", "approver", "admin"])
+def test_every_member_sees_who_the_people_of_a_proposal_are(
+    world: World, tenant: Tenant, order: Proposal, role: str
 ) -> None:
     buyer, approver = world.a.users["buyer"], world.a.users["approver"]
     with tenant_context(tenant):
@@ -971,8 +969,7 @@ def test_who_only_looks_does_not_see_the_emails(
         "rejected_by": (body["rejection"]["rejected_by"], approver),
     }
     for name, (shown, user) in people.items():
-        assert shown == {"id": user.pk, "email": user.email if sees else None}, name
-    assert (buyer.email in str(body)) is sees
+        assert shown == {"id": user.pk, "email": user.email}, name
 
 
 def test_a_rejection_never_changes(world: World, tenant: Tenant, order: Proposal) -> None:

@@ -783,7 +783,6 @@
   "proposal.cancelled_toast": "Order cancelled",
   "proposal.cancelled_person_title": "Cancelled after approval",
   "proposal.cancelled_by_body": "{user} cancelled this order on {date}.",
-  "proposal.cancelled_on_body": "This order was cancelled on {date}.",
   "proposal.cancelled_from.approved": "It had not been marked as ordered.",
   "proposal.cancelled_from.ordered": "It had already been placed with the supplier, so the items may still arrive. The system did not tell the supplier.",
   "proposal.decided_by.cancelled": "Cancelled by",

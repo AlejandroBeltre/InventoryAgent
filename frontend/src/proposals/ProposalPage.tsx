@@ -119,7 +119,7 @@ function CancelledBanner({ cancellation }: { cancellation: NonNullable<ProposalD
   const date = formatDay(at, language);
   return (
     <Banner kind={from === "ordered" ? "warning" : "info"} title={t("proposal.cancelled_person_title")}>
-      <p>{email === null ? t("proposal.cancelled_on_body", { date }) : t("proposal.cancelled_by_body", { user: email, date })}</p>
+      <p>{t("proposal.cancelled_by_body", { user: email, date })}</p>
       <p>{t(`proposal.cancelled_from.${from}`)}</p>
     </Banner>
   );
@@ -161,10 +161,9 @@ function StateBanner({ proposal, state }: { proposal: ProposalDetail; state: Pro
       if (approval === null || approval.voided_at === null) {
         return null;
       }
-      const { email } = approval.approved_by;
       return (
         <Banner kind="warning" title={t("proposal.voided_title")}>
-          {email === null ? null : <p>{t("proposal.voided_body", { user: email, date: formatDay(approval.approved_at, language) })}</p>}
+          <p>{t("proposal.voided_body", { user: approval.approved_by.email, date: formatDay(approval.approved_at, language) })}</p>
         </Banner>
       );
     }
