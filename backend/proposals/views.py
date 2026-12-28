@@ -82,11 +82,19 @@ _DECISION_REFUSALS: dict[Refusal, tuple[int, Any]] = {
     ),
     Refusal.EDITOR: (403, _("You edited this proposal, so you cannot approve or reject it.")),
     Refusal.ROLE: (403, _("Only the Approver role can approve or reject a proposal.")),
+    Refusal.INACTIVE: (
+        409,
+        _(
+            "The supplier, an item or a supplier part of this order is no longer active, so the "
+            "order cannot be approved. Activate it again or reject the proposal."
+        ),
+    ),
     Refusal.HIGH_RISK: (
         403,
         _("This order is high risk, so it cannot be approved in the normal way."),
     ),
 }
+_APPROVE_ONLY = (Refusal.INACTIVE, Refusal.HIGH_RISK)
 _DECISION_CONFLICTS: dict[type[Exception], tuple[str, Any]] = {
     ProposalChanged: (
         "proposal_changed",
@@ -104,11 +112,11 @@ _DECISION_CONFLICTS: dict[type[Exception], tuple[str, Any]] = {
 
 
 def _decision_errors(
-    *conflicts: type[Exception], never: Refusal | None = None
+    *conflicts: type[Exception], never: tuple[Refusal, ...] = ()
 ) -> dict[int, OpenApiResponse]:
     codes: dict[int, list[str]] = {403: ["permission_denied", "step_up_required"], 409: []}
     for reason, (status_code, _text) in _DECISION_REFUSALS.items():
-        if reason is not never:
+        if reason not in never:
             codes[status_code].append(reason.value)
     codes[409] += [_DECISION_CONFLICTS[kind][0] for kind in conflicts]
     return {
@@ -228,14 +236,15 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         """Approve exactly what the caller saw. Nothing is sent to the supplier.
 
         With `risk_changed` the current risk checks are stored, and the proposal has a new
-        `revision`: read both again. A high-risk order is refused."""
+        `revision`: read both again. A high-risk order is refused, and so is
+        one whose supplier, item or supplier part was deactivated."""
         return self._decide(decisions.approve_proposal, ApproveSerializer)
 
     @extend_schema(
         request=RejectSerializer,
         responses={
             200: ProposalDetailSerializer,
-            **_decision_errors(ProposalChanged, decisions.Busy, never=Refusal.HIGH_RISK),
+            **_decision_errors(ProposalChanged, decisions.Busy, never=_APPROVE_ONLY),
         },
     )
     @action(detail=True, methods=["post"])

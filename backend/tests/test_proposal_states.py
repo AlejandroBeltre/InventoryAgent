@@ -355,7 +355,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
     assert "from .approvals import ProposalChanged\n" in views and "approvals." not in views
     serializers = (BACKEND / "proposals/serializers.py").read_text(encoding="utf-8")
-    assert "from .decisions import REFUSALS, refusal\n" in serializers
+    assert "from .decisions import REFUSALS, Refusal, approval_refusal, refusal\n" in serializers
 
 
 # ---- a new generation replaces the earlier proposals (owner decision 2026-12-28) ----------------

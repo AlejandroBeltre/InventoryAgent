@@ -15,6 +15,7 @@ from accounts._write_guard import service_writes
 from accounts.models import Membership, MfaCredential, User
 from accounts.permissions import lock_allowed_actions
 from audit.models import AuditEvent
+from catalog.models import Item, Supplier, SupplierPart
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.urls import reverse
@@ -559,6 +560,56 @@ def test_a_check_that_fails_at_the_approval_is_high(
     assert undecided(order)
 
 
+# ---- a supplier, an item or a part that was deactivated ------------------------------------------
+
+
+@pytest.mark.parametrize("model", [Supplier, Item, SupplierPart])
+def test_an_order_with_something_deactivated_is_not_approved(
+    world: World, tenant: Tenant, order: Proposal, model: Any
+) -> None:
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        model.objects.update(is_active=False)
+    shown = detail(order, approver)
+    assert (shown["approve_refusal"], shown["reject_refusal"]) == ("proposal_inactive", None)
+    assert answer(decide("approve", order, approver)) == (409, "proposal_inactive")
+    assert undecided(order)
+    assert detail(order, approver)["revision"] == 1
+    with tenant_context(tenant):
+        model.objects.update(is_active=True)
+    assert detail(order, approver)["approve_refusal"] is None
+    assert decide("approve", order, approver).status_code == 200
+
+
+def test_an_order_with_something_deactivated_can_be_rejected(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    with tenant_context(tenant):
+        Supplier.objects.update(is_active=False)
+    assert decide("reject", order, world.a.users["approver"]).status_code == 200
+
+
+def test_something_deactivated_that_is_not_ordered_does_not_matter(
+    world: World, tenant: Tenant
+) -> None:
+    """The item of a removed line, another item, and another supplier of the ordered item."""
+    approver = world.a.users["approver"]
+    enable_mfa(approver)
+    with tenant_context(tenant):
+        removed = make_item("B")
+        order = a_proposal(world)
+        line = order.lines.get(item=removed)
+        edit_proposal(order.pk, actor=world.a.users["admin"], remove=[line.pk])
+        part(Item.objects.get(sku="A"), "Other")
+        other = make_item("C")
+        SupplierPart.objects.filter(supplier__name="Other").update(is_active=False)
+        Supplier.objects.filter(name="Other").update(is_active=False)
+        Item.objects.filter(pk__in=[removed.pk, other.pk]).update(is_active=False)
+        SupplierPart.objects.filter(item=removed).update(is_active=False)
+    assert detail(order, approver)["approve_refusal"] is None
+    assert decide("approve", order, approver).status_code == 200
+
+
 # ---- answers and records ------------------------------------------------------------------------
 
 
@@ -722,5 +773,53 @@ def test_two_approvals_at_once_cannot_pass_one_cap_together(transactional_audit_
     for thread in threads:
         thread.join(30)
     assert [type(result) for result in results] == [decisions.RiskChanged] * 2
+    with tenant_context(tenant):
+        assert not Approval.objects.exists()
+
+
+@POSTGRES
+@pytest.mark.parametrize("model", [Supplier, Item, SupplierPart])
+def test_an_approval_waits_for_a_deactivation_and_then_sees_it(
+    transactional_audit_db: None, model: Any
+) -> None:
+    tenant = Tenant.objects.create(name="Race", slug="race")
+    buyer, approver = [
+        member(User.objects.create_user(f"{role}@example.com", PASSWORD), tenant, role).user
+        for role in ("buyer", "approver")
+    ]
+    with tenant_context(tenant):
+        forecast_run(buyer)
+        make_item("A")
+        services.generate(buyer)
+        order = Proposal.objects.get()
+        seen = content_hash(order.pk)
+    results: list[object] = []
+
+    def run() -> None:
+        try:
+            with tenant_context(tenant):
+                approve_proposal(
+                    order.pk,
+                    actor=approver,
+                    check_mfa=lambda: None,
+                    reason="x",
+                    seen_hash=seen,
+                    seen_revision=1,
+                )
+            results.append("approved")
+        except Exception as exc:  # noqa: BLE001 (checked below)
+            results.append(exc)
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=run)
+    with tenant_context(tenant), transaction.atomic():
+        model.objects.update(is_active=False)
+        thread.start()
+        thread.join(1)
+        assert thread.is_alive()  # the approval waits for the row
+    thread.join(20)
+    (result,) = results
+    assert isinstance(result, Refused) and result.reason is Refusal.INACTIVE
     with tenant_context(tenant):
         assert not Approval.objects.exists()

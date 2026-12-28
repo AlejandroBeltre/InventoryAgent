@@ -1097,6 +1097,9 @@ msgstr "Usted editó esta propuesta, así que no puede aprobarla ni rechazarla."
 msgid "Only the Approver role can approve or reject a proposal."
 msgstr "Solo el rol Aprobador puede aprobar o rechazar una propuesta."
 
+msgid "The supplier, an item or a supplier part of this order is no longer active, so the order cannot be approved. Activate it again or reject the proposal."
+msgstr "El proveedor, un artículo o una relación proveedor-artículo de este pedido ya no está activo, así que el pedido no se puede aprobar. Actívelo de nuevo o rechace la propuesta."
+
 msgid "This order is high risk, so it cannot be approved in the normal way."
 msgstr "Este pedido es de alto riesgo, así que no se puede aprobar de la forma normal."
 

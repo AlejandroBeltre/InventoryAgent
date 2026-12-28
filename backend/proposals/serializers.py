@@ -11,9 +11,7 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tenants.models import Currency
 
-from engine.risk import RiskSeverity
-
-from .decisions import REFUSALS, refusal
+from .decisions import REFUSALS, Refusal, approval_refusal, refusal
 from .messages import reason_message, risk_message
 from .models import (
     REASON_LENGTH,
@@ -247,16 +245,15 @@ class ProposalDetailSerializer(ProposalSerializer):
 
     @extend_schema_field(_REFUSAL)
     def get_approve_refusal(self, proposal: Proposal) -> str | None:
-        return self._refusal(proposal, risk_severity(proposal))
+        return self._refusal(proposal) or approval_refusal(proposal, risk_severity(proposal))
 
     @extend_schema_field(_REFUSAL)
     def get_reject_refusal(self, proposal: Proposal) -> str | None:
-        return self._refusal(proposal, None)
+        return self._refusal(proposal)
 
-    def _refusal(self, proposal: Proposal, severity: RiskSeverity | None) -> str | None:
+    def _refusal(self, proposal: Proposal) -> Refusal | None:
         request = self.context["request"]
-        reason = refusal(proposal, request.user.pk, allowed_actions(request), severity=severity)
-        return reason.value if reason else None
+        return refusal(proposal, request.user.pk, allowed_actions(request))
 
 
 class PlanInputsSerializer(serializers.Serializer[Any]):

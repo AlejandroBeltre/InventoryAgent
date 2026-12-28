@@ -3,7 +3,8 @@
 `approve_proposal` and `reject_proposal` are what the endpoints call, and nothing else approves or
 rejects. Each does everything in one transaction, under these locks (order: accounts/locking.py):
 
-    role of the person, tenant (to approve only), proposal
+    role of the person, tenant (to approve only), proposal,
+    then its supplier parts, items and supplier (to approve only)
 
 and then checks, in this order:
 
@@ -11,13 +12,15 @@ and then checks, in this order:
 2. the proposal waits for a decision and its time has not passed (FR-F6);
 3. the person neither created nor edited it. A trigger refuses those too;
 4. its contents are the ones the person saw (FR-F3);
-5. to approve: its risk outcomes are the ones the person saw, and still the same when every check is
+5. to approve: its supplier, items and supplier parts are still active. One that was deactivated
+   after the order was proposed stops the approval, as it stops a new purchase;
+6. to approve: its risk outcomes are the ones the person saw, and still the same when every check is
    run again now. A stored outcome gets old: purchases are recorded, other orders are approved, a
    month ends, a limit is lowered. The tenant lock keeps other approvals, edits and generations out,
    and each of two orders that wait counts the other (risk.py), so two approvals cannot pass one cap
    together. When the outcome differs, it is stored as a new revision of the proposal and the
    approval is refused, so that the person decides on what is true now;
-6. to approve: the order is not high risk.
+7. to approve: the order is not high risk.
 
 HIGH RISK (FR-F4): nobody can approve such an order yet, with the elevated permission or without it.
 S5-07 adds that path, with its written justification. Rejecting one is allowed.
@@ -32,7 +35,10 @@ from typing import Any
 
 from accounts.permissions import lock_allowed_actions
 from accounts.roles import Action
+from catalog.models import Item, Supplier, SupplierPart
+from catalog.services import InactiveReference, lock_active_rows
 from django.db import OperationalError, transaction
+from django.db.models import Q
 from django.utils import timezone
 from tenants.context import get_current_tenant
 from tenants.models import Tenant
@@ -57,6 +63,7 @@ class Refusal(StrEnum):
     CREATOR = "creator"
     EDITOR = "editor"
     ROLE = "role"
+    INACTIVE = "proposal_inactive"
     HIGH_RISK = "high_risk"
 
 
@@ -77,17 +84,8 @@ class Busy(Exception):
     """Another change of the tenant's proposals took too long. Nothing was changed."""
 
 
-def refusal(
-    proposal: Proposal,
-    user_id: int,
-    actions: frozenset[Action],
-    *,
-    severity: RiskSeverity | None = None,
-) -> Refusal | None:
-    """The first reason why a person who may do these actions cannot decide on it, or None.
-
-    `severity` is that of the proposal when the decision is to approve, and None to reject.
-    """
+def refusal(proposal: Proposal, user_id: int, actions: frozenset[Action]) -> Refusal | None:
+    """The first reason why a person who may do these actions cannot decide on it, or None."""
     if proposal.state == State.EXPIRED:
         return Refusal.EXPIRED
     if proposal.state != State.PROPOSED:
@@ -100,6 +98,17 @@ def refusal(
         return Refusal.EDITOR
     if Action.APPROVE_PO not in actions:
         return Refusal.ROLE
+    return None
+
+
+def approval_refusal(proposal: Proposal, severity: RiskSeverity | None) -> Refusal | None:
+    """Why nobody can approve it as it is now, or None. It can still be rejected."""
+    inactive_line = Q(item__is_active=False) | Q(supplier_part__is_active=False)
+    if (
+        not proposal.supplier.is_active
+        or proposal.lines.filter(inactive_line, removed_at__isnull=True).exists()
+    ):
+        return Refusal.INACTIVE
     return Refusal.HIGH_RISK if severity is RiskSeverity.HIGH else None
 
 
@@ -121,10 +130,11 @@ def approve_proposal(
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
+        _lock_references(proposal)
         risk_changed = proposal.revision != seen_revision or recheck_proposal(proposal, actor)
         if not risk_changed:
             severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
-            if reason_against := refusal(proposal, actor.pk, actions, severity=severity):
+            if reason_against := approval_refusal(proposal, severity):
                 raise Refused(reason_against)
             approve(
                 proposal_id,
@@ -198,3 +208,14 @@ def _lock_proposal(
     if seen_hash != content_hash(proposal_id):
         raise ProposalChanged(f"proposal {proposal_id} changed after it was read")
     return proposal
+
+
+def _lock_references(proposal: Proposal) -> None:
+    """A deactivation of what is ordered either is seen here or waits for the approval."""
+    lines = list(proposal.lines.filter(removed_at__isnull=True))
+    try:
+        lock_active_rows(SupplierPart, {line.supplier_part_id for line in lines})
+        lock_active_rows(Item, {line.item_id for line in lines})
+        lock_active_rows(Supplier, {proposal.supplier_id})
+    except InactiveReference as exc:
+        raise Refused(Refusal.INACTIVE) from exc

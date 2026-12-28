@@ -881,7 +881,8 @@ export interface paths {
          * @description Approve exactly what the caller saw. Nothing is sent to the supplier.
          *
          *     With `risk_changed` the current risk checks are stored, and the proposal has a new
-         *     `revision`: read both again. A high-risk order is refused.
+         *     `revision`: read both again. A high-risk order is refused, and so is
+         *     one whose supplier, item or supplier part was deactivated.
          */
         post: operations["proposals_approve_create"];
         delete?: never;
@@ -2985,7 +2986,7 @@ export interface components {
             plan: components["schemas"]["ItemPlan"];
         };
         /** @enum {string} */
-        ProposalRefusalEnum: "proposal_not_waiting" | "proposal_expired" | "creator" | "editor" | "role" | "high_risk";
+        ProposalRefusalEnum: "proposal_not_waiting" | "proposal_expired" | "creator" | "editor" | "role" | "proposal_inactive" | "high_risk";
         ProposalRun: {
             readonly id: number;
             forecast_run: number;
@@ -5943,7 +5944,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description proposal_not_waiting, proposal_expired, proposal_changed, risk_changed, proposal_busy. */
+            /** @description proposal_not_waiting, proposal_expired, proposal_inactive, proposal_changed, risk_changed, proposal_busy. */
             409: {
                 headers: {
                     [name: string]: unknown;

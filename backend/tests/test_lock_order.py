@@ -121,7 +121,8 @@ ALLOWED_ROW_LOCKS = {
     # tests/test_proposals.py::test_two_requests_at_the_same_moment_propose_once.
     "proposals/services.py": 1,
     # S5-03: the membership of the approver (accounts/permissions.py), then the tenant row, then the
-    # proposal, all FOR NO KEY UPDATE. Race test: tests/test_proposal_decisions.py.
+    # proposal, all FOR NO KEY UPDATE. An approval then calls `lock_active_rows`. Race tests:
+    # tests/test_proposal_decisions.py.
     "accounts/permissions.py": 1,
     "proposals/decisions.py": 2,
     # S5-01: the proposals that a new generation cancels, after the tenant row and in pk order, and

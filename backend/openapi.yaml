@@ -2847,7 +2847,8 @@ paths:
         Approve exactly what the caller saw. Nothing is sent to the supplier.
 
         With `risk_changed` the current risk checks are stored, and the proposal has a new
-        `revision`: read both again. A high-risk order is refused.
+        `revision`: read both again. A high-risk order is refused, and so is
+        one whose supplier, item or supplier part was deactivated.
       parameters:
       - in: path
         name: id
@@ -2891,8 +2892,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
-          description: proposal_not_waiting, proposal_expired, proposal_changed, risk_changed,
-            proposal_busy.
+          description: proposal_not_waiting, proposal_expired, proposal_inactive,
+            proposal_changed, risk_changed, proposal_busy.
   /api/proposals/{id}/reject/:
     post:
       operationId: proposals_reject_create
@@ -8407,6 +8408,7 @@ components:
       - creator
       - editor
       - role
+      - proposal_inactive
       - high_risk
       type: string
     ProposalRun:
