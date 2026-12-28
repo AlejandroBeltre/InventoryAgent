@@ -69,7 +69,10 @@ def calendar_covariates(
             for monday in mondays[:-1]
         ],
     }
-    return tuple(Covariate(k, tuple(v[:count]), tuple(v[count:])) for k, v in values.items())
+    return tuple(
+        Covariate(k, tuple(v[:count]), tuple(v[count:]), group="calendar")
+        for k, v in values.items()
+    )
 
 
 def _days_in(monday: date, days: Collection[date]) -> float:

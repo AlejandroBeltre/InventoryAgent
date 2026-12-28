@@ -18,6 +18,13 @@ class Currency(models.TextChoices):
     EUR = "EUR", "EUR"
 
 
+class RateCurrency(models.TextChoices):
+    """The currencies whose rate against the euro a forecast can use (S4-03). The European Central
+    Bank must publish them; it has none for the Dominican peso."""
+
+    USD = "USD", "USD"
+
+
 class Tenant(models.Model):
     """A customer organisation. Not itself tenant-owned."""
 
@@ -40,10 +47,20 @@ class Tenant(models.Model):
     # is chosen, and then no forecast uses holidays: never a guess. Changed only through
     # accounts.services.set_tenant_country (audited).
     country_code = models.CharField(max_length=2, null=True, blank=True)  # noqa: DJ001
+    # S4-03: the currency whose rate against the euro the forecasts may use. Null: no exchange rate.
+    # Changed only through accounts.services.set_tenant_exchange_rate (audited).
+    exchange_rate_currency = models.CharField(  # noqa: DJ001
+        max_length=3, choices=RateCurrency.choices, null=True, blank=True
+    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints: ClassVar[list[models.BaseConstraint]] = [
+            models.CheckConstraint(
+                name="tenants_tenant_exchange_rate_known",
+                condition=models.Q(exchange_rate_currency__isnull=True)
+                | models.Q(exchange_rate_currency__in=RateCurrency.values),
+            ),
             models.CheckConstraint(
                 name="tenants_tenant_country_format",
                 condition=models.Q(country_code__isnull=True)

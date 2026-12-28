@@ -14,6 +14,10 @@ MESSAGES: dict[str, Any] = {
     Code.FORECAST_RUN_PARTIAL: _(
         "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
     ),
+    Code.FORECAST_RUN_WITHOUT_RATES: _(
+        "Forecast run %(run)s did not use the %(currency)s exchange rate, because recent rates "
+        "are missing."
+    ),
 }
 
 

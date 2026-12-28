@@ -17,6 +17,7 @@ from engine.calendar_covariates import (
 def test_the_weeks_of_the_dominican_republic() -> None:
     found = {c.name: c for c in calendar_covariates("DO", series([1] * 4), 2)}
     assert list(found) == ["holidays", "holidays_next_week", "month_end"]
+    assert all(c.known_ahead and c.group == "calendar" for c in found.values())
     # January 5 (Reyes, moved from Tuesday), 21 (Altagracia), 26 (Duarte) and February 27.
     assert found["holidays"].past == (1, 0, 1, 1)
     assert found["holidays"].future == (0, 0)

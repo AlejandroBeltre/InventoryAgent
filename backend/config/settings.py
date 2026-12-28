@@ -35,6 +35,7 @@ INSTALLED_APPS = [
     "history",
     "imports",
     "alerts",
+    "exchange_rates",
     "forecasts",
     "support",
 ]
@@ -104,6 +105,13 @@ CELERY_BEAT_SCHEDULE = {
         "task": "forecasts.sweep",
         "schedule": crontab(minute="47"),
         "options": {"expires": 55 * 60},
+    },
+    # S4-03: the bank publishes once per working day, around 15:00 UTC. The other times retry a
+    # fetch that failed, and fill the table after a first deploy.
+    "exchange_rates.fetch": {
+        "task": "exchange_rates.fetch",
+        "schedule": crontab(minute="33", hour="*/6"),
+        "options": {"expires": 5 * 60 * 60},
     },
 }
 # Memory each worker process may allocate, in MB; 0 means no limit. The import worker does not
@@ -495,6 +503,7 @@ TENANT_EXEMPT_MODELS = [
     "accounts.MfaRecoveryCode",
     "accounts.MfaChallenge",
     "audit.PlatformAuditEvent",
+    "exchange_rates.ExchangeRate",  # public reference data, the same for every tenant
 ]
 
 # Named UniqueConstraints that are deliberately global across tenants (tenants.E003
