@@ -200,6 +200,9 @@ def test_each_supplier_gets_one_draft_order_with_its_lines(world: World, tenant:
     assert [run[name] for name in names] == [4, 3, 1, 0, 0]
     assert run["as_of"] == TODAY.isoformat()
 
+    assert len(get(world, "itemplan", ordered="true")) == 3
+    assert len(get(world, "itemplan", ordered="false")) == 1
+
     proposals = {p["supplier_name"]: p for p in get(world, "proposal", run=run["id"])}
     main, other = proposals["Main"], proposals["Other"]
     assert len(proposals) == 2
@@ -339,6 +342,8 @@ def test_an_item_without_an_order_says_why(
         assert row["message"] == str(REASON_MESSAGES[row["reason"]])
     assert plans[items["NEGATIVE_STOCK"].pk]["inputs"]["on_hand"] == "-1.000"
     assert len(get(world, "itemplan", status="FAILED")) == 2
+    assert len(get(world, "itemplan", ordered="false")) == 11
+    assert get(world, "itemplan", ordered="true") == []
     # Failures are alerted, and the log does not quote the client's data.
     with tenant_context(tenant):
         alert = Alert.objects.get(code="proposal_run_partial")

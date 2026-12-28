@@ -42,7 +42,7 @@ from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
 from tests.mfa_helpers import enable_mfa
 from tests.test_proposal_expiry import at
-from tests.test_proposal_states import a_proposal, move
+from tests.test_proposal_states import a_proposal, approve_now, move
 from tests.test_proposals import forecast_run, get, make_item, part, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -155,7 +155,7 @@ def test_an_approver_rejects_what_they_saw(world: World, tenant: Tenant, order: 
     with tenant_context(tenant):
         rejection = Rejection.objects.get()
         assert body["rejection"] == {
-            "rejected_by": approver.pk,  # no email: who may see those is not decided
+            "rejected_by": {"id": approver.pk, "email": approver.email},
             "rejected_at": body["rejection"]["rejected_at"],
             "reason": "Needed for March",
             "content_hash": content_hash(order.pk),
@@ -646,6 +646,32 @@ def test_the_list_says_which_ones_the_reader_created(world: World, order: Propos
         client = World.client_for(world.a.users[role])
         (row,) = client.get(reverse("proposals:proposal-list")).json()["results"]
         assert row["created_by_me"] is expected
+
+
+@pytest.mark.parametrize(
+    ("role", "sees"), [("viewer", False), ("buyer", True), ("approver", True), ("admin", True)]
+)
+def test_who_only_looks_does_not_see_the_emails(
+    world: World, tenant: Tenant, order: Proposal, role: str, sees: bool
+) -> None:
+    buyer, approver = world.a.users["buyer"], world.a.users["approver"]
+    with tenant_context(tenant):
+        approve_now(order, approver)
+        change = {order.lines.get().pk: LineEdit(quantity=Decimal(36))}
+        edit_proposal(order.pk, actor=buyer, lines=change)
+    assert decide("reject", order, approver).status_code == 200
+
+    body = detail(order, world.a.users[role])
+    people = {
+        "created_by": (body["created_by"], buyer),
+        "editor": (body["editors"][0], buyer),
+        "approved_by": (body["approval"]["approved_by"], approver),
+        "voided_by": (body["approval"]["voided_by"], buyer),
+        "rejected_by": (body["rejection"]["rejected_by"], approver),
+    }
+    for name, (shown, user) in people.items():
+        assert shown == {"id": user.pk, "email": user.email if sees else None}, name
+    assert (buyer.email in str(body)) is sees
 
 
 def test_a_rejection_never_changes(world: World, tenant: Tenant, order: Proposal) -> None:

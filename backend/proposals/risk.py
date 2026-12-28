@@ -120,7 +120,8 @@ class _ItemFacts:
 
 
 def with_risk(proposals: Any) -> Any:
-    """Adds high_risk_checks, medium_risk_checks and risk_checked: whether it has every check."""
+    """Adds high_risk_checks, medium_risk_checks, unchecked_risk_checks (they are medium too) and
+    risk_checked: whether it has every check."""
 
     def count(rows: Any) -> Coalesce:
         # A subquery each: a join would multiply the rows of the others.
@@ -135,6 +136,7 @@ def with_risk(proposals: Any) -> Any:
     return proposals.annotate(
         high_risk_checks=count(checks.filter(severity=RiskSeverity.HIGH.value)),
         medium_risk_checks=count(checks.filter(severity=RiskSeverity.MEDIUM.value)),
+        unchecked_risk_checks=count(checks.filter(status=RiskStatus.INSUFFICIENT_DATA.value)),
         risk_checked=ExpressionWrapper(
             Q(Exact(count(checks.filter(kind__in=ORDER_RISK_KINDS)), len(ORDER_RISK_KINDS)))
             & Q(Exact(count(of_lines), count(lines) * len(LINE_RISK_KINDS))),
