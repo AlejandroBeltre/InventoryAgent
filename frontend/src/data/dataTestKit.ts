@@ -37,6 +37,7 @@ export const PURCHASE: Purchase = {
   supplier: 3,
   supplier_name: MILL.name,
   supplier_part: 9,
+  proposal: null,
   ordered_date: "2026-11-20",
   received_date: null,
   quantity: "3.000",

@@ -33,7 +33,7 @@ from proposals.messages import REASON_MESSAGES
 from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun, Reason
 from proposals.positions import StockPosition, read_positions
 from proposals.sourcing import choose_part
-from proposals.views import CAN_CANCEL, CAN_CREATE_PO, CAN_DECIDE
+from proposals.views import CAN_CANCEL, CAN_CREATE_PO, CAN_DECIDE, CAN_PLACE
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -231,6 +231,8 @@ def test_each_supplier_gets_one_draft_order_with_its_lines(world: World, tenant:
         "stock_date": TODAY.isoformat(),
         "on_order": "0.000",
         "oldest_open_order": None,
+        "on_order_approved": "0.000",
+        "open_proposals": [],
         "tier": 1,
         "tier_status": "OK",
         "last_data_date": None,
@@ -508,6 +510,8 @@ def test_every_route_names_its_permission() -> None:
                 needed = [CAN_DECIDE, FreshMfa]
             if route.name == "proposals:proposal-cancel":
                 needed = [CAN_CANCEL, FreshMfa]
+            if route.name == "proposals:proposal-mark-ordered":
+                needed = [CAN_PLACE]
             assert [type(p) for p in view.get_permissions()] == needed
     assert seen == {
         "proposals:proposalrun-list": {"get", "post"},
@@ -517,6 +521,8 @@ def test_every_route_names_its_permission() -> None:
         "proposals:proposal-approve": {"post"},
         "proposals:proposal-reject": {"post"},
         "proposals:proposal-cancel": {"post"},
+        "proposals:proposal-mark-ordered": {"post"},
+        "proposals:proposal-pdf": {"get"},
         "proposals:proposalline-list": {"get"},
         "proposals:itemplan-list": {"get"},
         "proposals:riskcheck-list": {"get"},
