@@ -204,6 +204,7 @@ TRANSLATED_SOURCES = [
     *sorted((BACKEND / "history").glob("*.py")),
     *sorted((BACKEND / "imports").glob("*.py")),
     *sorted((BACKEND / "forecasts").glob("*.py")),
+    *sorted((BACKEND / "proposals").glob("*.py")),
     *sorted((BACKEND / "alerts").glob("*.py")),
     BACKEND / "tenants" / "middleware.py",
 ]

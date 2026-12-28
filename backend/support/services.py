@@ -35,6 +35,7 @@ from django.db.models.fields.reverse_related import ForeignObjectRel
 from django.utils import timezone
 from forecasts.models import Backtest, Forecast
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
+from proposals.models import ItemPlan
 from tenants.context import tenant_context
 from tenants.models import Tenant
 from tenants.soft_delete import SoftDeletableModel
@@ -52,6 +53,7 @@ RECORD_MODELS: dict[str, type[SoftDeletableModel]] = {
         StockoutPeriod,
         Forecast,
         Backtest,
+        ItemPlan,
     )
 }
 MAX_RECORDS = 100

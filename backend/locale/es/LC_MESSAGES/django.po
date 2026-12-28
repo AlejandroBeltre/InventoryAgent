@@ -898,3 +898,72 @@ msgstr "Ejecute de nuevo el cálculo de pronósticos."
 
 msgid "Nothing. This is the highest tier."
 msgstr "Nada. Es el nivel más alto."
+
+msgid "Proposal run %(run)s ended with errors: %(failed)s of %(total)s items have no plan because their forecast or calculation failed."
+msgstr "La generación de propuestas %(run)s terminó con errores: %(failed)s de %(total)s artículos no tienen plan porque falló su pronóstico o su cálculo."
+
+msgid "The stock and the open orders do not cover the demand until the next order arrives."
+msgstr "Las existencias y los pedidos pendientes no cubren la demanda hasta que llegue el próximo pedido."
+
+msgid "The stock and the open orders cover the demand until the next order arrives."
+msgstr "Las existencias y los pedidos pendientes cubren la demanda hasta que llegue el próximo pedido."
+
+msgid "The forecast expects no demand. This is less reliable for items that sell only a few times a year, so check their stock yourself."
+msgstr "El pronóstico no espera demanda. Esto es menos fiable en los artículos que se venden pocas veces al año, así que revise usted sus existencias."
+
+msgid "The forecast is too short for the lead time and the review period. Run the forecast again."
+msgstr "El pronóstico es demasiado corto para el plazo de entrega y el período de revisión. Ejecute de nuevo el cálculo de pronósticos."
+
+msgid "The stock of this item was never counted. Add a stock count."
+msgstr "Las existencias de este artículo nunca se han contado. Agregue un conteo de existencias."
+
+msgid "The stock count is older than the sales history. Add a new stock count."
+msgstr "El conteo de existencias es anterior al historial de ventas. Agregue un nuevo conteo de existencias."
+
+msgid "This item was added or activated after the forecast. Run the forecast again."
+msgstr "Este artículo se añadió o se activó después del pronóstico. Ejecute de nuevo el cálculo de pronósticos."
+
+msgid "No active supplier sells this item. Add a supplier part."
+msgstr "Ningún proveedor activo vende este artículo. Agregue una parte del proveedor."
+
+msgid "The movements since the last stock count take out more than there was. Add a new stock count or correct the movements."
+msgstr "Los movimientos posteriores al último conteo retiran más de lo que había. Agregue un nuevo conteo de existencias o corrija los movimientos."
+
+msgid "The order quantity could not be calculated."
+msgstr "No se pudo calcular la cantidad que se debe pedir."
+
+msgid "Order %(quantity)s %(unit)s (%(packs)s × %(pack_size)s)."
+msgstr "Pedir %(quantity)s %(unit)s (%(packs)s × %(pack_size)s)."
+
+msgid "The forecast expects a demand of %(expected)s from %(demand_from)s to %(demand_to)s: the lead time (days: %(lead_time)s) plus the review period (days: %(review_period)s), in whole weeks."
+msgstr "El pronóstico espera una demanda de %(expected)s del %(demand_from)s al %(demand_to)s: el plazo de entrega (días: %(lead_time)s) más el período de revisión (días: %(review_period)s), en semanas completas."
+
+msgid "To cover it with a service level of %(service_level)s%%, %(reorder_point)s are needed."
+msgstr "Para cubrirla con un nivel de servicio del %(service_level)s%%, se necesitan %(reorder_point)s."
+
+msgid "There are %(on_hand)s in stock (counted on %(count_date)s, plus the movements recorded since) and %(on_order)s on order, so %(shortage)s are missing."
+msgstr "Hay %(on_hand)s en existencias (conteo del %(count_date)s, más los movimientos registrados desde entonces) y %(on_order)s en pedidos pendientes, así que faltan %(shortage)s."
+
+msgid "The quantity is rounded up to whole packs and is at least the minimum order of %(moq)s."
+msgstr "La cantidad se redondea hacia arriba a empaques completos y es al menos el pedido mínimo de %(moq)s."
+
+msgid "The latest sales are not imported (weeks: %(missing_weeks)s), so the demand includes a forecast for those weeks."
+msgstr "Faltan por importar las últimas ventas (semanas: %(missing_weeks)s), así que la demanda incluye un pronóstico para esas semanas."
+
+msgid "Check the stock first: the stock records of this item contradict each other."
+msgstr "Revise primero las existencias: los registros de existencias de este artículo se contradicen."
+
+msgid "Low confidence: this forecast could not be checked against past sales."
+msgstr "Confianza baja: este pronóstico no se pudo comprobar con ventas anteriores."
+
+msgid "There is no completed forecast run. Run the forecast first."
+msgstr "No hay ningún cálculo de pronósticos completado. Ejecute primero el cálculo de pronósticos."
+
+msgid "The latest forecast is from an earlier week. Run the forecast again."
+msgstr "El último pronóstico es de una semana anterior. Ejecute de nuevo el cálculo de pronósticos."
+
+msgid "The latest forecast already has its proposals. Run the forecast again to get new ones."
+msgstr "El último pronóstico ya tiene sus propuestas. Ejecute de nuevo el cálculo de pronósticos para obtener otras."
+
+msgid "An item or a supplier was deactivated in the meantime. Try again."
+msgstr "Mientras tanto se desactivó un artículo o un proveedor. Inténtelo de nuevo."

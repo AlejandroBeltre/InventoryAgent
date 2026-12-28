@@ -14,6 +14,10 @@ MESSAGES: dict[str, Any] = {
     Code.FORECAST_RUN_PARTIAL: _(
         "Forecast run %(run)s ended with errors: %(failed)s of %(total)s items failed."
     ),
+    Code.PROPOSAL_RUN_PARTIAL: _(
+        "Proposal run %(run)s ended with errors: %(failed)s of %(total)s items have no plan "
+        "because their forecast or calculation failed."
+    ),
 }
 
 

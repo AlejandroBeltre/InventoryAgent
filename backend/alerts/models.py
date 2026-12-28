@@ -16,6 +16,8 @@ class Code(models.TextChoices):
     FORECAST_RUN_FAILED = "forecast_run_failed", "forecast_run_failed"
     # params: run, failed, total
     FORECAST_RUN_PARTIAL = "forecast_run_partial", "forecast_run_partial"
+    # params: run, failed, total
+    PROPOSAL_RUN_PARTIAL = "proposal_run_partial", "proposal_run_partial"
 
 
 class Alert(TenantOwnedModel):
