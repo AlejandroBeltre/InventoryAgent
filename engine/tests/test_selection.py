@@ -1,0 +1,152 @@
+"""The choice of the model: by rule at tier 1, by backtest above, always with its reason."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from decimal import Decimal
+
+import pytest
+from test_forecaster_contract import series
+
+from engine.backtest import (
+    Accuracy,
+    BacktestResult,
+    BacktestStatus,
+    ModelBacktest,
+    backtest,
+)
+from engine.forecasting import ForecastRequest, registry
+from engine.selection import (
+    CANDIDATES,
+    INTERMITTENT,
+    INTERMITTENT_MIN_WEEKS,
+    ChoiceReason,
+    ModelChoice,
+    choose_model,
+    default_model,
+)
+from engine.tiers import Tier
+
+HISTORY = series([5, 7, 4, 8] * 15)
+EMPTY = backtest([ForecastRequest(HISTORY, 2)], [])[0]
+
+
+def judged(name: str, pinball: str | None, status: str = "OK") -> ModelBacktest:
+    def accuracy(value: str) -> Accuracy:
+        loss = Decimal(value)
+        return Accuracy(24, loss, loss, loss, loss, None, None)
+
+    return ModelBacktest(
+        name=name,
+        parameters={},
+        library_versions={},
+        covariates=(),
+        status=BacktestStatus(status),
+        accuracy=None if pinball is None else accuracy(pinball),
+        baseline=None if pinball is None else accuracy("2"),
+    )
+
+
+def choose(*models: ModelBacktest, tier: Tier = Tier.CALIBRATED) -> ModelChoice:
+    baseline = judged("naive_baseline", "2")
+    return choose_model(tier, HISTORY, replace(EMPTY, models=(baseline, *models)))
+
+
+@pytest.mark.parametrize("tier", [Tier.CALIBRATED, Tier.SEASONAL])
+def test_the_lowest_loss_wins_and_is_kept_next_to_the_baseline(tier: Tier) -> None:
+    choice = choose(judged("a", "1.5"), judged("b", "1.2"), judged("c", "1.9"), tier=tier)
+    assert choice == ModelChoice("b", ChoiceReason.BEST_BACKTEST, Decimal("1.2"), Decimal(2))
+    assert not choice.low_confidence
+
+
+@pytest.mark.parametrize("loss", ["2", "2.1"])
+def test_a_model_has_to_beat_the_baseline(loss: str) -> None:
+    choice = choose(judged("a", loss))
+    assert choice == ModelChoice(
+        "naive_baseline", ChoiceReason.BASELINE_NOT_BEATEN, Decimal(2), Decimal(2)
+    )
+    assert not choice.low_confidence
+
+
+def test_the_first_of_two_equal_models_wins() -> None:
+    assert choose(judged("a", "1.5"), judged("b", "1.5")).model == "a"
+
+
+def test_a_model_that_missed_some_dates_cannot_win() -> None:
+    models = judged("a", "0.1", "PARTIAL"), judged("b", None, "FAILED"), judged("c", "1.5")
+    assert choose(*models).model == "c"
+
+
+def test_tier_1_gets_its_default_model_with_low_confidence() -> None:
+    choice = choose_model(Tier.BASELINE, HISTORY)
+    assert choice == ModelChoice("naive", ChoiceReason.TIER_DEFAULT)
+    assert choice.low_confidence
+
+
+def test_without_a_possible_backtest_the_default_model_says_so() -> None:
+    request = ForecastRequest(HISTORY, 40)
+    (result,) = backtest([request], [])
+    assert result.status is BacktestStatus.INSUFFICIENT_DATA
+    choice = choose_model(Tier.CALIBRATED, HISTORY, result)
+    assert choice == ModelChoice("auto_ets", ChoiceReason.BACKTEST_NOT_POSSIBLE)
+    assert choice.low_confidence
+
+
+@pytest.mark.parametrize(
+    ("tier", "result"),
+    [
+        (Tier.BASELINE, EMPTY),
+        (Tier.CALIBRATED, None),
+        (Tier.CALIBRATED, replace(EMPTY, data_cutoff=EMPTY.origins[0])),
+    ],
+)
+def test_a_backtest_that_does_not_belong_is_refused(
+    tier: Tier, result: BacktestResult | None
+) -> None:
+    with pytest.raises(ValueError):
+        choose_model(tier, HISTORY, result)
+
+
+@pytest.mark.parametrize(
+    ("reason", "error"),
+    [(ChoiceReason.TIER_DEFAULT, Decimal(1)), (ChoiceReason.BEST_BACKTEST, None)],
+)
+def test_a_choice_has_errors_exactly_when_a_backtest_made_it(
+    reason: ChoiceReason, error: Decimal | None
+) -> None:
+    with pytest.raises(ValueError):
+        ModelChoice("a", reason, error, error)
+
+
+def test_the_candidates_run_and_none_is_seasonal() -> None:
+    assert not {"seasonal_naive", "naive_baseline"} & set(CANDIDATES)
+    models = [registry.create(name) for name in CANDIDATES]
+    (result,) = backtest([ForecastRequest(HISTORY, 2)], models)
+    assert {m.status for m in result.models} == {BacktestStatus.OK}
+    choice = choose_model(Tier.CALIBRATED, HISTORY, result)
+    assert choice.error is not None and choice.baseline_error is not None
+    assert choice.error <= choice.baseline_error
+
+
+@pytest.mark.parametrize(
+    ("demand", "tier", "model"),
+    [
+        ([5] * 20, Tier.BASELINE, "naive"),
+        ([5] * 60, Tier.CALIBRATED, "auto_ets"),
+        ([5] * 110, Tier.SEASONAL, "auto_ets"),
+        ([5, 0] * 10, Tier.BASELINE, "tsb"),
+        ([5, 0] * 30, Tier.CALIBRATED, "tsb"),
+        ([5, 0] * 7, Tier.BASELINE, "naive"),  # too short for tsb
+        ([5] * 15 + [0] * 4, Tier.BASELINE, "naive"),  # 19 weeks, 15 with sales: 1.27
+        ([5] * 15 + [0] * 5, Tier.BASELINE, "tsb"),  # 1.33
+        ([5, None] * 16, Tier.BASELINE, "naive"),  # a stockout is not a week without sales
+    ],
+)
+def test_the_default_model_follows_the_tier_and_the_demand(
+    demand: list[int | None], tier: Tier, model: str
+) -> None:
+    assert default_model(tier, series(demand)) == model
+
+
+def test_the_minimum_of_the_intermittent_model_is_its_own() -> None:
+    assert registry.create(INTERMITTENT).min_observed_weeks == INTERMITTENT_MIN_WEEKS
