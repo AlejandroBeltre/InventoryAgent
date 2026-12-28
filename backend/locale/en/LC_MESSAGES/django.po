@@ -1106,8 +1106,20 @@ msgstr "Only a buyer or an administrator can cancel a purchase order."
 msgid "The supplier, an item or a supplier part of this order is no longer active, so the order cannot be approved. Activate it again or reject the proposal."
 msgstr "The supplier, an item or a supplier part of this order is no longer active, so the order cannot be approved. Activate it again or reject the proposal."
 
-msgid "This order is high risk, so it cannot be approved in the normal way."
-msgstr "This order is high risk, so it cannot be approved in the normal way."
+msgid "This order is high risk. Only an approver with permission for high-risk orders can approve it."
+msgstr "This order is high risk. Only an approver with permission for high-risk orders can approve it."
+
+msgid "This order is high risk. To approve it you must write a justification."
+msgstr "This order is high risk. To approve it you must write a justification."
+
+msgid "This order is high risk. Send a justification, not a reason."
+msgstr "This order is high risk. Send a justification, not a reason."
+
+msgid "This order is not high risk. Send a reason, not a justification."
+msgstr "This order is not high risk. Send a reason, not a justification."
+
+msgid "Send a reason, or a justification when the order is high risk."
+msgstr "Send a reason, or a justification when the order is high risk."
 
 msgid "The proposal changed after you opened it. Look at the current version."
 msgstr "The proposal changed after you opened it. Look at the current version."
@@ -1189,3 +1201,6 @@ msgstr "Contents code"
 
 msgid "Page %(number)s of %(count)s"
 msgstr "Page %(number)s of %(count)s"
+
+msgid "The ordered date must be from the approval of the purchase order on, and not after its cancellation."
+msgstr "The ordered date must be from the approval of the purchase order on, and not after its cancellation."

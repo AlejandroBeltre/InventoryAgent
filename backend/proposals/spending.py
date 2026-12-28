@@ -6,8 +6,10 @@
               without what is recorded as a purchase already
     waiting   = proposals that wait for a decision
 
-A purchase that names its proposal records that one and no other: what counts of the line is the
-quantity that its purchases do not cover, at the approved cost. A purchase that names none is
+A purchase that names its proposal records that one and no other. What counts of the line is the
+larger of the quantity that its purchases do not cover, at the approved cost, and the approved
+amount less theirs. So a cheap purchase frees no budget, and a dear one covers no units that it does
+not have. When the real price was lower, the approved amount counts. A purchase that names none is
 matched by a guess, as in `positions` but by amount and not by line: one of the same item and
 supplier that was ordered from the approval on is taken as the record, the oldest approval first, up
 to the amount of the line. What the purchase does not cover still counts: recording a small one
@@ -114,8 +116,12 @@ def read_spending(since: date) -> list[Spending]:
     left_of: dict[int, Decimal] = {}
     for line in approved:
         if own := named.get((line.proposal_id, line.item_id)):
-            left = line.quantity - sum(quantity for quantity, _purchase in own)
-            left_of[line.pk] = line_amount(max(left, Decimal(0)), line.unit_cost)
+            units = line.quantity - sum(quantity for quantity, _purchase in own)
+            left_of[line.pk] = max(
+                line_amount(max(units, Decimal(0)), line.unit_cost),
+                line.amount - sum(purchase.amount for _quantity, purchase in own),
+                Decimal(0),
+            )
             for _quantity, purchase in own:
                 purchase.day = max(purchase.day, line.proposal.approved_at.date())
         else:

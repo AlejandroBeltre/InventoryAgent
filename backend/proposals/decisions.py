@@ -21,10 +21,13 @@ To approve or reject, it then checks, in this order:
    and each of two orders that wait counts the other (risk.py), so two approvals cannot pass one cap
    together. When the outcome differs, it is stored as a new revision of the proposal and the
    approval is refused, so that the person decides on what is true now;
-7. to approve: the order is not high risk.
+7. to approve a high-risk order: the person has the permission for those, and writes a justification
+   in place of the reason (FR-F4). An order is high risk with any check of severity HIGH (FR-E3), a
+   check that failed included. Rejecting one needs neither.
 
-HIGH RISK (FR-F4): nobody can approve such an order yet, with the elevated permission or without it.
-S5-07 adds that path, with its written justification. Rejecting one is allowed.
+The risk that counts is the one at the moment of the approval. An order whose high risk is gone by
+then takes the normal path, after the person has seen the new outcome. The owner has not confirmed
+that default. The earlier outcome stays stored under its revision.
 
 CANCELLING (S5-14, owner decisions 2026-12-28) is for a proposal that is approved or ordered. A
 buyer or an admin may do it, also the one who created it, with a fresh MFA proof and a reason. The
@@ -153,11 +156,16 @@ def refusal(proposal: Proposal, user_id: int, actions: frozenset[Action]) -> Ref
     return None
 
 
-def approval_refusal(proposal: Proposal, severity: RiskSeverity | None) -> Refusal | None:
-    """Why nobody can approve it as it is now, or None. It can still be rejected."""
+def approval_refusal(
+    proposal: Proposal, severity: RiskSeverity | None, actions: frozenset[Action]
+) -> Refusal | None:
+    """Why a person who may do these actions cannot approve it as it is now, or None. They can still
+    reject it."""
     if _has_inactive_reference(proposal):
         return Refusal.INACTIVE
-    return Refusal.HIGH_RISK if severity is RiskSeverity.HIGH else None
+    if severity is RiskSeverity.HIGH and Action.APPROVE_RISKY_PO not in actions:
+        return Refusal.HIGH_RISK
+    return None
 
 
 def cancel_refusal(proposal: Proposal, actions: frozenset[Action]) -> CancelRefusal | None:
@@ -205,16 +213,18 @@ def approve_proposal(
     *,
     actor: Any,
     check_mfa: Callable[[], None],
-    reason: str,
     seen_hash: str,
     seen_revision: int,
+    reason: str = "",
+    justification: str = "",
 ) -> None:
     """Approve the contents and the risk outcomes that the person saw, or nothing.
 
-    `check_mfa` raises unless the login has a fresh MFA proof. Raises Refused, ProposalChanged,
-    RiskChanged, Busy, Proposal.DoesNotExist, or ValueError for a bad reason.
+    A high-risk order takes a `justification`, any other a `reason`, never both. `check_mfa` raises
+    unless the login has a fresh MFA proof. Raises Refused, ProposalChanged, RiskChanged, Busy,
+    WrongText, Proposal.DoesNotExist, or ValueError for a text that is too long.
     """
-    with _decision():
+    with one_decision():
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
@@ -223,17 +233,14 @@ def approve_proposal(
         risk_changed = proposal.revision != seen_revision or recheck_proposal(proposal, actor)
         if not risk_changed:
             severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
-            if reason_against := approval_refusal(proposal, severity):
+            if reason_against := approval_refusal(proposal, severity, actions):
                 raise Refused(reason_against)
             approve(
                 proposal_id,
                 actor=actor,
-                reason=reason,
                 seen_hash=seen_hash,
-                details={
-                    "revision": proposal.revision,
-                    "risk_severity": severity.value if severity else None,
-                },
+                reason=reason,
+                justification=justification,
             )
     # Only now, so that the new outcomes are committed.
     if risk_changed:
@@ -245,7 +252,7 @@ def reject_proposal(
 ) -> None:
     """Reject the contents that the person saw. Raises as `approve_proposal`, not RiskChanged."""
     reason = _checked_reason(reason)
-    with _decision():
+    with one_decision():
         actions = lock_allowed_actions(actor)
         proposal = _lock_proposal(proposal_id, actor, actions, check_mfa, seen_hash)
         rejection = Rejection.objects.create(
@@ -274,7 +281,7 @@ def cancel_proposal(
 ) -> None:
     """Cancel the approved or ordered proposal that the person saw. Raises as `reject_proposal`."""
     reason = _checked_reason(reason)
-    with _decision():
+    with one_decision():
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
@@ -305,7 +312,7 @@ def mark_ordered(proposal_id: int, *, actor: Any, order_reference: str, seen_has
     order_reference = order_reference.strip()
     if not 0 < len(order_reference) <= REFERENCE_LENGTH:
         raise ValueError(f"an order needs a reference of at most {REFERENCE_LENGTH} characters")
-    with _decision():
+    with one_decision():
         actions = lock_allowed_actions(actor)
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
@@ -337,7 +344,7 @@ def _checked_reason(reason: str) -> str:
 
 
 @contextmanager
-def _decision() -> Iterator[None]:
+def one_decision() -> Iterator[None]:
     """One transaction that does not wait for ever, with the refusals of the states in ours."""
     try:
         with transaction.atomic():

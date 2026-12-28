@@ -13,7 +13,8 @@
 
 Same rules as the catalog: the tenant comes from the caller, reads need Action.VIEW, another
 tenant's id is a 404 like one that does not exist. Generating needs Action.CREATE_PO. Approving and
-rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5). Cancelling needs Action.CANCEL_PO
+rejecting need Action.APPROVE_PO and a fresh MFA proof (FR-F5). Approving a high-risk order needs
+Action.APPROVE_RISKY_PO and a justification as well (FR-F4). Cancelling needs Action.CANCEL_PO
 and that proof too. Marking as ordered needs Action.PLACE_PO. Nothing here contacts a supplier.
 """
 
@@ -42,6 +43,7 @@ from history.filters import choice_param
 from history.services import DefaultLocationMissing
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import ValidationError
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
@@ -49,7 +51,7 @@ from rest_framework.response import Response
 from core.downloads import AnyAcceptNegotiation, file_response
 
 from . import decisions, documents, services
-from .approvals import ProposalChanged
+from .approvals import ProposalChanged, WrongText
 from .contents import content_hash
 from .decisions import CancelRefusal, OrderRefusal, Refusal
 from .models import (
@@ -138,8 +140,19 @@ _DECISION_REFUSALS: dict[str, tuple[int, Any]] = {
     ),
     Refusal.HIGH_RISK: (
         403,
-        _("This order is high risk, so it cannot be approved in the normal way."),
+        _(
+            "This order is high risk. Only an approver with permission for high-risk orders can "
+            "approve it."
+        ),
     ),
+}
+_WRONG_TEXT = {
+    ("justification", True): _(
+        "This order is high risk. To approve it you must write a justification."
+    ),
+    ("justification", False): _("This order is not high risk. Send a reason, not a justification."),
+    ("reason", True): _("This order is not high risk. Send a reason, not a justification."),
+    ("reason", False): _("This order is high risk. Send a justification, not a reason."),
 }
 _APPROVE_ONLY = (Refusal.INACTIVE, Refusal.HIGH_RISK)
 _DECISION_CONFLICTS: dict[type[Exception], tuple[str, Any]] = {
@@ -191,6 +204,8 @@ def _refusals_as_errors(refusals: dict[str, tuple[int, Any]]) -> Iterator[None]:
     except decisions.Refused as exc:
         status_code, message = refusals[exc.reason]
         raise api_error(exc.reason.value, message, status_code=status_code) from None
+    except WrongText as exc:
+        raise ValidationError({exc.field: [_WRONG_TEXT[exc.field, exc.missing]]}) from None
     except tuple(_DECISION_CONFLICTS) as exc:
         code, message = next(
             text for kind, text in _DECISION_CONFLICTS.items() if isinstance(exc, kind)
@@ -311,8 +326,9 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         """Approve exactly what the caller saw. Nothing is sent to the supplier.
 
         With `risk_changed` the current risk checks are stored, and the proposal has a new
-        `revision`: read both again. A high-risk order is refused, and so is
-        one whose supplier, item or supplier part was deactivated."""
+        `revision`: read both again. An order with the `risk_severity` HIGH needs an approver with
+        permission for high-risk orders, and a `justification` in place of the `reason`. An order
+        whose supplier, item or supplier part was deactivated is refused."""
         return self._decide(decisions.approve_proposal, ApproveSerializer)
 
     @extend_schema(
@@ -372,6 +388,7 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
             (200, PDF_TYPE): OpenApiTypes.BINARY,
             **_decision_errors(
                 ApprovalMismatch,
+                decisions.Busy,
                 never=(OrderRefusal.ALREADY_ORDERED,),
                 refusals={k: v for k, v in _ORDER_REFUSALS.items() if k != OrderRefusal.ROLE},
                 mfa=False,

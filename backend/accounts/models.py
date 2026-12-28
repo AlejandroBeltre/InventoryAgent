@@ -269,7 +269,7 @@ class Membership(TenantOwnedModel):
     user = models.ForeignKey(User, on_delete=models.PROTECT, related_name="+")
     role = models.CharField(max_length=20, choices=[(r.value, r.name.title()) for r in Role])
     is_active = models.BooleanField(default=True)
-    # Elevated approver permission (FR-F4): only used by the future approval task.
+    # Elevated approver permission (FR-F4): approving high-risk orders (proposals/decisions.py).
     can_approve_risky = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 

@@ -23,13 +23,22 @@ from forecasts.models import ForecastRun
 from proposals import services, states
 from proposals.approvals import approve
 from proposals.contents import content_hash
-from proposals.models import Approval, Cancellation, DirectWriteForbidden, Proposal, State
+from proposals.models import (
+    Approval,
+    Cancellation,
+    DirectWriteForbidden,
+    Placement,
+    Proposal,
+    State,
+)
 from proposals.positions import StockPosition, read_positions
+from proposals.risk import risk_severity, with_risk
 from proposals.states import TRANSITIONS, IllegalTransition, change_state
 from tenants.context import tenant_context
 from tenants.exceptions import TenantContextMissing
 from tenants.models import Tenant
 
+from engine.risk import RiskSeverity
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
 from tests.test_proposals import (
@@ -83,7 +92,11 @@ def a_proposal(
 
 
 def approve_now(proposal: Proposal, actor: Any) -> Approval:
-    return approve(proposal.pk, actor=actor, seen_hash=content_hash(proposal.pk), **REASON)
+    """With the text that its risk demands. Who may do it is not checked here."""
+    severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal.pk))
+    text = {"justification" if severity is RiskSeverity.HIGH else "reason": REASON["reason"]}
+    seen = content_hash(proposal.pk)
+    return approve(proposal.pk, actor=actor, seen_hash=seen, **text)
 
 
 def record_cancellation(proposal: Proposal, actor: Any) -> Cancellation:
@@ -100,6 +113,18 @@ def record_cancellation(proposal: Proposal, actor: Any) -> Cancellation:
     return cancellation
 
 
+def record_placement(proposal: Proposal, actor: Any) -> Placement:
+    """What the database asks for before an approved proposal is marked as ordered."""
+    placement: Placement = Placement.objects.create(
+        proposal=proposal,
+        order_reference="PO-1",
+        content_hash=content_hash(proposal.pk),
+        placed_by=actor,
+        placed_at=timezone.now(),
+    )
+    return placement
+
+
 def an_approver(tenant: Tenant) -> User:
     user = User.objects.create_user("second@example.com", PASSWORD)
     return member(user, tenant, "approver").user
@@ -111,6 +136,8 @@ def move(world: World, proposal: Proposal, state: State) -> Proposal:
         approve_now(proposal, actor)
     if state is State.CANCELLED and Approval.objects.filter(proposal=proposal).exists():
         record_cancellation(proposal, actor)
+    if state is State.ORDERED:
+        record_placement(proposal, actor)
     if state not in (State.PROPOSED, State.APPROVED):
         change_state(proposal.pk, state, actor=actor, details=REASON)
     proposal.refresh_from_db()
@@ -144,9 +171,12 @@ def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: Sta
             expected: dict[str, Any] = {**REASON, "from": old, "to": new}
             if new is State.APPROVED:
                 approve_now(proposal, user)
+                expected |= {"revision": 1, "risk_severity": "MEDIUM"}
             else:
                 if new is State.CANCELLED and old is not State.PROPOSED:
                     record_cancellation(proposal, user)
+                if new is State.ORDERED:
+                    record_placement(proposal, user)
                 change_state(proposal.pk, new, actor=user, details=REASON)
             if approval := Approval.objects.first():
                 expected["approval"] = approval.pk
@@ -199,6 +229,10 @@ def test_the_database_has_the_same_table(world: World, tenant: Tenant, old: Stat
                         with pytest.raises(IntegrityError, match="only with a record"):
                             raw_state(proposal, new)
                         record_cancellation(proposal, world.a.users["admin"])
+                    if new == "ordered":
+                        with pytest.raises(IntegrityError, match="only with a record"):
+                            raw_state(proposal, new)
+                        record_placement(proposal, world.a.users["admin"])
                     raw_state(proposal, new)
                     transaction.set_rollback(True)
             else:
@@ -290,6 +324,7 @@ def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
         approve_now(proposal, world.a.users["approver"])
         for state in (State.APPROVED, State.ORDERED):
             if state is State.ORDERED:
+                record_placement(proposal, world.a.users["buyer"])
                 change_state(proposal.pk, state, actor=world.a.users["buyer"])
             for details in (None, {}, {"reason": None}, {"reason": "  "}):
                 with pytest.raises(ValueError, match="needs a reason"):
@@ -393,10 +428,11 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
         "proposals/views.py",
     }
     documents = (BACKEND / "proposals/documents.py").read_text(encoding="utf-8")
-    assert "from .decisions import Refused, pdf_refusal\n" in documents
+    assert "from .decisions import Refused, one_decision, pdf_refusal\n" in documents
     assert editing == set()
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
-    assert "from .approvals import ProposalChanged\n" in views and "approvals." not in views
+    assert "from .approvals import ProposalChanged, WrongText\n" in views
+    assert "approvals." not in views
     serializers = (BACKEND / "proposals/serializers.py").read_text(encoding="utf-8")
     (imported,) = re.findall(r"from \.decisions import \(([^)]*)\)", serializers)
     assert set(imported.replace(",", " ").split()) == {

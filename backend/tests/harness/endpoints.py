@@ -1198,7 +1198,10 @@ def _seed_decided(tenant: Tenant) -> Proposal:
         content_hash=seen,
         approved_by=people[1],
         approved_at=now,
-        reason=_secret_reason(proposal),
+        reason="",
+        justification=_secret_reason(proposal),
+        revision=1,
+        risk_severity="HIGH",
         voided_at=now,
         voided_by=people[0],
     )

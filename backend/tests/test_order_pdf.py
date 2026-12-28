@@ -38,6 +38,7 @@ from proposals.models import (
 )
 from proposals.positions import read_positions
 from proposals.spending import read_spending
+from proposals.states import change_state
 from pypdf import PdfReader
 from tenants.context import tenant_context
 from tenants.models import Tenant, TenantQuerySet
@@ -422,6 +423,42 @@ def test_two_people_mark_it_at_the_same_moment(transactional_audit_db: None) -> 
         assert Placement.objects.count() == 1
 
 
+@POSTGRES
+def test_a_first_pdf_does_not_wait_for_ever_and_a_stored_one_not_at_all(
+    transactional_audit_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("proposals.decisions.LOCK_TIMEOUT", 200)
+    tenant = Tenant.objects.create(name="Race", slug="race")
+    buyer, approver = [
+        member(User.objects.create_user(f"{role}@example.com", PASSWORD), tenant, role).user
+        for role in ("buyer", "approver")
+    ]
+    with tenant_context(tenant):
+        forecast_run(buyer)
+        make_item("A")
+        services.generate(buyer)
+        order = Proposal.objects.get()
+        approve_now(order, approver)
+    results: list[tuple[int, str]] = []
+
+    def run() -> None:
+        try:
+            response = get_pdf(order, buyer)
+            busy = response.status_code == 409 and response.json()["code"] == "proposal_busy"
+            results.append((response.status_code, "busy" if busy else ""))
+        finally:
+            connection.close()
+
+    for _attempt in range(2):
+        thread = threading.Thread(target=run)
+        with tenant_context(tenant), transaction.atomic():
+            Proposal.objects.select_for_update(no_key=True).get(pk=order.pk)
+            thread.start()
+            thread.join(20)
+        get_pdf(order, buyer)  # it is stored now
+    assert results == [(409, "busy"), (200, "")]
+
+
 # ---- a deactivation after the approval (a default that the owner has not confirmed) -------------
 
 
@@ -524,17 +561,75 @@ def test_a_purchase_records_the_order_it_names_up_to_its_quantity(
     world: World, order: Proposal
 ) -> None:
     with tenant_context(order.tenant):
-        cost = order.lines.get().unit_cost
         assert position(order) == (24, 24, (order.pk,))
     response = record(world, order, 10, received_date=TODAY.isoformat())
     assert response.status_code == 201, response.content
     assert response.json()["proposal"] == order.pk
     with tenant_context(order.tenant):
         assert position(order) == (14, 14, (order.pk,))
-        assert spent(order) == 14 * cost
+        assert spent(order) == 60 - 20  # at 2.00 where 2.50 was approved
         record(world, order, 20)
         assert position(order) == (20, 0, ())  # the purchase itself, which is not received
         assert spent(order) is None
+
+
+def move_back(table: str, column: str, days: int) -> None:
+    """The database refuses it otherwise."""
+    with connection.cursor() as cursor:
+        cursor.execute("SET LOCAL session_replication_role = replica")
+        cursor.execute(
+            f"UPDATE {table} SET {column} = {column} - make_interval(days => %s)",  # noqa: S608
+            [days],
+        )
+        cursor.execute("SET LOCAL session_replication_role = origin")
+
+
+@pytest.mark.parametrize(
+    ("quantity", "cost", "units", "money"),
+    [
+        (24, "0", 0, 60),  # a free or cheap purchase frees no budget
+        (24, "0.5", 0, 48),
+        (24, "2.5", 0, None),
+        (24, "9", 0, None),
+        (4, "12", 20, 50),  # a dear one covers no units that were not bought
+    ],
+)
+def test_what_a_purchase_leaves_open_of_the_order_it_names(
+    world: World, order: Proposal, quantity: int, cost: str, units: int, money: int | None
+) -> None:
+    changes: dict[str, Any] = {"unit_cost": cost, "received_date": TODAY.isoformat()}
+    assert record(world, order, quantity, **changes).status_code == 201
+    with tenant_context(order.tenant):
+        assert order.lines.get().amount == 60
+        assert position(order)[0] == units
+        assert spent(order) == money
+
+
+@POSTGRES
+def test_a_purchase_from_before_the_approval_or_after_the_cancellation_cannot_name_the_order(
+    world: World, order: Proposal
+) -> None:
+    client = World.client_for(world.a.users["buyer"])
+    early = record(world, order, 24, ordered_date="2020-01-01", received_date="2020-01-02")
+    assert early.status_code == 400
+    assert "proposal_date_mismatch" in early.content.decode()
+    fits = record(world, order, 24).json()
+    url = reverse("history:purchase-detail", args=[fits["id"]])
+    moved = client.patch(url, {"ordered_date": "2020-01-01"}, format="json")
+    assert moved.status_code == 400 and "proposal_date_mismatch" in moved.content.decode()
+    with tenant_context(order.tenant):
+        # An order that is edited and approved again keeps the purchases of the first approval.
+        move_back("proposals_approval", "approved_at", 9)
+        lines = {order.lines.get().pk: LineEdit(quantity=Decimal(30))}
+        edit_proposal(order.pk, actor=world.a.users["buyer"], lines=lines)
+        approve_now(order, world.a.users["approver"])
+        day = (timezone.now() - 10 * DAY).date().isoformat()
+    assert client.patch(url, {"ordered_date": day}, format="json").status_code == 200
+    with tenant_context(order.tenant):
+        cancel(order, world.a.users["buyer"])
+        move_back("proposals_cancellation", "cancelled_at", 5)
+    late = record(world, order, 24)
+    assert late.status_code == 400 and "proposal_date_mismatch" in late.content.decode()
 
 
 def test_a_purchase_settles_no_other_order_than_the_one_it_names(
@@ -542,7 +637,7 @@ def test_a_purchase_settles_no_other_order_than_the_one_it_names(
 ) -> None:
     with tenant_context(order.tenant):
         other = second_order(world, order)
-        record(world, other, 24, received_date=TODAY.isoformat())
+        record(world, other, 24, unit_cost="2.5", received_date=TODAY.isoformat())
         # Without its name the oldest order would be the recorded one.
         assert position(order) == (24, 24, (order.pk,))
         assert spent(order) is not None and spent(other) is None
@@ -573,6 +668,40 @@ def test_the_purchase_of_a_cancelled_order_is_not_on_order_when_it_names_it(
         cancel(order, world.a.users["buyer"])
         assert position(order) == (left, 0, ())
         assert sum(row.amount for row in read_spending(TODAY)) == 48  # the purchase still counts
+
+
+def test_a_cancelled_order_takes_only_its_own_quantity_from_what_is_on_order(
+    world: World, order: Proposal
+) -> None:
+    with tenant_context(order.tenant):
+        cancel(order, world.a.users["buyer"])
+        assert record(world, order, 1000).status_code == 201
+        assert position(order) == (976, 0, ())
+        record(world, order, 5)
+        assert position(order) == (981, 0, ())
+
+
+@POSTGRES
+def test_a_purchase_from_after_the_cancellation_stays_on_order(
+    world: World, order: Proposal
+) -> None:
+    with tenant_context(order.tenant):
+        record(world, order, 24)
+        cancel(order, world.a.users["buyer"])
+        assert position(order) == (0, 0, ())
+        move_back("proposals_cancellation", "cancelled_at", 5)
+        assert position(order) == (24, 0, ())
+
+
+def test_a_replaced_order_keeps_its_purchase_on_order(world: World, order: Proposal) -> None:
+    """An edit makes it wait again and a generation replaces it: nobody cancelled the purchase."""
+    buyer = world.a.users["buyer"]
+    with tenant_context(order.tenant):
+        record(world, order, 24)
+        line = order.lines.get().pk
+        edit_proposal(order.pk, actor=buyer, lines={line: LineEdit(quantity=Decimal(30))})
+        change_state(order.pk, State.CANCELLED, actor=buyer)
+        assert position(order) == (24, 0, ())
 
 
 def test_a_purchase_after_the_cancellation_records_the_next_order(
@@ -638,6 +767,41 @@ def test_the_plan_says_which_orders_hold_back_the_next(
     (shown,) = [row for row in get(world, "itemplan") if row["id"] == plan.pk]
     assert shown["inputs"]["on_order"] == shown["inputs"]["on_order_approved"] == "24.000"
     assert shown["inputs"]["open_proposals"] == [order.pk]
+
+
+def test_the_database_asks_for_the_record_of_an_ordered_proposal(
+    world: World, order: Proposal
+) -> None:
+    buyer = world.a.users["buyer"]
+    with tenant_context(order.tenant):
+        with pytest.raises(IntegrityError, match="only with a record"), transaction.atomic():
+            change_state(order.pk, State.ORDERED, actor=buyer)
+        order.refresh_from_db()
+        assert order.state == "approved"
+
+
+def test_the_longest_texts_can_be_printed() -> None:
+    now = timezone.now()
+    odd = "\u4e2d"  # the font does not have it, so each one is printed as eight characters
+    line = pdf.PrintedLine(
+        odd * 100, odd * 255, "bag", Decimal(12), "box", Decimal(24), Decimal(2), Decimal(48)
+    )
+    content = pdf.render(
+        pdf.PrintedOrder(
+            number=1,
+            buyer=odd * 255,
+            supplier=odd * 255,
+            currency="USD",
+            approved_at=now,
+            content_hash="x" * 64,
+            order_reference=odd * 100,
+            placed_at=now,
+            created_at=now,
+            lines=[line, line],
+        )
+    )
+    text = text_of(content)
+    assert len(PdfReader(io.BytesIO(content)).pages) > 1 and "Total" in text
 
 
 def test_the_functions_check_too(world: World, order: Proposal) -> None:

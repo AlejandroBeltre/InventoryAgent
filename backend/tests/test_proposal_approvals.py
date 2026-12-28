@@ -20,7 +20,7 @@ from django.db.migrations.loader import MigrationLoader
 from django.urls import reverse
 from django.utils import timezone
 from proposals import services
-from proposals.approvals import ProposalChanged, approve
+from proposals.approvals import ProposalChanged, WrongText, approve
 from proposals.contents import canonical_contents, content_hash
 from proposals.edits import InvalidEdit, LineEdit, NotEditable, edit_proposal
 from proposals.models import (
@@ -38,7 +38,7 @@ from tenants.models import Tenant
 
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
-from tests.test_proposal_states import an_approver, approve_now, move, on_order
+from tests.test_proposal_states import an_approver, approve_now, move, on_order, record_placement
 from tests.test_proposals import forecast_run, generate, get, make_item, part, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -108,6 +108,7 @@ def test_only_the_contents_change_the_hash(world: World, tenant: Tenant, order: 
         before = content_hash(order.pk)
         approve_now(order, world.a.users["approver"])
         assert content_hash(order.pk) == before
+        record_placement(order, world.a.users["buyer"])
         change_state(order.pk, State.ORDERED, actor=world.a.users["buyer"])
         assert content_hash(order.pk) == before
 
@@ -128,6 +129,7 @@ def test_a_change_in_the_catalog_does_not_change_an_approved_order(
     assert (line["item_sku"], line["item_name"], line["stock_unit"]) == ("A", "name A", "bag")
     assert (line["pack_size"], line["pack_unit"], line["unit_cost"]) == ("12.000", "box", "2.5000")
     with tenant_context(tenant):
+        record_placement(order, world.a.users["buyer"])
         change_state(order.pk, State.ORDERED, actor=world.a.users["buyer"])
 
 
@@ -176,11 +178,13 @@ def test_contents_that_changed_since_they_were_seen_are_not_approved(
         assert not Approval.objects.exists()
 
 
-@pytest.mark.parametrize("reason", ["", "  ", "x" * 1001])
+@pytest.mark.parametrize(
+    ("reason", "error"), [("", WrongText), ("  ", WrongText), ("x" * 1001, ValueError)]
+)
 def test_an_approval_needs_a_reason(
-    world: World, tenant: Tenant, order: Proposal, reason: str
+    world: World, tenant: Tenant, order: Proposal, reason: str, error: type[Exception]
 ) -> None:
-    with tenant_context(tenant), pytest.raises(ValueError, match="needs a reason"):
+    with tenant_context(tenant), pytest.raises(error, match="reason"):
         approve(
             order.pk,
             actor=world.a.users["approver"],

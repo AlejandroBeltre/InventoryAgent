@@ -25,7 +25,7 @@ from tenants.models import Tenant
 
 from engine.risk import DEFAULT_THRESHOLDS, RiskReason
 from tests.harness.world import World
-from tests.test_proposal_states import approve_now, record_cancellation
+from tests.test_proposal_states import approve_now, record_cancellation, record_placement
 from tests.test_proposals import (
     PRIVATE,
     TODAY,
@@ -225,6 +225,8 @@ def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
             else:
                 if state == "cancelled":
                     record_cancellation(first, world.a.users["approver"])
+                if state == "ordered":
+                    record_placement(first, world.a.users["approver"])
                 change_state(
                     first.pk, State(state), actor=world.a.users["approver"], details={"reason": "x"}
                 )
@@ -258,6 +260,7 @@ def test_an_approved_order_stays_a_fact_until_it_is_ordered(world: World, tenant
         assert orders() == []
         approve_now(first, approver)
         assert orders() == [(first.supplier_id, TODAY, Decimal(24), True)]
+        record_placement(first, approver)
         change_state(first.pk, State.ORDERED, actor=approver)
         assert orders() == []
 

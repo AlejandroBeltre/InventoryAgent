@@ -25,13 +25,12 @@ from typing import Any
 
 from audit.services import record_event
 from django.conf import settings
-from django.db import transaction
 from django.utils import timezone
 from django.utils.translation import get_language
 from tenants.context import get_current_tenant
 
 from .contents import content_hash
-from .decisions import Refused, pdf_refusal
+from .decisions import Refused, one_decision, pdf_refusal
 from .models import Approval, OrderDocument, Placement, Proposal, ProposalLine
 from .pdf import PrintedLine, PrintedOrder, render
 from .states import ApprovalMismatch
@@ -44,19 +43,19 @@ class StorageFailed(Exception):
 
 
 def order_pdf(proposal_id: int, actor: Any) -> bytes:
-    """Raises Refused, ApprovalMismatch, StorageFailed or Proposal.DoesNotExist."""
-    with transaction.atomic():
+    """Raises Refused, ApprovalMismatch, Busy, StorageFailed or Proposal.DoesNotExist."""
+    language = (get_language() or settings.LANGUAGE_CODE).split("-")[0]
+    # A stored one needs no lock: it is the document of the state that was read here.
+    stored = _stored(Proposal.objects.get(pk=proposal_id), language)
+    if stored and (content := _read(stored)):
+        return content
+    with one_decision():
         # The state cannot change meanwhile, and two first requests make one document.
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
-        if reason_against := pdf_refusal(proposal):
-            raise Refused(reason_against)
-        approval: Approval = proposal.approvals.get(voided_at__isnull=True)
-        language = (get_language() or settings.LANGUAGE_CODE).split("-")[0]
-        stored = OrderDocument.objects.filter(
-            approval=approval, state=proposal.state, language=language
-        ).last()
-        if stored and (content := _read(stored)):
+        missing, stored = stored, _stored(proposal, language)
+        if stored and stored != missing and (content := _read(stored)):
             return content
+        approval: Approval = proposal.approvals.get(voided_at__isnull=True)
         if approval.content_hash != content_hash(proposal_id):
             raise ApprovalMismatch(f"proposal {proposal_id} has other contents than its approval")
         now = timezone.now()
@@ -87,6 +86,19 @@ def order_pdf(proposal_id: int, actor: Any) -> bytes:
             },
         )
     return content
+
+
+def _stored(proposal: Proposal, language: str) -> OrderDocument | None:
+    """The latest document of the valid approval and the state. Raises Refused."""
+    if reason_against := pdf_refusal(proposal):
+        raise Refused(reason_against)
+    document: OrderDocument | None = OrderDocument.objects.filter(
+        approval__proposal=proposal,
+        approval__voided_at__isnull=True,
+        state=proposal.state,
+        language=language,
+    ).last()
+    return document
 
 
 def _printed(proposal: Proposal, approval: Approval, now: datetime) -> PrintedOrder:

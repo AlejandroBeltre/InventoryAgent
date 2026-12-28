@@ -881,8 +881,9 @@ export interface paths {
          * @description Approve exactly what the caller saw. Nothing is sent to the supplier.
          *
          *     With `risk_changed` the current risk checks are stored, and the proposal has a new
-         *     `revision`: read both again. A high-risk order is refused, and so is
-         *     one whose supplier, item or supplier part was deactivated.
+         *     `revision`: read both again. An order with the `risk_severity` HIGH needs an approver with
+         *     permission for high-risk orders, and a `justification` in place of the `reason`. An order
+         *     whose supplier, item or supplier part was deactivated is refused.
          */
         post: operations["proposals_approve_create"];
         delete?: never;
@@ -1384,7 +1385,19 @@ export interface components {
             approved_by: components["schemas"]["Person"];
             /** Format: date-time */
             readonly approved_at: string;
-            readonly reason: string;
+            /** @description Empty when there is a justification. */
+            reason: string;
+            /** @description Of the approval of a high-risk order. Empty for any other. */
+            justification: string;
+            /** @description The revision of the risk checks that were approved. */
+            revision: number | null;
+            /**
+             * @description The highest severity then. Null when every check passed. When the revision is null too, it was not recorded.
+             *
+             *     * `MEDIUM` - MEDIUM
+             *     * `HIGH` - HIGH
+             */
+            risk_severity: (components["schemas"]["RiskSeverityEnum"] | components["schemas"]["NullEnum"]) | null;
             readonly content_hash: string;
             /**
              * Format: date-time
@@ -1393,10 +1406,14 @@ export interface components {
             voided_at: string | null;
             voided_by: components["schemas"]["Person"] | null;
         };
+        /** @description One text: `justification` when the `risk_severity` is HIGH, `reason` when it is not. */
         ApproveRequest: {
-            reason: string;
+            /** @description Unless the order is high risk. */
+            reason?: string;
             /** @description content_hash of the proposal that the person saw. */
             content_hash: string;
+            /** @description Of a high-risk order. */
+            justification?: string;
             /** @description revision of the risk checks that the person saw. */
             revision: number;
         };
@@ -3080,7 +3097,7 @@ export interface components {
             readonly approval: components["schemas"]["Approval"] | null;
             /** @description Null unless somebody rejected it. */
             readonly rejection: components["schemas"]["Rejection"] | null;
-            /** @description Why the caller cannot approve it. Null when they can, after a fresh MFA check. The checks run again at that moment. */
+            /** @description Why the caller cannot approve it. Null when they can, after a fresh MFA check. `high_risk` comes from the stored risk checks. They run again at an approval, so it can have another answer. */
             readonly approve_refusal: (components["schemas"]["ProposalRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
             /** @description Why the caller cannot reject it. Null when they can, after a fresh MFA check. */
             readonly reject_refusal: (components["schemas"]["ProposalRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
@@ -3447,7 +3464,11 @@ export interface components {
              */
             split_amount?: string | null;
         };
-        /** @enum {string} */
+        /**
+         * @description * `MEDIUM` - MEDIUM
+         *     * `HIGH` - HIGH
+         * @enum {string}
+         */
         RiskSeverityEnum: "MEDIUM" | "HIGH";
         /**
          * @description * `PASSED` - PASSED
@@ -6221,7 +6242,7 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description proposal_not_approved, proposal_inactive, approval_mismatch. */
+            /** @description proposal_not_approved, proposal_inactive, approval_mismatch, proposal_busy. */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -5,6 +5,9 @@ of the order, never the catalog of today. The same argument gives the same bytes
 
 Text that people typed is escaped, because reportlab reads its own markup in a paragraph. A
 character that the font does not have is printed as its code, [U+4E2D], never left out.
+
+The time grows faster than the number of lines: 500 take about a second, 2,000 about eight. Some
+4,000 are the most that fit in the 30 seconds that a web request has by default.
 """
 
 from __future__ import annotations
@@ -187,6 +190,7 @@ def _lines(order: PrintedOrder) -> Table:
         rows,
         colWidths=[WIDTH * share for share in (0.16, 0.36, 0.18, 0.14, 0.16)],
         repeatRows=1,
+        splitInRow=1,  # a text of the longest length can be higher than a page
     )
     table.setStyle(
         TableStyle(
@@ -240,7 +244,12 @@ def _footer(order: PrintedOrder, title: str) -> list[str]:
 def _text(
     text: str, *, size: float = 9, font: str = REGULAR, color: Any = INK, right: bool = False
 ) -> Paragraph:
-    style = ParagraphStyle(
+    return Paragraph(escape(_printable(text)), _style(size, font, color, right))
+
+
+@cache
+def _style(size: float, font: str, color: Any, right: bool) -> ParagraphStyle:
+    return ParagraphStyle(
         "text",
         fontName=font,
         fontSize=size,
@@ -249,7 +258,6 @@ def _text(
         splitLongWords=1,
         alignment=TA_RIGHT if right else TA_LEFT,
     )
-    return Paragraph(escape(_printable(text)), style)
 
 
 @cache

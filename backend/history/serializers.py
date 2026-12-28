@@ -34,7 +34,7 @@ from django.db import transaction
 from django.utils.translation import gettext_lazy as _
 from forecasts.serializers import ItemForecastSerializer
 from proposals.models import Proposal
-from proposals.positions import can_be_recorded
+from proposals.positions import can_be_recorded, can_be_recorded_on
 from rest_framework import serializers
 from rest_framework.exceptions import ErrorDetail
 
@@ -358,17 +358,27 @@ class PurchaseSerializer(HistorySerializer):
         self._check_proposal(attrs)
 
     def _check_proposal(self, attrs: dict[str, Any]) -> None:
-        """Only when the purchase names another order, item or supplier than before: an old link
-        never stops the change of a received date."""
-        proposal, supplier, item = (
-            self.merged(attrs, "proposal"),
-            self.merged(attrs, "supplier"),
-            self.merged(attrs, "item"),
+        """Only what changed is checked again: an old link never stops the change of a received
+        date."""
+        proposal, supplier, item, ordered = (
+            self.merged(attrs, name) for name in ("proposal", "supplier", "item", "ordered_date")
         )
-        old = self.instance
-        if old is not None and (proposal, supplier, item) == (old.proposal, old.supplier, old.item):
+        if proposal is None:
             return
-        if proposal is not None and not can_be_recorded(proposal, supplier, item):
+        old = self.instance
+        named = old is not None and proposal == old.proposal  # it names this order already
+        same_day = old is not None and ordered == old.ordered_date
+        if not (named and same_day) and not can_be_recorded_on(proposal, ordered):
+            raise _fail(
+                "proposal",
+                _(
+                    "The ordered date must be from the approval of the purchase order on, and not "
+                    "after its cancellation."
+                ),
+                "proposal_date_mismatch",
+            )
+        same_goods = old is not None and (supplier, item) == (old.supplier, old.item)
+        if not (named and same_goods) and not can_be_recorded(proposal, supplier, item):
             raise _fail(
                 "proposal",
                 _(

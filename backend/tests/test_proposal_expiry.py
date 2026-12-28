@@ -25,7 +25,13 @@ from tenants.models import Tenant
 
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
-from tests.test_proposal_states import a_proposal, an_approver, approve_now, raw_state
+from tests.test_proposal_states import (
+    a_proposal,
+    an_approver,
+    approve_now,
+    raw_state,
+    record_placement,
+)
 from tests.test_proposals import forecast_run, generate, get, make_item, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -124,6 +130,7 @@ def test_it_can_be_approved_until_that_moment(
         at(monkeypatch, proposal.expires_at + MINUTE)
         # An approval in time stays, also when the order is placed later.
         assert tasks.expire_proposals() == 0
+        record_placement(proposal, world.a.users["buyer"])
         change_state(proposal.pk, State.ORDERED, actor=world.a.users["buyer"])
 
 

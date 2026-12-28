@@ -8,9 +8,10 @@ A count is the stock at the end of its day, as in `engine.stockouts`. Everything
 `as_of`. The result can be negative when a movement is missing; it is reported as it is.
 
 A purchase can name its proposal (S5-08). It then records that one and no other, up to its quantity,
-and what it does not cover stays on order. When that proposal was cancelled, the purchase is not on
-order either, because nobody waits for it. If it arrives after all, its received date adds the
-stock.
+and what it does not cover stays on order. When a person cancelled that order, nobody waits for its
+purchases, so they are not on order either: those up to the day of the cancellation, the oldest
+first, up to the quantity of the line. More than that stays on order. If one arrives after all, its
+received date adds the stock.
 
 A purchase that names none, such as an imported one, is matched by a guess: the oldest approved line
 of its item and supplier that no purchase names is taken as recorded by the first purchase that was
@@ -29,10 +30,10 @@ from decimal import Decimal
 from typing import Any
 
 from catalog.models import Item, Supplier
-from django.db.models import F, Max, OuterRef, Q, Subquery, Sum
+from django.db.models import F, Max, Min, OuterRef, Q, Subquery, Sum
 from history.models import Purchase, Sale, StockAdjustment, StockRecord
 
-from .models import WITH_APPROVAL, Proposal, ProposalLine, State
+from .models import WITH_APPROVAL, Proposal, ProposalLine
 
 CHUNK = 500
 _ZERO = Decimal(0)
@@ -58,6 +59,7 @@ class CancelledLine:
     proposal_id: int
     item_id: int
     supplier_id: int
+    quantity: Decimal
     amount: Decimal
     approved_at: datetime
     cancelled_at: datetime
@@ -114,12 +116,27 @@ def cancelled_lines(**where: Any) -> list[CancelledLine]:
             line.proposal_id,
             line.item_id,
             line.proposal.supplier_id,
+            line.quantity,
             line.amount,
             line.approved,
             line.cancelled,
         )
         for line in lines.select_related("proposal").order_by("approved", "pk")
     ]
+
+
+def can_be_recorded_on(proposal: Proposal, ordered: date) -> bool:
+    """Whether a purchase of this day can name the proposal: not one from before its first approval,
+    which an edit does not change, nor from after its cancellation."""
+    times = Proposal.objects.filter(pk=proposal.pk).aggregate(
+        approved=Min("approvals__approved_at"), cancelled=Max("cancellations__cancelled_at")
+    )
+    approved, cancelled = times["approved"], times["cancelled"]
+    return (
+        approved is not None
+        and ordered >= approved.date() - TIME_ZONES
+        and (cancelled is None or ordered <= cancelled.date() + TIME_ZONES)
+    )
 
 
 def can_be_recorded(proposal: Proposal, supplier: Supplier, item: Item) -> bool:
@@ -166,8 +183,12 @@ def _open_orders(
         Q(location_id=location_id) | Q(proposal__isnull=False),
         item_id__in=item_ids,
         ordered_date__lte=as_of,
-    ).order_by("ordered_date")
+    ).order_by("ordered_date", "pk")
     named: defaultdict[tuple[int, int], Decimal] = defaultdict(Decimal)
+    # What nobody waits for any more of a cancelled order: its last day and the quantity.
+    dropped = {
+        (line.proposal_id, line.item_id): (line.last_day, line.quantity) for line in cancelled
+    }
     recorded: defaultdict[tuple[int, int], deque[date]] = defaultdict(deque)
     for (
         item,
@@ -177,7 +198,6 @@ def _open_orders(
         received,
         quantity,
         proposal,
-        state,
     ) in purchases.values_list(
         "item_id",
         "supplier_id",
@@ -186,14 +206,17 @@ def _open_orders(
         "received_date",
         "quantity",
         "proposal_id",
-        "proposal__state",
     ):
         if proposal is None:
             recorded[item, supplier].append(ordered)
         else:
             named[proposal, item] += quantity
+            last_day, left = dropped.get((proposal, item), (date.min, _ZERO))
+            if ordered <= last_day:
+                dropped[proposal, item] = last_day, max(left - quantity, _ZERO)
+                quantity = max(quantity - left, _ZERO)
         is_open = received is None or received > as_of
-        if is_open and location == location_id and state != State.CANCELLED:
+        if quantity and is_open and location == location_id:
             yield item, ordered, quantity, None
 
     # By the time of the approval, each with the last day of a purchase that can record it.
