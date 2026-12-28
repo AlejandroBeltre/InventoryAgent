@@ -6,7 +6,6 @@ from datetime import timedelta
 from typing import Any
 
 from accounts.permissions import allowed_actions
-from accounts.roles import Action
 from catalog.serializers import StrictCharField, StrictIntegerField
 from django.db.models import F
 from django.utils.translation import get_language
@@ -153,20 +152,11 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
         return severity.value if severity else None
 
 
-def may_see_emails(request: Any) -> bool:
-    """Whether the caller sees who the people of a proposal are. Those who may only look do not. The
-    only place that decides it."""
-    return bool(allowed_actions(request) - {Action.VIEW})
-
-
-# Needs the request in its context.
+# Every member of the tenant sees who made, edited and decided its proposals, view-only members
+# included (owner decision, 2026-12-28).
 class PersonSerializer(serializers.Serializer[Any]):
     id = serializers.IntegerField()
-    email = serializers.SerializerMethodField(help_text="Null for a caller who may only view.")
-
-    @extend_schema_field(serializers.EmailField(allow_null=True))
-    def get_email(self, person: Any) -> str | None:
-        return person.email if may_see_emails(self.context["request"]) else None
+    email = serializers.EmailField()
 
 
 class ApprovalSerializer(serializers.ModelSerializer[Approval]):
