@@ -5,12 +5,12 @@ import type { Role } from "../api/types";
 // Stock for every role; Import only for admin and buyer (EDIT_DATA). Later sections are omitted
 // (open question Q2). The UI only hides what a role can never do; the server enforces.
 
-export type NavId = "items" | "suppliers" | "sales" | "supplier_parts" | "purchases" | "stock" | "import" | "team";
+export type NavId = "items" | "suppliers" | "sales" | "supplier_parts" | "purchases" | "stock" | "import" | "team" | "proposals";
 
 export interface NavItem {
   id: NavId;
   path: string;
-  labelKey: "nav.items" | "nav.suppliers" | "nav.sales" | "nav.supplier_parts" | "nav.purchases" | "nav.stock" | "nav.import" | "nav.team";
+  labelKey: "nav.items" | "nav.suppliers" | "nav.sales" | "nav.supplier_parts" | "nav.purchases" | "nav.stock" | "nav.import" | "nav.team" | "nav.proposals";
   icon: IconName;
   /** Needs the EDIT_DATA action (admin, buyer). */
   needsEdit: boolean;
@@ -25,6 +25,9 @@ export const NAV_ITEMS: readonly NavItem[] = [
   { id: "stock", path: "/stock", labelKey: "nav.stock", icon: "warehouse", needsEdit: false },
   { id: "import", path: "/import", labelKey: "nav.import", icon: "upload_file", needsEdit: true },
 ];
+
+/** The Orders group (flows.md "S5-09 Proposals"): every role reads them. */
+export const PROPOSALS_NAV: NavItem = { id: "proposals", path: "/proposals", labelKey: "nav.proposals", icon: "fact_check", needsEdit: false };
 
 /** The Administration group (flows.md "Team verification"): administrators only. */
 export const TEAM_NAV: NavItem = { id: "team", path: "/team", labelKey: "nav.team", icon: "admin_panel_settings", needsEdit: false };
@@ -42,6 +45,11 @@ export function canEditData(role: Role | null): boolean {
 /** MANAGE_USERS on the server. */
 export function canManageUsers(role: Role | null): boolean {
   return role === "admin";
+}
+
+/** APPROVE_PO on the server, which also asks who created and edited the proposal. */
+export function canApprove(role: Role | null): boolean {
+  return role === "approver";
 }
 
 /** Fails closed: an unknown or missing role sees nothing. */

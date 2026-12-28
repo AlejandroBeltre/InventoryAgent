@@ -54,6 +54,7 @@ from . import decisions, documents, services
 from .approvals import ProposalChanged, WrongText
 from .contents import content_hash
 from .decisions import CancelRefusal, OrderRefusal, Refusal
+from .filters import parse_ordered, parse_waiting
 from .models import (
     RISK_KINDS,
     RISK_SEVERITIES,
@@ -283,12 +284,14 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         "total": "total",
         "created_at": "created_at",
         "expires_at": "expires_at",
+        "state_changed_at": "state_changed_at",
     }
     default_ordering = ["-id"]
     query_filters = {
         "run": QueryFilter("run_id", parse_id_param),
         "supplier": QueryFilter("supplier_id", parse_id_param),
         "state": QueryFilter("state", choice_param(tuple(State.values))),
+        "waiting": QueryFilter("state__in", parse_waiting),
     }
 
     def get_queryset(self) -> Any:
@@ -480,6 +483,7 @@ class ItemPlanViewSet(ListMixin):
         "item": QueryFilter("item_id", parse_id_param),
         "source": QueryFilter("source", choice_param(tuple(Source.values))),
         "status": QueryFilter("status", choice_param(tuple(STATUSES))),
+        "ordered": QueryFilter("status__in", parse_ordered),
         "reason": QueryFilter("reason", choice_param(tuple(Reason.values))),
     }
 

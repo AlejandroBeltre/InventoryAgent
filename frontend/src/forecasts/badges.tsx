@@ -6,14 +6,14 @@ import { Icon, type IconName } from "../components/Icon";
 import { formatDate } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
 
-type Kind = "danger" | "warning" | "info" | "success" | "neutral";
+export type BadgeKind = "danger" | "warning" | "info" | "success" | "neutral";
 
-const ICONS: Record<Kind, IconName> = { danger: "error", warning: "warning", info: "info", success: "check_circle", neutral: "circle" };
+const ICONS: Record<BadgeKind, IconName> = { danger: "error", warning: "warning", info: "info", success: "check_circle", neutral: "circle" };
 
 /** What the badges need: of a list row, or of the forecast itself. */
 export type Outcome = Pick<ItemForecast, "status" | "tier" | "tier_reasons" | "low_confidence" | "demoted_from" | "last_data_date">;
 
-function Badge({ kind, text, help }: { kind: Kind; text: string; help?: string }): React.JSX.Element {
+export function Badge({ kind, text, help }: { kind: BadgeKind; text: string; help?: string }): React.JSX.Element {
   return (
     <span className={`badge badge-${kind}`} title={help}>
       <Icon name={ICONS[kind]} />

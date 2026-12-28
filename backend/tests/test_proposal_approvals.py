@@ -597,7 +597,7 @@ def test_the_proposal_shows_what_a_decision_needs(
     world: World, tenant: Tenant, order: Proposal
 ) -> None:
     buyer, admin, approver = (world.a.users[r] for r in ("buyer", "admin", "approver"))
-    body = detail(world, order)
+    body = detail(world, order, "buyer")
     with tenant_context(tenant):
         assert body["content_hash"] == content_hash(order.pk)
     assert body["created_by"] == {"id": buyer.pk, "email": buyer.email}
@@ -606,7 +606,7 @@ def test_the_proposal_shows_what_a_decision_needs(
 
     with tenant_context(tenant):
         approve_now(order, approver)
-    approval = detail(world, order)["approval"]
+    approval = detail(world, order, "buyer")["approval"]
     assert approval["approved_by"] == {"id": approver.pk, "email": approver.email}
     assert (approval["reason"], approval["voided_at"], approval["voided_by"]) == (
         "no longer needed",
@@ -617,7 +617,7 @@ def test_the_proposal_shows_what_a_decision_needs(
         remove_line(order, admin)
         kept = line_of(order, "B")
         edit_proposal(order.pk, actor=admin, lines={kept.pk: LineEdit(quantity=Decimal(10))})
-    body = detail(world, order)
+    body = detail(world, order, "buyer")
     assert body["editors"] == [{"id": admin.pk, "email": admin.email}]
     assert (body["state"], body["revision"], body["line_count"], body["total"]) == (
         "proposed",

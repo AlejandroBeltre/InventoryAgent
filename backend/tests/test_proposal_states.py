@@ -48,6 +48,7 @@ from tests.test_proposals import (
     count,
     forecast_run,
     generate,
+    get,
     make_item,
     tenant,
 )
@@ -97,6 +98,18 @@ def approve_now(proposal: Proposal, actor: Any) -> Approval:
     text = {"justification" if severity is RiskSeverity.HIGH else "reason": REASON["reason"]}
     seen = content_hash(proposal.pk)
     return approve(proposal.pk, actor=actor, seen_hash=seen, **text)
+
+
+@pytest.mark.parametrize("state", list(State))
+def test_the_list_splits_into_those_that_wait_and_the_others(
+    world: World, tenant: Tenant, state: State
+) -> None:
+    with tenant_context(tenant):
+        proposal = a_proposal(world, state)
+    waits = state is State.PROPOSED
+    for asked in (True, False):
+        rows = get(world, "proposal", waiting=str(asked).lower(), ordering="-state_changed_at")
+        assert [row["id"] for row in rows] == ([proposal.pk] if asked is waits else [])
 
 
 def record_cancellation(proposal: Proposal, actor: Any) -> Cancellation:

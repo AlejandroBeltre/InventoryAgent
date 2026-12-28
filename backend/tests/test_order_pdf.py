@@ -310,7 +310,7 @@ def test_a_buyer_marks_it_as_ordered_with_the_reference(
     assert body["mark_ordered_refusal"] == "proposal_already_ordered"
     assert body["placement"] == {
         "order_reference": REFERENCE,
-        "placed_by": user.pk,
+        "placed_by": {"id": user.pk, "email": user.email},
         "placed_at": body["placement"]["placed_at"],
     }
     assert (body["approval"]["voided_at"], body["content_hash"]) == (None, shown["content_hash"])

@@ -2847,13 +2847,15 @@ export interface components {
         PdfRefusalEnum: "proposal_not_approved" | "proposal_inactive";
         Person: {
             id: number;
-            /** Format: email */
-            email: string;
+            /**
+             * Format: email
+             * @description Null for a caller who may only view.
+             */
+            readonly email: string | null;
         };
         Placement: {
             readonly order_reference: string;
-            /** @description Id of the person. */
-            placed_by: number;
+            placed_by: components["schemas"]["Person"];
             /**
              * Format: date-time
              * @description When it was marked as ordered.
@@ -3026,6 +3028,8 @@ export interface components {
             high_risk_checks: number;
             /** @description With the severity MEDIUM. */
             medium_risk_checks: number;
+            /** @description Those that could not be done because data is missing. They are MEDIUM, so medium_risk_checks counts them too. */
+            unchecked_risk_checks: number;
             /**
              * Format: date-time
              * @description From this moment nobody can approve it, also while its state is still proposed.
@@ -3071,6 +3075,8 @@ export interface components {
             high_risk_checks: number;
             /** @description With the severity MEDIUM. */
             medium_risk_checks: number;
+            /** @description Those that could not be done because data is missing. They are MEDIUM, so medium_risk_checks counts them too. */
+            unchecked_risk_checks: number;
             /**
              * Format: date-time
              * @description From this moment nobody can approve it, also while its state is still proposed.
@@ -3232,8 +3238,7 @@ export interface components {
             content_hash: string;
         };
         Rejection: {
-            /** @description Id of the person. */
-            rejected_by: number;
+            rejected_by: components["schemas"]["Person"];
             /** Format: date-time */
             readonly rejected_at: string;
             readonly reason: string;
@@ -5364,6 +5369,7 @@ export interface operations {
         parameters: {
             query?: {
                 item?: number;
+                ordered?: boolean;
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
                 ordering?: ("id" | "item_sku" | "reason" | "status" | "-id" | "-item_sku" | "-reason" | "-status")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */
@@ -6015,7 +6021,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
-                ordering?: ("created_at" | "expires_at" | "id" | "supplier_name" | "total" | "-created_at" | "-expires_at" | "-id" | "-supplier_name" | "-total")[];
+                ordering?: ("created_at" | "expires_at" | "id" | "state_changed_at" | "supplier_name" | "total" | "-created_at" | "-expires_at" | "-id" | "-state_changed_at" | "-supplier_name" | "-total")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
@@ -6025,6 +6031,7 @@ export interface operations {
                 search?: string;
                 state?: "proposed" | "approved" | "rejected" | "expired" | "cancelled" | "ordered";
                 supplier?: number;
+                waiting?: boolean;
             };
             header?: never;
             path?: never;
