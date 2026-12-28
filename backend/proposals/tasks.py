@@ -8,13 +8,9 @@ from celery import shared_task
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
-from . import expiry
+from .expiry import ExpiryFailed, expire_overdue
 
 logger = logging.getLogger(__name__)
-
-
-class ExpiryFailed(RuntimeError):
-    """The proposals of some tenants could not be expired. The log names them."""
 
 
 @shared_task(name="proposals.expire")
@@ -25,7 +21,7 @@ def expire_proposals() -> int:
     for tenant in Tenant.objects.order_by("pk"):
         try:
             with tenant_context(tenant):
-                expired += expiry.expire_overdue()
+                expired += expire_overdue()
         except Exception as exc:  # the other tenants still get theirs
             failed += 1
             logger.error("proposal expiry of tenant %s failed: %s", tenant.pk, type(exc).__name__)

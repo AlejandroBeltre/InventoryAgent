@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 from accounts.models import User
 from audit.models import AuditEvent
+from catalog.models import Supplier
 from django.db import IntegrityError, connection, transaction
 from django.db.migrations.loader import MigrationLoader
 from django.utils import timezone
@@ -128,9 +129,12 @@ def test_it_can_be_approved_until_that_moment(
 
 
 def test_the_database_refuses_a_late_approval_too(world: World, tenant: Tenant) -> None:
-    """Raw SQL, which passes by every check in Python."""
+    """Raw SQL, which passes by every check in Python. The time passes during the transaction, so
+    its start is not the time to compare with."""
     with tenant_context(tenant):
-        proposal = a_proposal(world, overdue=True)
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(services, "expires_at_of_new", lambda now: now)
+            proposal = a_proposal(world)
         with pytest.raises(IntegrityError, match="expired proposal cannot be approved"):
             raw_state(proposal, "approved")
         raw_state(proposal, "rejected")
@@ -252,13 +256,40 @@ def test_the_job_goes_on_after_a_tenant_that_fails(
         return real(entered)
 
     monkeypatch.setattr("proposals.tasks.tenant_context", context)
-    with pytest.raises(tasks.ExpiryFailed, match="1 tenants"):
+    with pytest.raises(expiry.ExpiryFailed, match="1 tenants"):
         tasks.expire_proposals()
     assert f"tenant {broken.pk} failed: RuntimeError" in caplog.text
     assert "Client" not in caplog.text
     with tenant_context(tenant):
         proposal.refresh_from_db()
         assert proposal.state == "expired"
+
+
+def test_the_job_goes_on_after_a_proposal_that_fails(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    with tenant_context(tenant):
+        broken = a_proposal(world, overdue=True)
+        good = Proposal.objects.create(
+            run=broken.run,
+            supplier=Supplier.objects.create(name="Second"),
+            expires_at=broken.expires_at,
+            created_by=broken.created_by,
+        )
+
+    def fail_once(proposal_id: int, *args: Any, **kwargs: Any) -> Any:
+        if proposal_id == broken.pk:
+            raise RuntimeError("Client's name")
+        return change_state(proposal_id, *args, **kwargs)
+
+    monkeypatch.setattr("proposals.expiry.change_state", fail_once)
+    with pytest.raises(expiry.ExpiryFailed):
+        tasks.expire_proposals()
+    assert f"expiry of proposal {broken.pk} failed: RuntimeError" in caplog.text
+    assert "Client" not in caplog.text
+    with tenant_context(tenant):
+        good.refresh_from_db()
+        assert good.state == "expired"
 
 
 def test_the_job_reaches_every_tenant(world: World, tenant: Tenant) -> None:
