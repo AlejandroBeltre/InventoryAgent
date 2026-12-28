@@ -413,13 +413,31 @@ describe("result", () => {
     expect(screen.queryByText(/Error code: bad_gateway/)).toBeNull();
   });
 
-  test("a job without a sign of life says so and is not asked about forever", async () => {
-    const { count } = api({ "GET /api/imports/12/": always({ ...READY, status: "running", can_commit: false, is_stalled: true }) });
+  test("a stalled job says so, is asked about less often, and shows its end without a click (S2-41)", async () => {
+    const stalled = always({ ...READY, status: "running", can_commit: false, is_stalled: true });
+    const { count } = api({ "GET /api/imports/12/": [stalled, stalled, always(failed("stalled"))] });
     await open("/import?job=12");
     expect(await screen.findByText(copy("en", "import.stalled"))).toBeInTheDocument();
     const asked = count("GET /api/imports/12/");
-    await tick(30_000);
+    await tick(10_000);
     expect(count("GET /api/imports/12/")).toBe(asked);
+    await tick(25_000);
+    expect(await screen.findByText(copy("en", "import.result_failed"))).toBeInTheDocument();
+    expect(screen.queryByText(copy("en", "import.stalled"))).toBeNull();
+    const last = count("GET /api/imports/12/");
+    await tick(60_000);
+    expect(count("GET /api/imports/12/")).toBe(last); // it ended: nothing left to ask
+  });
+
+  test("a stalled job that recovers is followed to its end (S2-41)", async () => {
+    const running = { ...READY, status: "running" as const, can_commit: false };
+    api({ "GET /api/imports/12/": [always({ ...running, is_stalled: true }), always(running), always(PARTIAL)] });
+    await open("/import?job=12");
+    expect(await screen.findByText(copy("en", "import.stalled"))).toBeInTheDocument();
+    await tick(15_000);
+    await tick(1000);
+    expect(await screen.findByText(copy("en", "import.result_partial"), { selector: "h3" })).toBeInTheDocument();
+    expect(screen.queryByText(copy("en", "import.stalled"))).toBeNull();
   });
 
   test.each(["/import?job=99", "/import?job=abc"])("%s is not found", async (route) => {
@@ -442,6 +460,14 @@ describe("recent imports", () => {
     }
     await u.click(table.getByRole("link", { name: "View: b.csv" }));
     expect(await screen.findByRole("heading", { level: 2, name: /^Review before importing/ })).toHaveFocus();
+  });
+
+  test("a stalled one in the list is followed too (S2-41)", async () => {
+    api({ "GET /api/imports/": [() => page([{ ...READY, status: "running", is_stalled: true }]), () => page([failed("stalled")])] });
+    await open();
+    expect(await screen.findByText("Running")).toBeInTheDocument();
+    await tick(15_000);
+    expect(await screen.findByText(copy("en", "import.status.failed"))).toBeInTheDocument();
   });
 
   test("while one runs the list follows it", async () => {
