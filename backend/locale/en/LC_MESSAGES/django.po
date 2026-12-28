@@ -967,3 +967,6 @@ msgstr "The latest forecast already has its proposals. Run the forecast again to
 
 msgid "An item or a supplier was deactivated in the meantime. Try again."
 msgstr "An item or a supplier was deactivated in the meantime. Try again."
+
+msgid "The stock and the open orders are below the minimum set for this item."
+msgstr "The stock and the open orders are below the minimum set for this item."

@@ -38,6 +38,7 @@ CENT = Decimal("0.01")
 
 class Source(models.TextChoices):
     FORECAST = "forecast", "forecast"
+    MANUAL_RULE = "manual_rule", "manual_rule"  # a minimum and maximum set by a person (S4-08)
 
 
 class Reason(models.TextChoices):
@@ -55,10 +56,9 @@ class Reason(models.TextChoices):
     NO_SUPPLIER = "NO_SUPPLIER", "NO_SUPPLIER"  # no active part of an active supplier
     # More was taken out since the last count than it had.
     NEGATIVE_STOCK = "NEGATIVE_STOCK", "NEGATIVE_STOCK"
-    CALCULATION_FAILED = (
-        "CALCULATION_FAILED",
-        "CALCULATION_FAILED",
-    )  # an unexpected error; the log has it
+    BELOW_MINIMUM = "BELOW_MINIMUM", "BELOW_MINIMUM"  # of the manual rule
+    # An unexpected error; the log has it.
+    CALCULATION_FAILED = "CALCULATION_FAILED", "CALCULATION_FAILED"
 
 
 STATUSES = [status.value for status in PolicyStatus]

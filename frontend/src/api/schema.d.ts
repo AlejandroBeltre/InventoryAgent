@@ -1559,6 +1559,7 @@ export interface components {
              * @description The rule that made the plan.
              *
              *     * `forecast` - forecast
+             *     * `manual_rule` - manual_rule
              */
             source: components["schemas"]["PlanSourceEnum"];
             status: components["schemas"]["ItemPlanStatusEnum"];
@@ -2309,15 +2310,17 @@ export interface components {
          *     * `NOT_IN_RUN` - NOT_IN_RUN
          *     * `NO_SUPPLIER` - NO_SUPPLIER
          *     * `NEGATIVE_STOCK` - NEGATIVE_STOCK
+         *     * `BELOW_MINIMUM` - BELOW_MINIMUM
          *     * `CALCULATION_FAILED` - CALCULATION_FAILED
          * @enum {string}
          */
-        PlanReasonEnum: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "CALCULATION_FAILED";
+        PlanReasonEnum: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
         /**
          * @description * `forecast` - forecast
+         *     * `manual_rule` - manual_rule
          * @enum {string}
          */
-        PlanSourceEnum: "forecast";
+        PlanSourceEnum: "forecast" | "manual_rule";
         /** @description Null: not set here, so inherited. `effective` has the values that apply. */
         PolicySettings: {
             readonly id: number;
@@ -4350,11 +4353,11 @@ export interface operations {
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
-                reason?: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "CALCULATION_FAILED";
+                reason?: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
                 run?: number;
                 /** @description Search terms (at most 5) over: item__sku, item__name */
                 search?: string;
-                source?: "forecast";
+                source?: "forecast" | "manual_rule";
                 status?: "ORDER" | "NO_ORDER" | "INSUFFICIENT_DATA" | "FAILED";
             };
             header?: never;

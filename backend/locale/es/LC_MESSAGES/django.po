@@ -967,3 +967,6 @@ msgstr "El último pronóstico ya tiene sus propuestas. Ejecute de nuevo el cál
 
 msgid "An item or a supplier was deactivated in the meantime. Try again."
 msgstr "Mientras tanto se desactivó un artículo o un proveedor. Inténtelo de nuevo."
+
+msgid "The stock and the open orders are below the minimum set for this item."
+msgstr "Las existencias y los pedidos pendientes están por debajo del mínimo fijado para este artículo."

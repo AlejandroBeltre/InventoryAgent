@@ -1752,6 +1752,7 @@ paths:
           - NOT_IN_RUN
           - NO_SUPPLIER
           - NEGATIVE_STOCK
+          - BELOW_MINIMUM
           - CALCULATION_FAILED
       - in: query
         name: run
@@ -1771,6 +1772,7 @@ paths:
           type: string
           enum:
           - forecast
+          - manual_rule
       - in: query
         name: status
         schema:
@@ -5387,6 +5389,7 @@ components:
             The rule that made the plan.
 
             * `forecast` - forecast
+            * `manual_rule` - manual_rule
         status:
           $ref: '#/components/schemas/ItemPlanStatusEnum'
         reason:
@@ -6803,6 +6806,7 @@ components:
       - NOT_IN_RUN
       - NO_SUPPLIER
       - NEGATIVE_STOCK
+      - BELOW_MINIMUM
       - CALCULATION_FAILED
       type: string
       description: |-
@@ -6817,12 +6821,16 @@ components:
         * `NOT_IN_RUN` - NOT_IN_RUN
         * `NO_SUPPLIER` - NO_SUPPLIER
         * `NEGATIVE_STOCK` - NEGATIVE_STOCK
+        * `BELOW_MINIMUM` - BELOW_MINIMUM
         * `CALCULATION_FAILED` - CALCULATION_FAILED
     PlanSourceEnum:
       enum:
       - forecast
+      - manual_rule
       type: string
-      description: '* `forecast` - forecast'
+      description: |-
+        * `forecast` - forecast
+        * `manual_rule` - manual_rule
     PolicySettings:
       type: object
       description: 'Null: not set here, so inherited. `effective` has the values that

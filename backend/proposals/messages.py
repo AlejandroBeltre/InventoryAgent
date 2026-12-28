@@ -36,5 +36,8 @@ REASON_MESSAGES: dict[str, Any] = {
         "The movements since the last stock count take out more than there was. Add a new stock "
         "count or correct the movements."
     ),
+    Reason.BELOW_MINIMUM: _(
+        "The stock and the open orders are below the minimum set for this item."
+    ),
     Reason.CALCULATION_FAILED: _("The order quantity could not be calculated."),
 }

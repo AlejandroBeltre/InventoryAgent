@@ -161,7 +161,10 @@ class Migration(migrations.Migration):
                 ),
                 (
                     "source",
-                    models.CharField(choices=[("forecast", "forecast")], max_length=20),
+                    models.CharField(
+                        choices=[("forecast", "forecast"), ("manual_rule", "manual_rule")],
+                        max_length=20,
+                    ),
                 ),
                 (
                     "status",
@@ -190,6 +193,7 @@ class Migration(migrations.Migration):
                             ("NOT_IN_RUN", "NOT_IN_RUN"),
                             ("NO_SUPPLIER", "NO_SUPPLIER"),
                             ("NEGATIVE_STOCK", "NEGATIVE_STOCK"),
+                            ("BELOW_MINIMUM", "BELOW_MINIMUM"),
                             ("CALCULATION_FAILED", "CALCULATION_FAILED"),
                         ],
                         max_length=40,
@@ -411,7 +415,7 @@ class Migration(migrations.Migration):
         migrations.AddConstraint(
             model_name="itemplan",
             constraint=models.CheckConstraint(
-                condition=models.Q(("source__in", ["forecast"])),
+                condition=models.Q(("source__in", ["forecast", "manual_rule"])),
                 name="itemplan_source_valid",
             ),
         ),
@@ -433,6 +437,7 @@ class Migration(migrations.Migration):
                             "NOT_IN_RUN",
                             "NO_SUPPLIER",
                             "NEGATIVE_STOCK",
+                            "BELOW_MINIMUM",
                             "CALCULATION_FAILED",
                         ],
                     )
