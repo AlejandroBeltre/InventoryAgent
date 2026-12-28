@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import csv
 import io
 
 from catalog.units import UNITS
@@ -11,19 +10,18 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font
 from openpyxl.utils import get_column_letter
 
+from core.downloads import csv_file
+
 from .entities import COLUMNS, Column, instruction_sheet_title
 from .models import Entity
 
-BOM = "\ufeff"  # Excel reads a CSV as UTF-8 only with it
 FORMATTED_ROWS = 1000  # rows whose cells are prepared as text
 BOLD = Font(bold=True)
 WRAP = Alignment(wrap_text=True, vertical="top")
 
 
 def csv_template(entity: Entity) -> bytes:
-    out = io.StringIO()
-    csv.writer(out).writerow([column.label() for column in COLUMNS[entity]])
-    return (BOM + out.getvalue()).encode("utf-8")
+    return csv_file([[column.label() for column in COLUMNS[entity]]])
 
 
 def _allowed(column: Column) -> str:

@@ -151,7 +151,10 @@ SPECTACULAR_SETTINGS = {
         "drf_spectacular.hooks.postprocess_schema_enums",
         "core.openapi.postprocess_error_responses",
     ],
-    "ENUM_NAME_OVERRIDES": {"ImportStatusEnum": "imports.models.Status"},
+    "ENUM_NAME_OVERRIDES": {
+        "ImportStatusEnum": "imports.models.Status",
+        "TierNeedCodeEnum": "engine.tiers.NeedCode",
+    },
 }
 # Who may fetch GET /api/schema/ (see core/schema_view.py). Off unless DJANGO_DEBUG is on; even
 # when on, the caller must be an authenticated member of a tenant. Parsed strictly, like every

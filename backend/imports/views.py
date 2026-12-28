@@ -33,11 +33,12 @@ from history.filters import choice_param
 from kombu.exceptions import OperationalError
 from rest_framework import serializers, status
 from rest_framework.decorators import action
-from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.response import Response
 from tenants.api import TenantAPIView
+
+from core.downloads import CSV_TYPE, AnyAcceptNegotiation, file_response
 
 from . import services, tasks, templates
 from .entities import COLUMNS
@@ -53,7 +54,6 @@ from .serializers import (
 
 FILE_NAME_HEADER = "X-File-Name"
 FILE_NAME_MAX = 255
-CSV_TYPE = "text/csv"
 XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ZIP_MAGIC = b"PK\x03\x04"
 
@@ -73,26 +73,6 @@ REFUSALS = {
 def error(description: str) -> OpenApiResponse:
     """A response with the project's Error body (see core.openapi.ERROR_SCHEMA)."""
     return OpenApiResponse({"$ref": "#/components/schemas/Error"}, description)
-
-
-class AnyAcceptNegotiation(BaseContentNegotiation):
-    """A download answers with its file, and its errors with JSON, whatever Accept asks for."""
-
-    def select_parser(self, request: Request, parsers: Any) -> Any:
-        return parsers[0] if parsers else None
-
-    def select_renderer(
-        self, request: Request, renderers: Any, format_suffix: str | None = None
-    ) -> Any:
-        return renderers[0], renderers[0].media_type
-
-
-def _file_response(content: bytes, content_type: str, name: str) -> HttpResponse:
-    response = HttpResponse(content, content_type=content_type)
-    response["Content-Disposition"] = f'attachment; filename="{name}"'
-    response["X-Content-Type-Options"] = "nosniff"
-    response["Cache-Control"] = "no-store"
-    return response
 
 
 def _query_choice(request: Request, param: str, allowed: tuple[str, ...], default: str = "") -> str:
@@ -317,7 +297,7 @@ class ImportViewSet(ListMixin, RetrieveMixin):
         report = error_report(job)
         job.refresh_from_db()  # after the rows were read: they may have been removed meanwhile
         _refuse_removed(job)
-        return _file_response(report, CSV_TYPE, f"import-{job.pk}-errors.csv")
+        return file_response(report, CSV_TYPE, f"import-{job.pk}-errors.csv")
 
 
 class ImportErrorViewSet(ListMixin):
@@ -413,5 +393,5 @@ class ImportTemplateView(TenantAPIView):
         name = f"{entity}-{language}.{file_type}"
         with translation.override(language):
             if file_type == "csv":
-                return _file_response(templates.csv_template(Entity(entity)), CSV_TYPE, name)
-            return _file_response(templates.xlsx_template(Entity(entity)), XLSX_TYPE, name)
+                return file_response(templates.csv_template(Entity(entity)), CSV_TYPE, name)
+            return file_response(templates.xlsx_template(Entity(entity)), XLSX_TYPE, name)
