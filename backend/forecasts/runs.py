@@ -30,6 +30,7 @@ from django.contrib.auth.base_user import AbstractBaseUser
 from django.db import transaction
 from django.utils import timezone
 from history.services import DefaultLocationMissing, get_default_location
+from policies.services import Policies, Source, load_policies
 from tenants.context import get_current_tenant
 from tenants.models import Tenant
 
@@ -85,7 +86,7 @@ def create_run(user: Any) -> ForecastRun:
         now = timezone.now()
         run: ForecastRun = ForecastRun.objects.create(
             data_cutoff=now.date() - timedelta(days=1),
-            review_period_days=settings.FORECAST_REVIEW_PERIOD_DAYS,
+            review_period_days=load_policies().for_category(None).review_period_days.value,
             created_by=user,
             created_at=now,
             heartbeat_at=now,
@@ -136,17 +137,20 @@ def _forecast_all(run: ForecastRun) -> None:
     items = Item.objects.filter(is_active=True).order_by("pk")
     if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, total_items=items.count()):
         raise RunGone
-    forecaster = BatchForecaster(
-        cutoff=run.data_cutoff, review_period_days=run.review_period_days, label=_label(run)
-    )
+    forecaster = BatchForecaster(cutoff=run.data_cutoff, label=_label(run))
     counts = dict.fromkeys(ForecastStatus, 0)
+    policies = load_policies()  # once, so that one run follows one set of settings
     last = 0
-    while ids := list(items.filter(pk__gt=last).values_list("pk", flat=True)[:BATCH]):
+    while categories := dict(items.filter(pk__gt=last).values_list("pk", "category_id")[:BATCH]):
+        ids = list(categories)
         if time.monotonic() > deadline:
             fail(run, RunError.TIMED_OUT)
             return
         records = read_records(ids, location_id=location.pk, cutoff=run.data_cutoff)
-        outcomes = forecaster.outcomes([records[item_id] for item_id in ids])
+        outcomes = forecaster.outcomes(
+            [records[item_id] for item_id in ids],
+            [_review_period(run, policies, categories[item_id]) for item_id in ids],
+        )
         with transaction.atomic():
             rows = save_forecasts(outcomes, actor=run.created_by, run=run)
             for row in rows:
@@ -169,6 +173,12 @@ def _count_fields(counts: dict[ForecastStatus, int]) -> dict[str, int]:
         "insufficient_items": counts[ForecastStatus.INSUFFICIENT_DATA],
         "failed_items": counts[ForecastStatus.FAILED],
     }
+
+
+def _review_period(run: ForecastRun, policies: Policies, category_id: int | None) -> int:
+    """The category's own review period, else the one the run was started with."""
+    period = policies.for_category(category_id).review_period_days
+    return period.value if period.source is Source.CATEGORY else run.review_period_days
 
 
 # ---- the endings --------------------------------------------------------------------------------

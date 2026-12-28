@@ -73,6 +73,7 @@ class ForecastRun(TenantOwnedModel):
     status = models.CharField(max_length=20, choices=RunStatus.choices, default=RunStatus.QUEUED)
     error_code = models.CharField(max_length=40, choices=RunError.choices, blank=True)
     data_cutoff = models.DateField()
+    # The tenant's. A category with its own review period uses that one (policies/).
     review_period_days = models.PositiveSmallIntegerField()
 
     total_items = models.PositiveIntegerField(null=True)  # null until a worker starts

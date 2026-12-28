@@ -42,6 +42,9 @@ when it asks for item and supplier, a new part has no row to lock, and item or s
 deactivation holds one row, so no cycle forms. These locks are taken after any user or token
 lock (a catalog request holds neither).
 
+Putting an item in a category (S4-06, `catalog.services.check_category_active`) locks the category
+in the same way, after the item. Nothing locks an item or a supplier after a category.
+
 A bulk load (S2-05, `catalog.services.lock_active_rows`) takes the same locks for whole sets, in the
 same order: every supplier part, then every item, then every supplier, each set in pk order. It
 updates its own import job row last, so cancelling a job never waits for catalog rows.
