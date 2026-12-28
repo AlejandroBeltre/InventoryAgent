@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from importlib import import_module
 from typing import Any
@@ -29,6 +29,7 @@ from proposals.models import (
     Proposal,
     State,
 )
+from proposals.serializers import RECENT_CANCELLATION_DAYS, ProposalDetailSerializer
 from proposals.states import change_state
 from tenants.context import tenant_context
 from tenants.models import Tenant
@@ -43,6 +44,7 @@ from tests.test_proposals import add_forecast, forecast_run, generate, make_item
 
 __all__ = ["tenant"]  # the fixture
 
+SECOND = timedelta(seconds=1)
 BOTH = pytest.mark.parametrize("state", [State.APPROVED, State.ORDERED])
 
 
@@ -104,7 +106,7 @@ def test_a_buyer_or_an_admin_cancels_with_a_reason(
     assert (body["state"], body["replaced_by_run"]) == ("cancelled", None)
     assert body["cancel_refusal"] == "proposal_not_approved"
     assert body["cancellation"] == {
-        "cancelled_by": user.pk,  # an id, as for a rejection
+        "cancelled_by": {"id": user.pk, "email": user.email},
         "cancelled_at": body["cancellation"]["cancelled_at"],
         "cancelled_from": state,
         "reason": "Never\ndelivered",
@@ -150,6 +152,49 @@ def test_a_cancelled_order_is_not_on_order_and_its_item_is_proposed_again(
         assert (order.state, order.replaced_by_id) == ("cancelled", None)
 
 
+def test_the_approver_sees_that_an_item_was_in_a_cancelled_order(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    """It may have been placed, and arrive although it was cancelled here."""
+    buyer, approver = world.a.users["buyer"], world.a.users["approver"]
+    mark_ordered(world, order)
+    with tenant_context(tenant):
+        item = Item.objects.get(sku="A")
+        other = make_item("B")  # in the new proposal, and in no cancelled order
+    assert cancel(order, buyer, reason="Late").status_code == 200
+    assert detail(order, approver)["recent_cancellations"] == []  # it waits for nothing
+    with tenant_context(tenant):
+        forecast_run(buyer)
+        for each in (item, other):
+            add_forecast(each)
+        assert generate(world).status_code == 201
+        again = Proposal.objects.exclude(pk=order.pk).get()
+        assert again.lines.count() == 2
+        cancelled_at = Cancellation.objects.get().cancelled_at
+    (shown,) = detail(again, approver)["recent_cancellations"]
+    assert datetime.fromisoformat(shown.pop("cancelled_at")) == cancelled_at
+    assert shown == {
+        "item": item.pk,
+        "proposal": order.pk,
+        "quantity": "24.000",
+        "stock_unit": item.stock_unit,
+        "cancelled_from": "ordered",
+        "reason": "Late",
+    }
+    # It counts from when the new proposal was made, so it does not go away while that one waits.
+    days = timedelta(days=RECENT_CANCELLATION_DAYS)
+    for made, visible in ((cancelled_at + days, 1), (cancelled_at + days + SECOND, 0)):
+        with tenant_context(tenant):
+            again.created_at = made
+            found = ProposalDetailSerializer().get_recent_cancellations(again)
+            assert len(found) == visible
+    with tenant_context(tenant):
+        # An item that is taken out of the proposal is not shown any more.
+        line = again.lines.get(item=item)
+        edit_proposal(again.pk, actor=world.a.users["admin"], remove=[line.pk])
+    assert detail(again, approver)["recent_cancellations"] == []
+
+
 def test_a_cancelled_order_is_final(world: World, tenant: Tenant, order: Proposal) -> None:
     buyer, approver = world.a.users["buyer"], world.a.users["approver"]
     enable_mfa(approver)
@@ -161,6 +206,14 @@ def test_a_cancelled_order_is_final(world: World, tenant: Tenant, order: Proposa
     assert answer(post("approve", order.pk, approver, body)) == (409, "proposal_not_waiting")
     with tenant_context(tenant):
         assert Cancellation.objects.count() == 1
+
+
+def test_who_only_looks_does_not_see_the_email(world: World, order: Proposal) -> None:
+    buyer = world.a.users["buyer"]
+    assert cancel(order, buyer).status_code == 200
+    body = detail(order, world.a.users["viewer"])
+    assert body["cancellation"]["cancelled_by"] == {"id": buyer.pk, "email": None}
+    assert buyer.email not in str(body)
 
 
 def test_an_inactive_supplier_does_not_stop_a_cancellation(

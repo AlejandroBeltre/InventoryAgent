@@ -1397,8 +1397,7 @@ export interface components {
             state: components["schemas"]["ApprovedStateEnum"];
         };
         Cancellation: {
-            /** @description Id of the person. */
-            cancelled_by: number;
+            cancelled_by: components["schemas"]["Person"];
             /** Format: date-time */
             readonly cancelled_at: string;
             /**
@@ -3043,6 +3042,8 @@ export interface components {
             readonly cancellation: components["schemas"]["Cancellation"] | null;
             /** @description Why the caller cannot cancel it. Null when they can, after a fresh MFA check. */
             readonly cancel_refusal: (components["schemas"]["CancelRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Its items that were in an order somebody cancelled after its approval, at most 30 days before this proposal was made, or since. That order may still arrive. Newest first. Empty once the proposal does not wait for a decision. */
+            readonly recent_cancellations: components["schemas"]["RecentCancellation"][];
         };
         ProposalLine: {
             readonly id: number;
@@ -3154,6 +3155,30 @@ export interface components {
          * @enum {string}
          */
         ReasonEnum: "damage" | "loss" | "found" | "correction" | "other";
+        /** @description An item of a proposal that was in an order somebody cancelled not long ago. */
+        RecentCancellation: {
+            /** @description Id of the item, as on the line. */
+            item: number;
+            /** @description Id of the cancelled one. */
+            proposal: number;
+            /**
+             * Format: decimal
+             * @description In the cancelled order.
+             */
+            quantity: string;
+            /** @description The unit of that quantity. */
+            stock_unit: string;
+            /**
+             * @description ordered when the order had been placed.
+             *
+             *     * `approved` - approved
+             *     * `ordered` - ordered
+             */
+            cancelled_from: components["schemas"]["ApprovedStateEnum"];
+            /** Format: date-time */
+            cancelled_at: string;
+            reason: string;
+        };
         RejectRequest: {
             reason: string;
             /** @description content_hash of the proposal that the person saw. */
