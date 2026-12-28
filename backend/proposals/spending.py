@@ -50,8 +50,9 @@ class _Purchase:
     supplier_id: int
     category_id: int | None
     amount: Decimal
-    day: date
+    ordered: date
     left: Decimal  # what no approval has used
+    day: date  # when it counts
 
 
 def read_spending(since: date) -> list[Spending]:
@@ -70,7 +71,7 @@ def read_spending(since: date) -> list[Spending]:
         "item_id", "supplier_id", "item__category_id", "ordered_date", "quantity", "unit_cost"
     ):
         amount = line_amount(quantity, cost)
-        purchase = _Purchase(supplier, category, amount, day, left=amount)
+        purchase = _Purchase(supplier, category, amount, day, left=amount, day=day)
         purchases[item, supplier].append(purchase)
         every.append(purchase)
 
@@ -123,7 +124,7 @@ def _lines() -> list[Any]:
 
 def _not_recorded(amount: Decimal, purchases: deque[_Purchase], approval: date) -> Decimal:
     """What is left of the amount after the purchases from the approval on, which are used up."""
-    while purchases and purchases[0].day < approval - TIME_ZONES:
+    while purchases and purchases[0].ordered < approval - TIME_ZONES:
         purchases.popleft()  # too early for the later approvals too
     while amount and purchases:
         purchase = purchases[0]

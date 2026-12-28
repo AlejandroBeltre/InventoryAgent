@@ -228,13 +228,20 @@ def test_each_purchase_records_one_approval() -> None:
     """The oldest first, and only purchases from its own day on."""
     day = date(2026, 1, 10)
     rows = [
-        _Purchase(1, None, amount, on, left=amount)
+        _Purchase(1, None, amount, on, left=amount, day=on)
         for on, amount in ((day, D(50)), (day + WEEK, D(70)), (day + 2 * WEEK, D(5)))
     ]
     purchases = deque(rows)
     assert _not_recorded(D(100), purchases, day) == 0
     assert _not_recorded(D(100), purchases, day + 2 * WEEK) == 95
     assert not purchases
+
+    # Security review F8: counted on the day of the approval, and still too early for the next one.
+    early = _Purchase(1, None, D(80), day, left=D(80), day=day)
+    purchases = deque([early])
+    assert _not_recorded(D(50), purchases, day + timedelta(days=1)) == 0
+    assert (early.day, early.ordered) == (day + timedelta(days=1), day)
+    assert _not_recorded(D(50), purchases, day + timedelta(days=2)) == 50
 
 
 def move_times(proposal: Proposal, **times: datetime) -> None:
