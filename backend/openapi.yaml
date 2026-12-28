@@ -2660,8 +2660,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       operationId: proposal_runs_create
-      description: Propose what to order, from the latest completed forecast run.
-        All or nothing.
+      description: |-
+        Propose what to order, from the latest completed forecast run. All or nothing.
+
+        The earlier proposals that nobody approved are cancelled.
       tags:
       - proposal-runs
       security:
@@ -2772,6 +2774,11 @@ paths:
           type: string
           enum:
           - proposed
+          - approved
+          - rejected
+          - expired
+          - cancelled
+          - ordered
       - in: query
         name: supplier
         schema:
@@ -7184,7 +7191,8 @@ components:
           description: The last day whose sales are in on_hand.
         on_order:
           type: string
-          description: Ordered and not received yet.
+          description: Ordered and not received yet, or approved and not recorded
+            as a purchase yet.
         oldest_open_order:
           type: string
           format: date
@@ -7579,8 +7587,19 @@ components:
     ProposalStateEnum:
       enum:
       - proposed
+      - approved
+      - rejected
+      - expired
+      - cancelled
+      - ordered
       type: string
-      description: '* `proposed` - proposed'
+      description: |-
+        * `proposed` - proposed
+        * `approved` - approved
+        * `rejected` - rejected
+        * `expired` - expired
+        * `cancelled` - cancelled
+        * `ordered` - ordered
     Purchase:
       type: object
       properties:

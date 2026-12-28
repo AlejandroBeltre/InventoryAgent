@@ -1,0 +1,514 @@
+"""S5-01 (FR-F1, NFR-3): the states of a proposal, who may change them, and what a new generation
+and the stock on order make of them."""
+
+from __future__ import annotations
+
+import ast
+import threading
+from datetime import timedelta
+from decimal import Decimal
+from itertools import product
+from pathlib import Path
+from typing import Any
+
+import pytest
+from accounts.models import User
+from audit.models import AuditEvent
+from catalog.models import Item, Location, Supplier
+from django.db import IntegrityError, connection, transaction
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+from forecasts.models import ForecastRun
+from proposals import services, states
+from proposals.models import Proposal, State, StateWriteForbidden
+from proposals.positions import StockPosition, read_positions
+from proposals.states import TRANSITIONS, IllegalTransition, change_state
+from tenants.context import tenant_context
+from tenants.exceptions import TenantContextMissing
+from tenants.models import Tenant
+
+from tests.harness.world import PASSWORD, World
+from tests.membership_helpers import member
+from tests.test_proposals import (
+    TODAY,
+    add_forecast,
+    buy,
+    count,
+    forecast_run,
+    generate,
+    make_item,
+    tenant,
+)
+
+__all__ = ["tenant"]  # the fixture
+
+BACKEND = Path(__file__).resolve().parents[1]
+DAY = timedelta(days=1)
+PAIRS = list(product(State, State))
+ALLOWED = {
+    ("proposed", "approved"),
+    ("proposed", "rejected"),
+    ("proposed", "expired"),
+    ("proposed", "cancelled"),
+    ("approved", "ordered"),
+    ("approved", "cancelled"),
+    ("approved", "proposed"),
+}
+REASON = {"reason": "no longer needed"}
+
+
+def a_proposal(world: World, state: State = State.PROPOSED) -> Proposal:
+    """A proposal of 24 of item A by supplier Main, brought to `state` through legal moves."""
+    make_item("A")
+    assert generate(world).status_code == 201
+    proposal: Proposal = Proposal.objects.get()
+    return move(world, proposal, state)
+
+
+def move(world: World, proposal: Proposal, state: State) -> Proposal:
+    actor = world.a.users["approver"]
+    if state is State.ORDERED:
+        change_state(proposal.pk, State.APPROVED, actor=actor)
+    if state is not State.PROPOSED:
+        change_state(proposal.pk, state, actor=actor, details=REASON)
+    proposal.refresh_from_db()
+    return proposal
+
+
+def on_order(item: Item) -> tuple[Decimal, Any]:
+    location = Location.objects.get(is_default=True)
+    position: StockPosition = read_positions([item.pk], location_id=location.pk, as_of=TODAY)[
+        item.pk
+    ]
+    return position.on_order, position.oldest_open_order
+
+
+# ---- every pair of states -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("old", "new"), PAIRS)
+def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: State) -> None:
+    """Allowed moves change the state and are audited. The others raise and change nothing."""
+    with tenant_context(tenant):
+        proposal = a_proposal(world, old)
+        before = (proposal.state, proposal.approved_at)
+        events = AuditEvent.objects.filter(
+            target_model="proposals.Proposal", target_id=str(proposal.pk)
+        )
+        known = set(events.values_list("pk", flat=True))
+        user = world.a.users["admin"]
+        if (old, new) in ALLOWED:
+            change_state(proposal.pk, new, actor=user, details=REASON)
+            event = events.exclude(pk__in=known).get()
+            assert event.payload == {**REASON, "from": old, "to": new}
+            assert event.actor_id == user.pk
+            name = "approval_voided" if new is State.PROPOSED else new
+            assert event.event_type == f"proposal.{name}"
+            proposal.refresh_from_db()
+            assert proposal.state == new
+            assert (proposal.approved_at is not None) == (new in ("approved", "ordered"))
+        else:
+            with pytest.raises(IllegalTransition) as refused:
+                change_state(proposal.pk, new, actor=user, details=REASON)
+            assert (refused.value.current, refused.value.wanted) == (old, new)
+            proposal.refresh_from_db()
+            assert (proposal.state, proposal.approved_at) == before
+            assert set(events.values_list("pk", flat=True)) == known
+
+
+def test_the_table_has_every_state_and_only_the_agreed_moves() -> None:
+    assert set(TRANSITIONS) == set(State)
+    assert {(old, new) for old, after in TRANSITIONS.items() for new in after} == ALLOWED
+
+
+def raw_state(proposal: Proposal, state: str) -> None:
+    approved_at = timezone.now() if state in ("approved", "ordered") else None
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute(
+            "UPDATE proposals_proposal SET state = %s, approved_at = %s WHERE id = %s",
+            [state, approved_at, proposal.pk],
+        )
+
+
+@pytest.mark.parametrize("old", State)
+def test_the_database_has_the_same_table(world: World, tenant: Tenant, old: State) -> None:
+    """Raw SQL, which passes by every check in Python."""
+    with tenant_context(tenant):
+        proposal = a_proposal(world, old)
+        for new in State:
+            if new == old or (old, new) in ALLOWED:
+                with transaction.atomic():
+                    raw_state(proposal, new)
+                    transaction.set_rollback(True)
+            else:
+                with pytest.raises(IntegrityError, match="a proposal cannot go from"):
+                    raw_state(proposal, new)
+        proposal.refresh_from_db()
+        assert proposal.state == old
+
+
+def test_a_proposal_starts_as_proposed_and_has_a_date_only_with_an_approval(
+    world: World, tenant: Tenant
+) -> None:
+    with tenant_context(tenant):
+        proposal = a_proposal(world)
+        for state in set(State) - {State.PROPOSED}:
+            approved_at = timezone.now() if state in ("approved", "ordered") else None
+            with pytest.raises(IntegrityError, match="starts as proposed"), transaction.atomic():
+                Proposal.objects.bulk_create(  # passes by save()
+                    [
+                        Proposal(
+                            run=proposal.run,
+                            supplier=Supplier.objects.create(name=f"new {state}"),
+                            created_by=proposal.created_by,
+                            state=state,
+                            approved_at=approved_at,
+                        )
+                    ]
+                )
+        with transaction.atomic(), connection.cursor() as cursor:
+            with pytest.raises(IntegrityError, match="approved_at_with_approval"):
+                cursor.execute("UPDATE proposals_proposal SET state = 'approved'")
+            transaction.set_rollback(True)
+
+
+# ---- the only way to change a state -------------------------------------------------------------
+
+
+def test_the_model_refuses_every_other_write_of_the_state(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        proposal = a_proposal(world)
+        now = timezone.now()
+        proposal.state = State.APPROVED
+        for write in (
+            lambda: Proposal.objects.update(state="approved"),
+            lambda: Proposal.objects.filter(pk=proposal.pk).update(approved_at=now),
+            lambda: Proposal.objects.all_tenants().update(state="approved"),
+            lambda: Proposal.objects.bulk_update([proposal], ["state"]),
+            lambda: proposal.run.proposals.update(state="approved"),
+            lambda: proposal.save(),
+            lambda: proposal.save(update_fields=["state"]),
+            # A new instance with the id of a stored one, which Django would save with an UPDATE.
+            lambda: Proposal(
+                pk=proposal.pk,
+                run=proposal.run,
+                supplier=proposal.supplier,
+                created_by=proposal.created_by,
+                state="approved",
+                approved_at=now,
+            ).save(),
+        ):
+            with pytest.raises(StateWriteForbidden):
+                write()
+        change_state(proposal.pk, State.APPROVED, actor=world.a.users["approver"])
+        copy = Proposal(
+            pk=proposal.pk,
+            run=proposal.run,
+            supplier=proposal.supplier,
+            created_by=proposal.created_by,
+        )
+        with pytest.raises(IntegrityError), transaction.atomic():
+            copy.save()
+        proposal.refresh_from_db()
+        assert proposal.state == "approved"
+
+
+def test_saving_an_old_copy_does_not_bring_its_state_back(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        old_copy = a_proposal(world)
+        move(world, Proposal.objects.get(), State.REJECTED)
+        with pytest.raises(StateWriteForbidden):
+            old_copy.save()
+        old_copy.currency_code = "USD"
+        old_copy.save(update_fields=["currency_code"])
+        saved = Proposal.objects.get()
+        assert (saved.state, saved.currency_code) == ("rejected", "USD")
+
+
+def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
+    world: World, tenant: Tenant
+) -> None:
+    with tenant_context(tenant):
+        proposal = a_proposal(world)
+        for state in set(State) - {State.EXPIRED}:
+            with pytest.raises(ValueError, match="a person must"):
+                change_state(proposal.pk, state, actor=None)
+        change_state(proposal.pk, State.APPROVED, actor=world.a.users["approver"])
+        for details in (None, {}, {"reason": None}, {"reason": "  "}):
+            with pytest.raises(ValueError, match="needs a reason"):
+                change_state(
+                    proposal.pk, State.CANCELLED, actor=world.a.users["buyer"], details=details
+                )
+        proposal.refresh_from_db()
+        assert proposal.state == "approved"
+
+
+def test_the_system_can_expire_a_proposal(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        proposal = change_state(a_proposal(world).pk, State.EXPIRED, actor=None)
+        assert proposal.state == "expired"
+        assert AuditEvent.objects.get(event_type="proposal.expired").actor_id is None
+
+
+def test_a_change_that_cannot_be_audited_does_not_happen(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(**_event: Any) -> None:
+        raise RuntimeError("no audit")
+
+    with tenant_context(tenant):
+        proposal = a_proposal(world)
+        monkeypatch.setattr("proposals.states.record_event", broken)
+        with pytest.raises(RuntimeError, match="no audit"):
+            change_state(proposal.pk, State.REJECTED, actor=world.a.users["approver"])
+        proposal.refresh_from_db()
+        assert proposal.state == "proposed"
+
+
+def test_another_tenant_cannot_change_a_state(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        proposal = a_proposal(world)
+    with tenant_context(world.b.tenant), pytest.raises(Proposal.DoesNotExist):
+        change_state(proposal.pk, State.REJECTED, actor=world.b.users["approver"])
+    with pytest.raises(TenantContextMissing):
+        change_state(proposal.pk, State.REJECTED, actor=world.a.users["approver"])
+
+
+def test_every_caller_that_changes_a_state_is_listed() -> None:
+    """CLAUDE.md rule 1: only the approve endpoint may approve. Each caller is reviewed here."""
+    writers: set[tuple[str, str]] = set()
+    raw: set[str] = set()
+    named: set[str] = set()  # also finds an alias or a partial
+    for path in BACKEND.rglob("*.py"):
+        name = path.relative_to(BACKEND).as_posix()
+        if name.startswith("tests/") or "/migrations/" in name:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if "write_state" in text:
+            raw.add(name)
+        if "change_state" in text:
+            named.add(name)
+        for node in ast.walk(ast.parse(text)):
+            if not isinstance(node, ast.Call):
+                continue
+            called = getattr(node.func, "id", getattr(node.func, "attr", ""))
+            if called == "change_state":
+                wanted = node.args[1] if len(node.args) > 1 else None
+                writers.add((name, ast.unparse(wanted) if wanted else "?"))
+    assert writers == {("proposals/services.py", "State.CANCELLED")}
+    assert raw == {"proposals/models.py", "proposals/states.py"}
+    assert named == raw | {"proposals/services.py", "accounts/locking.py"}  # locking: a comment
+
+
+# ---- a new generation replaces the earlier proposals (owner decision 2026-12-28) ----------------
+
+
+def test_a_new_generation_cancels_what_nobody_approved(world: World, tenant: Tenant) -> None:
+    buyer, admin = world.a.users["buyer"], world.a.users["admin"]
+    with tenant_context(tenant):
+        first = a_proposal(world)
+        forecast_run(buyer)
+        run = generate(world, "admin").json()
+        # The new run has no forecast of the item, so it proposes nothing. The old one still ends.
+        first.refresh_from_db()
+        assert (first.state, Proposal.objects.count()) == ("cancelled", 1)
+        assert first.lines.count() == 1  # stays in the record
+        event = AuditEvent.objects.get(event_type="proposal.cancelled")
+        assert (event.target_id, event.actor_id) == (str(first.pk), admin.pk)
+        assert event.correlation_id == f"proposal-run-{run['id']}"
+        assert event.payload == {
+            "from": "proposed",
+            "to": "cancelled",
+            "replaced_by_run": run["id"],
+        }
+        done = AuditEvent.objects.filter(event_type="proposal_run.completed").latest("id")
+        assert done.payload["cancelled"] == 1
+
+
+@pytest.mark.parametrize("state", [s for s in State if s is not State.PROPOSED])
+def test_a_new_generation_leaves_every_other_state(
+    world: World, tenant: Tenant, state: State
+) -> None:
+    with tenant_context(tenant):
+        proposal = a_proposal(world, state)
+        before = (proposal.state, proposal.approved_at)
+        forecast_run(world.a.users["buyer"])
+        assert generate(world).status_code == 201
+        proposal.refresh_from_db()
+        assert (proposal.state, proposal.approved_at) == before
+
+
+def test_a_generation_that_is_refused_cancels_nothing(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("stop")
+
+    with tenant_context(tenant):
+        proposal = a_proposal(world)
+        assert generate(world).status_code == 409  # this forecast run has its proposals
+        forecast_run(world.a.users["buyer"])
+        monkeypatch.setattr(services, "_save_proposals", broken)
+        with pytest.raises(RuntimeError, match="stop"):
+            services.generate(world.a.users["buyer"])
+        proposal.refresh_from_db()
+        assert proposal.state == "proposed"
+        assert not AuditEvent.objects.filter(event_type="proposal.cancelled").exists()
+
+
+def test_a_new_generation_leaves_another_tenants_proposals(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        proposal = a_proposal(world)
+    with tenant_context(world.b.tenant):
+        forecast_run(world.b.users["buyer"])
+        services.generate(world.b.users["buyer"])
+    with tenant_context(tenant):
+        proposal.refresh_from_db()
+        assert proposal.state == "proposed"
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="needs row locks (PostgreSQL)")
+@pytest.mark.parametrize(
+    ("before", "during", "after", "on_order_then"),
+    [
+        (State.PROPOSED, State.APPROVED, State.APPROVED, "24.000"),
+        (State.APPROVED, State.PROPOSED, State.CANCELLED, "0.000"),
+    ],
+)
+def test_a_state_that_changes_during_a_generation_is_seen_by_it(
+    transactional_audit_db: None,
+    monkeypatch: pytest.MonkeyPatch,
+    before: State,
+    during: State,
+    after: State,
+    on_order_then: str,
+) -> None:
+    """The change holds its row first. The generation waits, and then plans with the new state."""
+    tenant = Tenant.objects.create(name="Race", slug="race")
+    buyer = member(User.objects.create_user("race@example.com", PASSWORD), tenant, "buyer").user
+    with tenant_context(tenant):
+        forecast_run(buyer)
+        item = make_item("A")
+        services.generate(buyer)
+        first = Proposal.objects.get()
+        if before is State.APPROVED:
+            change_state(first.pk, before, actor=buyer)
+        forecast_run(buyer)
+    waiting = threading.Event()
+    real = states.lock_proposed
+
+    def lock() -> list[int]:
+        waiting.set()
+        return real()
+
+    monkeypatch.setattr(services, "lock_proposed", lock)
+    errors: list[BaseException] = []
+
+    def request() -> None:
+        try:
+            with tenant_context(tenant):
+                services.generate(buyer)
+        except BaseException as exc:  # noqa: BLE001 (shown by the assertion below)
+            errors.append(exc)
+        finally:
+            connection.close()
+
+    thread = threading.Thread(target=request)
+    with tenant_context(tenant):
+        with transaction.atomic():
+            change_state(first.pk, during, actor=buyer)
+            thread.start()
+            assert waiting.wait(20)
+            thread.join(0.5)
+            assert thread.is_alive()  # it waits for the change
+        thread.join(30)
+        assert errors == [] and not thread.is_alive()
+        first.refresh_from_db()
+        assert first.state == after
+        plan = plan_of_run(item, ForecastRun.objects.latest("id"))
+        assert plan.inputs["on_order"] == on_order_then
+
+
+def plan_of_run(item: Item, run: ForecastRun) -> Any:
+    return item.plans.get(run__forecast_run=run)
+
+
+# ---- approved orders count as on order ----------------------------------------------------------
+
+
+@pytest.mark.parametrize("state", State)
+def test_only_an_approved_or_ordered_proposal_is_on_order(
+    world: World, tenant: Tenant, state: State
+) -> None:
+    with tenant_context(tenant):
+        a_proposal(world, state)
+        counts = state in ("approved", "ordered")
+        expected = (Decimal("24.000"), TODAY) if counts else (Decimal(0), None)
+        assert on_order(Item.objects.get(sku="A")) == expected
+
+
+def test_a_purchase_takes_the_place_of_the_approved_line(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        a_proposal(world, State.ORDERED)
+        item = Item.objects.get(sku="A")
+        other = make_item("OTHER")
+        buy(other, 5, TODAY)  # another item
+        buy(item, 7, TODAY - 9 * DAY)  # ordered before the approval, and still open
+        assert on_order(item) == (Decimal("31.000"), TODAY - 9 * DAY)
+        # The supplier sends less, and it was the evening before in the local time zone.
+        buy(item, 20, TODAY - DAY)
+        assert on_order(item) == (Decimal("27.000"), TODAY - 9 * DAY)
+        # Received: it is in the stock on hand, and the line stays settled.
+        item.purchases.filter(quantity=20).update(received_date=TODAY)
+        assert on_order(item) == (Decimal("7.000"), TODAY - 9 * DAY)
+
+
+def test_the_purchases_are_read_once(world: World, tenant: Tenant) -> None:
+    """One recorded between two reads could settle the line without being on order itself."""
+    with tenant_context(tenant):
+        a_proposal(world, State.APPROVED)
+        with CaptureQueriesContext(connection) as queries:
+            assert on_order(Item.objects.get(sku="A"))[0] == 24
+    read = [q["sql"] for q in queries if "history_purchase" in q["sql"]]
+    assert sum("ordered_date" in sql for sql in read) == 1
+
+
+def test_a_purchase_from_another_supplier_settles_nothing(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        a_proposal(world, State.APPROVED)
+        item = Item.objects.get(sku="A")
+        buy(item, 3, TODAY)
+        item.purchases.update(supplier=Supplier.objects.create(name="Other"))
+        assert on_order(item) == (Decimal("27.000"), TODAY)
+
+
+def test_one_purchase_settles_one_approved_order(world: World, tenant: Tenant) -> None:
+    buyer = world.a.users["buyer"]
+    with tenant_context(tenant):
+        a_proposal(world, State.APPROVED)
+        item = Item.objects.get(sku="A")
+        first = Proposal.objects.get()
+        forecast_run(buyer)
+        add_forecast(item, weeks=9)
+        count(item, 0, TODAY)
+        item.supplier_parts.update(lead_time_days=40)
+        services.generate(buyer)
+        second = Proposal.objects.exclude(pk=first.pk).get()
+        quantity = second.lines.get().quantity
+        move(world, second, State.APPROVED)
+        assert on_order(item)[0] == 24 + quantity
+        buy(item, 24, TODAY)
+        assert on_order(item)[0] == 24 + quantity  # the purchase, and the second order
+        buy(item, quantity, TODAY)
+        assert on_order(item)[0] == 24 + quantity
+
+
+def test_an_approved_order_is_not_proposed_again(world: World, tenant: Tenant) -> None:
+    with tenant_context(tenant):
+        a_proposal(world, State.APPROVED)
+        item = Item.objects.get(sku="A")
+        forecast_run(world.a.users["buyer"])
+        add_forecast(item)
+        assert generate(world).json()["no_order_items"] == 1
+        plan = plan_of_run(item, ForecastRun.objects.latest("id"))
+        assert (plan.reason, plan.inputs["on_order"]) == ("ENOUGH_STOCK", "24.000")

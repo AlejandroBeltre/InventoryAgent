@@ -120,6 +120,9 @@ ALLOWED_ROW_LOCKS = {
     # S4-07: the same lock before proposals are generated, then `lock_active_rows`. Race test:
     # tests/test_proposals.py::test_two_requests_at_the_same_moment_propose_once.
     "proposals/services.py": 1,
+    # S5-01: the proposals that a new generation cancels, after the tenant row and in pk order, and
+    # the one row that changes its state. Race test: tests/test_proposal_states.py.
+    "proposals/states.py": 2,
     # S2-22: the records support deletes or restores, one model, in pk order. FOR UPDATE on
     # purpose: it must wait for (and block) the FOR KEY SHARE of a racing child insert. It then
     # only reads children, inserts audit rows and, on a restore, takes KEY SHARE on the parents

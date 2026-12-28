@@ -790,7 +790,11 @@ export interface paths {
         /** @description Each run turned one forecast run into proposals. */
         get: operations["proposal_runs_list"];
         put?: never;
-        /** @description Propose what to order, from the latest completed forecast run. All or nothing. */
+        /**
+         * @description Propose what to order, from the latest completed forecast run. All or nothing.
+         *
+         *     The earlier proposals that nobody approved are cancelled.
+         */
         post: operations["proposal_runs_create"];
         delete?: never;
         options?: never;
@@ -2488,7 +2492,7 @@ export interface components {
              * @description The last day whose sales are in on_hand.
              */
             stock_date: string | null;
-            /** @description Ordered and not received yet. */
+            /** @description Ordered and not received yet, or approved and not recorded as a purchase yet. */
             on_order: string;
             /** Format: date */
             oldest_open_order: string | null;
@@ -2667,9 +2671,14 @@ export interface components {
         };
         /**
          * @description * `proposed` - proposed
+         *     * `approved` - approved
+         *     * `rejected` - rejected
+         *     * `expired` - expired
+         *     * `cancelled` - cancelled
+         *     * `ordered` - ordered
          * @enum {string}
          */
-        ProposalStateEnum: "proposed";
+        ProposalStateEnum: "proposed" | "approved" | "rejected" | "expired" | "cancelled" | "ordered";
         Purchase: {
             readonly id: number;
             supplier: number;
@@ -5273,7 +5282,7 @@ export interface operations {
                 run?: number;
                 /** @description Search terms (at most 5) over: supplier__name */
                 search?: string;
-                state?: "proposed";
+                state?: "proposed" | "approved" | "rejected" | "expired" | "cancelled" | "ordered";
                 supplier?: number;
             };
             header?: never;

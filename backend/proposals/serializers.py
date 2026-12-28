@@ -82,7 +82,9 @@ class PlanInputsSerializer(serializers.Serializer[Any]):
     stock_date = serializers.DateField(
         allow_null=True, help_text="The last day whose sales are in on_hand."
     )
-    on_order = serializers.CharField(help_text="Ordered and not received yet.")
+    on_order = serializers.CharField(
+        help_text="Ordered and not received yet, or approved and not recorded as a purchase yet."
+    )
     oldest_open_order = serializers.DateField(allow_null=True)
     tier = serializers.IntegerField(allow_null=True)
     tier_status = serializers.CharField(allow_null=True)

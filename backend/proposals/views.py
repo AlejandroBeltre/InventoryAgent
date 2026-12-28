@@ -90,7 +90,9 @@ class ProposalRunViewSet(ListMixin, RetrieveMixin):
         },
     )
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        """Propose what to order, from the latest completed forecast run. All or nothing."""
+        """Propose what to order, from the latest completed forecast run. All or nothing.
+
+        The earlier proposals that nobody approved are cancelled."""
         try:
             run = services.generate(request.user)
         except tuple(_REFUSALS) as exc:
