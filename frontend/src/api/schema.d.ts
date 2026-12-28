@@ -2901,11 +2901,8 @@ export interface components {
         PdfRefusalEnum: "proposal_not_approved" | "proposal_inactive";
         Person: {
             id: number;
-            /**
-             * Format: email
-             * @description Null for a caller who may only view.
-             */
-            readonly email: string | null;
+            /** Format: email */
+            email: string;
         };
         Placement: {
             readonly order_reference: string;

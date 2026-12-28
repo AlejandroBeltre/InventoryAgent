@@ -475,13 +475,12 @@ describe("states", () => {
     expect(document.getElementById("main")).not.toHaveTextContent("newer proposals");
   });
 
-  test("without the emails, nobody is named", async () => {
-    const hidden = { id: 7, email: null };
-    server("viewer", { [READ]: detail({ ...NOT_WAITING, created_by: { id: 8, email: null }, state: "rejected", rejection: { ...rejection, rejected_by: hidden }, approval: { ...approval, approved_by: hidden, voided_by: hidden, voided_at: "2026-12-28T14:01:00Z" } }) });
+  test("a viewer reads who made and rejected it", async () => {
+    server("viewer", { [READ]: detail({ ...NOT_WAITING, state: "rejected", rejection }) });
     await open("/proposals/1042");
     const region = await card();
-    expect(region).toHaveTextContent("Too much");
-    expect(region).not.toHaveTextContent("Rejected by");
-    expect(document.getElementById("main")).not.toHaveTextContent(/null|undefined|@/);
+    expect(region).toHaveTextContent(DETAIL.created_by.email);
+    expect(region).toHaveTextContent(`Rejected by${APPROVER.email}`);
+    expect(within(region).queryByRole("button")).toBeNull();
   });
 });

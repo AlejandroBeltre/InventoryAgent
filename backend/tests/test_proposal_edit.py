@@ -120,6 +120,16 @@ def test_a_buyer_or_an_admin_changes_and_removes(
         ]
 
 
+def test_everyone_in_the_team_sees_who_edited_it(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    """Owner decision 2026-12-28, view-only users included."""
+    buyer, (a, _b) = world.a.users["buyer"], ids(order)
+    assert edit(order, buyer, remove=[a]).status_code == 200
+    shown = detail(order, world.a.users["viewer"])
+    assert shown["last_edit"]["edited_by"] == {"id": buyer.pk, "email": buyer.email}
+
+
 def test_the_proposed_quantity_stays_after_an_edit(
     world: World, tenant: Tenant, order: Proposal
 ) -> None:

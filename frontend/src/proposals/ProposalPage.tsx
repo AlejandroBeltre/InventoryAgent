@@ -144,10 +144,9 @@ function StateBanner({ proposal, state }: { proposal: ProposalDetail; state: Pro
       if (approval === null || approval.voided_at === null) {
         return null;
       }
-      const { email } = approval.approved_by;
       return (
         <Banner kind="warning" title={t("proposal.voided_title")}>
-          {email === null ? null : <p>{t("proposal.voided_body", { user: email, date: formatDay(approval.approved_at, language) })}</p>}
+          <p>{t("proposal.voided_body", { user: approval.approved_by.email, date: formatDay(approval.approved_at, language) })}</p>
         </Banner>
       );
     }
