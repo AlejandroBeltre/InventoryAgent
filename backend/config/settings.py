@@ -178,6 +178,7 @@ SPECTACULAR_SETTINGS = {
         "PlanReasonEnum": "proposals.models.Reason",
         "PlanSourceEnum": "proposals.models.Source",
         "ProposalStateEnum": "proposals.models.State",
+        "ProposalRefusalEnum": "proposals.decisions.REFUSALS",
         "RiskKindEnum": "proposals.models.RISK_KINDS",
         "RiskStatusEnum": "proposals.models.RISK_STATUSES",
         "RiskSeverityEnum": "proposals.models.RISK_SEVERITIES",

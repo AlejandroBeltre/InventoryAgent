@@ -1,0 +1,635 @@
+"""S5-03 (FR-F2, FR-F5, NFR-3): who may approve or reject a proposal, and what is checked again at
+that moment."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Callable
+from datetime import timedelta
+from decimal import Decimal
+from importlib import import_module
+from typing import Any
+
+import pytest
+from accounts._write_guard import service_writes
+from accounts.models import Membership, User
+from audit.models import AuditEvent
+from django.db import IntegrityError, connection, transaction
+from django.db.migrations.loader import MigrationLoader
+from django.urls import reverse
+from django.utils import timezone
+from policies.models import PolicySettings
+from proposals import decisions, services
+from proposals.contents import content_hash
+from proposals.decisions import Refusal, Refused, approve_proposal, reject_proposal
+from proposals.edits import LineEdit, edit_proposal
+from proposals.models import (
+    Approval,
+    DirectWriteForbidden,
+    Proposal,
+    ProposalEdit,
+    Rejection,
+    RiskCheck,
+    State,
+)
+from proposals.risk import risk_severity, with_risk
+from tenants.context import tenant_context
+from tenants.models import Tenant
+
+from tests.harness.world import PASSWORD, World
+from tests.membership_helpers import member
+from tests.mfa_helpers import enable_mfa
+from tests.test_proposal_expiry import at
+from tests.test_proposal_states import a_proposal, move
+from tests.test_proposals import forecast_run, get, make_item, tenant
+
+__all__ = ["tenant"]  # the fixture
+
+POSTGRES = pytest.mark.skipif(connection.vendor != "postgresql", reason="needs PostgreSQL locks")
+BOTH = pytest.mark.parametrize("verb", ["approve", "reject"])
+MINUTE = timedelta(minutes=1)
+
+
+@pytest.fixture
+def order(world: World, tenant: Tenant) -> Proposal:
+    """24 of A at 2.50 from Main, made by the buyer. No check of it is HIGH."""
+    enable_mfa(world.a.users["approver"])
+    with tenant_context(tenant):
+        return a_proposal(world)
+
+
+def detail(proposal: Proposal, user: User) -> dict[str, Any]:
+    url = reverse("proposals:proposal-detail", args=[proposal.pk])
+    response = World.client_for(user).get(url)
+    assert response.status_code == 200, response.content
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def body_for(verb: str, shown: dict[str, Any]) -> dict[str, Any]:
+    body = {"reason": "Needed for March", "content_hash": shown["content_hash"]}
+    return {**body, "revision": shown["revision"]} if verb == "approve" else body
+
+
+def decide(verb: str, proposal: Proposal, user: User, **changes: Any) -> Any:
+    """The request of somebody who just read the proposal, with these changes."""
+    body = {**body_for(verb, detail(proposal, user)), **changes}
+    return post(verb, proposal.pk, user, body)
+
+
+def post(verb: str, pk: Any, user: User, body: Any, language: str = "en") -> Any:
+    url = reverse(f"proposals:proposal-{verb}", args=[pk])
+    client = World.client_for(user)
+    return client.post(url, body, format="json", HTTP_ACCEPT_LANGUAGE=language)
+
+
+def answer(response: Any) -> tuple[int, str]:
+    return response.status_code, response.json()["code"]
+
+
+def undecided(proposal: Proposal) -> bool:
+    with tenant_context(proposal.tenant):
+        proposal.refresh_from_db()
+        decided = AuditEvent.objects.filter(
+            event_type__in=["proposal.approved", "proposal.rejected"]
+        ).exists()
+        return (
+            proposal.state == State.PROPOSED
+            and not decided
+            and not Approval.objects.exists()
+            and not Rejection.objects.exists()
+        )
+
+
+def change_member(user: User, **values: Any) -> None:
+    with service_writes():
+        Membership.objects.all_tenants().filter(user=user).update(**values)
+
+
+def cap(amount: str | None) -> None:
+    PolicySettings.objects.filter(category=None).update(monthly_budget_cap=amount)
+
+
+# ---- the two decisions --------------------------------------------------------------------------
+
+
+def test_an_approver_approves_what_they_saw(world: World, tenant: Tenant, order: Proposal) -> None:
+    approver = world.a.users["approver"]
+    shown = detail(order, approver)
+    assert (shown["approve_refusal"], shown["reject_refusal"]) == (None, None)
+    response = decide("approve", order, approver, reason="  Needed\nfor March ")
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert (body["state"], body["approval"]["reason"]) == ("approved", "Needed\nfor March")
+    assert (body["approve_refusal"], body["reject_refusal"]) == ("proposal_not_waiting",) * 2
+    assert (body["revision"], body["rejection"]) == (1, None)
+    with tenant_context(tenant):
+        approval = Approval.objects.get()
+        assert (approval.approved_by_id, approval.content_hash) == (
+            approver.pk,
+            shown["content_hash"],
+        )
+        event = AuditEvent.objects.get(event_type="proposal.approved")
+        assert event.actor_id == approver.pk
+        assert event.payload == {
+            "from": "proposed",
+            "to": "approved",
+            "reason": "Needed\nfor March",
+            "approval": approval.pk,
+            "content_hash": approval.content_hash,
+            "revision": 1,
+            "risk_severity": "MEDIUM",
+        }
+        # The checks ran again with the same outcome, so nothing was stored for them.
+        assert set(RiskCheck.objects.values_list("revision", flat=True)) == {1}
+
+
+def test_an_approver_rejects_what_they_saw(world: World, tenant: Tenant, order: Proposal) -> None:
+    approver = world.a.users["approver"]
+    response = decide("reject", order, approver)
+    assert response.status_code == 200, response.content
+    body = response.json()
+    assert (body["state"], body["approval"]) == ("rejected", None)
+    with tenant_context(tenant):
+        rejection = Rejection.objects.get()
+        assert body["rejection"] == {
+            "rejected_by": approver.pk,  # no email: who may see those is not decided
+            "rejected_at": body["rejection"]["rejected_at"],
+            "reason": "Needed for March",
+            "content_hash": content_hash(order.pk),
+        }
+        event = AuditEvent.objects.get(event_type="proposal.rejected")
+        assert event.actor_id == approver.pk
+        assert event.payload == {
+            "from": "proposed",
+            "to": "rejected",
+            "reason": "Needed for March",
+            "rejection": rejection.pk,
+            "content_hash": rejection.content_hash,
+        }
+
+
+def test_the_longest_reason_fits_in_the_audit_log(world: World, order: Proposal) -> None:
+    response = decide("approve", order, world.a.users["approver"], reason="\U0001f4e6" * 1000)
+    assert response.status_code == 200, response.content
+
+
+@BOTH
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"reason": ""},
+        {"reason": " \n "},
+        {"reason": None},
+        {"reason": 5},
+        {"reason": "x" * 1001},
+        {"reason": "a\x00b"},
+        {"reason": "a\u202eb"},
+        {"content_hash": None},
+        {"content_hash": ""},
+        {"content_hash": "x" * 81},
+    ],
+)
+def test_a_bad_body_is_refused(
+    world: World, order: Proposal, verb: str, changes: dict[str, Any]
+) -> None:
+    response = decide(verb, order, world.a.users["approver"], **changes)
+    assert answer(response) == (400, "invalid_request")
+    assert set(response.json()["errors"]) == set(changes)
+    assert undecided(order)
+
+
+@BOTH
+def test_every_field_is_required(world: World, order: Proposal, verb: str) -> None:
+    approver = world.a.users["approver"]
+    whole = body_for(verb, detail(order, approver))
+    for name in whole:
+        response = post(verb, order.pk, approver, {k: v for k, v in whole.items() if k != name})
+        assert answer(response) == (400, "invalid_request")
+        assert set(response.json()["errors"]) == {name}
+    assert answer(post(verb, order.pk, approver, [])) == (400, "invalid_request")
+    assert undecided(order)
+
+
+# ---- who may decide -----------------------------------------------------------------------------
+
+
+@BOTH
+@pytest.mark.parametrize("role", ["admin", "buyer", "viewer"])
+def test_only_an_approver_decides(world: World, order: Proposal, verb: str, role: str) -> None:
+    user = world.a.users[role]
+    enable_mfa(user)
+    expected = "creator" if role == "buyer" else "role"
+    assert detail(order, user)[f"{verb}_refusal"] == expected
+    assert answer(decide(verb, order, user)) == (403, "permission_denied")
+    assert undecided(order)
+
+
+@BOTH
+def test_a_decision_needs_a_fresh_mfa_proof(
+    world: World, order: Proposal, verb: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approver = world.a.users["approver"]
+    body = body_for(verb, detail(order, approver))
+    url = reverse(f"proposals:proposal-{verb}", args=[order.pk])
+    client = World.client_for(approver)
+    with monkeypatch.context() as patch:
+        at(patch, timezone.now() + 6 * MINUTE)
+        assert answer(client.post(url, body, format="json")) == (403, "step_up_required")
+    assert undecided(order)
+    assert client.post(url, body, format="json").status_code == 200
+
+
+@BOTH
+def test_an_approver_without_mfa_decides_nothing(
+    world: World, tenant: Tenant, order: Proposal, verb: str
+) -> None:
+    other = member(User.objects.create_user("no-mfa@example.com", PASSWORD), tenant, "approver")
+    assert answer(decide(verb, order, other.user)) == (403, "step_up_required")
+    assert undecided(order)
+
+
+@BOTH
+def test_the_creator_cannot_decide_as_an_approver(
+    world: World, tenant: Tenant, order: Proposal, verb: str
+) -> None:
+    creator = world.a.users["buyer"]
+    enable_mfa(creator)
+    change_member(creator, role="approver")
+    assert detail(order, creator)[f"{verb}_refusal"] == "creator"
+    assert answer(decide(verb, order, creator)) == (403, "creator")
+    assert undecided(order)
+
+
+@BOTH
+def test_no_editor_can_decide_not_only_the_last(
+    world: World, tenant: Tenant, order: Proposal, verb: str
+) -> None:
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        line = order.lines.get()
+        for actor, quantity in ((approver, Decimal(36)), (world.a.users["admin"], Decimal(24))):
+            edit_proposal(order.pk, actor=actor, lines={line.pk: LineEdit(quantity=quantity)})
+    assert detail(order, approver)[f"{verb}_refusal"] == "editor"
+    assert answer(decide(verb, order, approver)) == (403, "editor")
+    assert undecided(order)
+    other = member(User.objects.create_user("other@example.com", PASSWORD), tenant, "approver")
+    enable_mfa(other.user)
+    assert decide(verb, order, other.user).status_code == 200
+
+
+def test_the_database_refuses_a_decision_by_the_creator_or_an_editor(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    admin, now = world.a.users["admin"], timezone.now()
+    with tenant_context(tenant):
+        ProposalEdit.objects.create(proposal=order, revision=2, edited_by=admin, edited_at=now)
+        common = {"proposal": order, "content_hash": "1:x", "reason": "x"}
+        for person in (world.a.users["buyer"], admin):
+            with pytest.raises(IntegrityError, match="cannot decide"), transaction.atomic():
+                Approval.objects.create(approved_by=person, approved_at=now, **common)
+            with pytest.raises(IntegrityError, match="cannot decide"), transaction.atomic():
+                Rejection.objects.create(rejected_by=person, rejected_at=now, **common)
+
+
+@BOTH
+def test_the_role_and_the_proof_are_read_again_inside(
+    world: World, tenant: Tenant, order: Proposal, verb: str
+) -> None:
+    """The request may have waited for a lock since its permission checks."""
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        seen: dict[str, Any] = {"reason": "x", "seen_hash": content_hash(order.pk)}
+        if verb == "approve":
+            seen["seen_revision"] = 1
+        run: Callable[..., None] = approve_proposal if verb == "approve" else reject_proposal
+
+        def stale() -> None:
+            assert connection.in_atomic_block
+            raise RuntimeError("stale")
+
+        with pytest.raises(RuntimeError, match="stale"):
+            run(order.pk, actor=approver, check_mfa=stale, **seen)
+        for change in ({"role": "viewer"}, {"role": "approver", "is_active": False}):
+            change_member(approver, **change)
+            with pytest.raises(Refused) as refused:
+                run(order.pk, actor=approver, check_mfa=lambda: None, **seen)
+            assert refused.value.reason is Refusal.ROLE
+    assert undecided(order)
+
+
+@BOTH
+def test_another_tenants_proposal_is_like_a_missing_one(
+    world: World, order: Proposal, verb: str
+) -> None:
+    stranger = world.b.users["approver"]
+    enable_mfa(stranger)
+    body = body_for(verb, detail(order, world.a.users["approver"]))
+    foreign, missing = (post(verb, pk, stranger, body) for pk in (order.pk, 10**9))
+    assert answer(foreign) == (404, "not_found")
+    assert foreign.content == missing.content
+    assert undecided(order)
+
+
+# ---- what is decided ----------------------------------------------------------------------------
+
+
+@BOTH
+def test_contents_that_changed_since_they_were_shown_are_not_decided(
+    world: World, tenant: Tenant, order: Proposal, verb: str
+) -> None:
+    approver = world.a.users["approver"]
+    body = body_for(verb, detail(order, approver))
+    with tenant_context(tenant):
+        line = order.lines.get()
+        edit_proposal(
+            order.pk, actor=world.a.users["admin"], lines={line.pk: LineEdit(quantity=Decimal(36))}
+        )
+    assert answer(post(verb, order.pk, approver, body)) == (409, "proposal_changed")
+    assert undecided(order)
+    assert decide(verb, order, approver).status_code == 200
+
+
+@BOTH
+@pytest.mark.parametrize("state", [s for s in State if s is not State.PROPOSED])
+def test_a_proposal_is_decided_once(
+    world: World, tenant: Tenant, order: Proposal, verb: str, state: State
+) -> None:
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        with pytest.MonkeyPatch.context() as patch:
+            if state is State.EXPIRED:
+                at(patch, order.expires_at)
+            move(world, order, state)
+        known = Approval.objects.count(), Rejection.objects.count()
+    code = "proposal_expired" if state is State.EXPIRED else "proposal_not_waiting"
+    assert detail(order, approver)[f"{verb}_refusal"] == code
+    assert answer(decide(verb, order, approver)) == (409, code)
+    with tenant_context(tenant):
+        order.refresh_from_db()
+        assert order.state == state
+        assert (Approval.objects.count(), Rejection.objects.count()) == known
+
+
+@BOTH
+def test_an_overdue_proposal_is_not_decided_although_no_job_ran(
+    world: World, order: Proposal, verb: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    approver = world.a.users["approver"]
+    with monkeypatch.context() as patch:
+        at(patch, order.expires_at)
+        assert detail(order, approver)[f"{verb}_refusal"] == "proposal_expired"
+        assert detail(order, approver)["state"] == "proposed"
+        assert answer(decide(verb, order, approver)) == (409, "proposal_expired")
+    assert undecided(order)
+    with monkeypatch.context() as patch:
+        at(patch, order.expires_at - timedelta(microseconds=1))
+        assert decide(verb, order, approver).status_code == 200
+
+
+def test_the_clock_of_the_database_gives_the_same_answer(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ours is behind, so only the trigger sees that the time has passed."""
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        order = a_proposal(world, overdue=True)
+        seen = content_hash(order.pk)
+        at(monkeypatch, order.expires_at - MINUTE)
+        with pytest.raises(Refused) as refused:
+            approve_proposal(
+                order.pk,
+                actor=approver,
+                check_mfa=lambda: None,
+                reason="x",
+                seen_hash=seen,
+                seen_revision=1,
+            )
+        assert refused.value.reason is Refusal.EXPIRED
+    assert undecided(order)
+
+
+# ---- the risk at the moment of the approval -----------------------------------------------------
+
+
+def test_a_risk_that_grew_is_shown_before_anything_is_approved(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    """A cap that is lowered after the check. The stored "passed" does not count any more."""
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        assert RiskCheck.objects.get(kind="BUDGET_CAP").status == "PASSED"
+        cap("59.99")
+    first = decide("approve", order, approver)
+    assert answer(first) == (409, "risk_changed")
+    assert undecided(order)
+    shown = detail(order, approver)
+    assert (shown["revision"], shown["risk_severity"], shown["risk_checked"]) == (2, "HIGH", True)
+    assert (shown["approve_refusal"], shown["reject_refusal"]) == ("high_risk", None)
+    checks = {row["kind"]: row for row in get(world, "riskcheck", proposal=order.pk)}
+    assert (checks["BUDGET_CAP"]["severity"], checks["BUDGET_CAP"]["revision"]) == ("HIGH", 2)
+    with tenant_context(tenant):
+        # The earlier outcome stays, and the approver is named for the new one.
+        assert RiskCheck.objects.get(kind="BUDGET_CAP", revision=1).status == "PASSED"
+        event = AuditEvent.objects.filter(event_type="risk_check.created").latest("id")
+        assert (event.actor_id, event.payload["revision"]) == (approver.pk, 2)
+        assert not ProposalEdit.objects.exists()
+    # Nothing new is stored when they try again.
+    assert answer(decide("approve", order, approver)) == (403, "high_risk")
+    assert detail(order, approver)["revision"] == 2
+    assert undecided(order)
+
+
+def test_a_risk_that_went_away_is_stored_too(world: World, tenant: Tenant, order: Proposal) -> None:
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        cap("59.99")
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    with tenant_context(tenant):
+        cap("60.00")
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    assert detail(order, approver)["risk_severity"] == "MEDIUM"
+    assert decide("approve", order, approver).status_code == 200
+
+
+def test_an_outcome_that_another_approver_uncovered_must_be_seen(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    """The hash is the same, so only the revision tells that the page is old."""
+    approver = world.a.users["approver"]
+    old = body_for("approve", detail(order, approver))
+    with tenant_context(tenant):
+        cap("59.99")
+    assert answer(post("approve", order.pk, approver, old)) == (409, "risk_changed")
+    with tenant_context(tenant):
+        cap(None)
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    assert answer(post("approve", order.pk, approver, old)) == (409, "risk_changed")
+    assert detail(order, approver)["revision"] == 3
+    assert undecided(order)
+
+
+@pytest.mark.parametrize("elevated", [False, True])
+def test_nobody_approves_a_high_risk_order_before_the_stricter_rule_exists(
+    world: World, tenant: Tenant, elevated: bool
+) -> None:
+    """FR-F4 needs a written justification too, which S5-07 adds."""
+    approver = world.a.users["approver"]
+    enable_mfa(approver)
+    change_member(approver, can_approve_risky=elevated)
+    with tenant_context(tenant):
+        cap("1.00")
+        order = a_proposal(world)
+    assert detail(order, approver)["approve_refusal"] == "high_risk"
+    assert answer(decide("approve", order, approver)) == (403, "high_risk")
+    assert undecided(order)
+    assert decide("reject", order, approver).status_code == 200
+
+
+def test_a_proposal_without_every_check_gets_them_first(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One from before a new kind of check existed."""
+    approver = world.a.users["approver"]
+    enable_mfa(approver)
+    with tenant_context(tenant):
+        with monkeypatch.context() as patch:
+            patch.setattr("proposals.services.check_proposals", lambda *_args: None)
+            order = a_proposal(world)
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    shown = detail(order, approver)
+    assert (shown["risk_checked"], shown["risk_severity"]) == (True, "MEDIUM")
+    assert decide("approve", order, approver).status_code == 200
+
+
+def test_a_check_that_fails_at_the_approval_is_high(
+    world: World, tenant: Tenant, order: Proposal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(*_args: Any) -> None:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("proposals.risk.check_budget", broken)
+    approver = world.a.users["approver"]
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    assert answer(decide("approve", order, approver)) == (403, "high_risk")
+    with tenant_context(tenant):
+        assert risk_severity(with_risk(Proposal.objects.all()).get()) == "HIGH"
+    assert undecided(order)
+
+
+# ---- answers and records ------------------------------------------------------------------------
+
+
+def test_the_refusals_are_in_both_languages(world: World, tenant: Tenant, order: Proposal) -> None:
+    creator = world.a.users["buyer"]
+    enable_mfa(creator)
+    change_member(creator, role="approver")
+    body = body_for("reject", detail(order, creator))
+    texts = [
+        post("reject", order.pk, creator, body, language).json()["detail"]
+        for language in ("en", "es")
+    ]
+    assert texts == [
+        "You created this proposal, so you cannot approve or reject it.",
+        "Usted creó esta propuesta, así que no puede aprobarla ni rechazarla.",
+    ]
+
+
+def test_the_list_says_which_ones_the_reader_created(world: World, order: Proposal) -> None:
+    for role, expected in (("buyer", True), ("approver", False)):
+        client = World.client_for(world.a.users[role])
+        (row,) = client.get(reverse("proposals:proposal-list")).json()["results"]
+        assert row["created_by_me"] is expected
+
+
+def test_a_rejection_never_changes(world: World, tenant: Tenant, order: Proposal) -> None:
+    assert decide("reject", order, world.a.users["approver"]).status_code == 200
+    with tenant_context(tenant):
+        rejection = Rejection.objects.get()
+        rejection.reason = "other"
+        for write in (
+            rejection.save,
+            rejection.delete,
+            Rejection.objects.all().delete,
+            lambda: Rejection.objects.update(reason="other"),
+        ):
+            with pytest.raises(DirectWriteForbidden):
+                write()
+        with pytest.raises(IntegrityError, match="never change"), transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("UPDATE proposals_rejection SET reason = 'other'")
+    apps = MigrationLoader(connection).project_state(("proposals", "0008_decisions")).apps
+    migration = import_module("proposals.migrations.0008_decisions")
+    with pytest.raises(RuntimeError, match="Refusing to reverse"):
+        migration.refuse_to_lose_records(apps, None)
+
+
+# ---- at the same time ---------------------------------------------------------------------------
+
+
+@POSTGRES
+def test_two_people_at_once_and_a_tenant_that_stays_locked(
+    transactional_audit_db: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant = Tenant.objects.create(name="Race", slug="race")
+    people = [
+        member(User.objects.create_user(f"{name}@example.com", PASSWORD), tenant, role).user
+        for name, role in (("buyer", "buyer"), ("one", "approver"), ("two", "approver"))
+    ]
+    with tenant_context(tenant):
+        forecast_run(people[0])
+        make_item("A")
+        services.generate(people[0])
+        order = Proposal.objects.get()
+        seen = content_hash(order.pk)
+    results: list[object] = []
+
+    def run(verb: str, actor: User) -> None:
+        common: dict[str, Any] = {
+            "actor": actor,
+            "check_mfa": lambda: None,
+            "reason": "x",
+            "seen_hash": seen,
+        }
+        try:
+            with tenant_context(tenant):
+                if verb == "approve":
+                    approve_proposal(order.pk, seen_revision=1, **common)
+                else:
+                    reject_proposal(order.pk, **common)
+            results.append(verb)
+        except Exception as exc:  # noqa: BLE001 (checked below)
+            results.append(exc)
+        finally:
+            connection.close()
+
+    # A generation or another approval holds the tenant for too long.
+    with monkeypatch.context() as patch, tenant_context(tenant), transaction.atomic():
+        patch.setattr(decisions, "LOCK_TIMEOUT", "200ms")
+        Tenant.objects.select_for_update(no_key=True).get(pk=tenant.pk)
+        thread = threading.Thread(target=run, args=("approve", people[1]))
+        thread.start()
+        thread.join(20)
+    assert [type(result) for result in results] == [decisions.Busy]
+    results.clear()
+
+    threads = [
+        threading.Thread(target=run, args=args)
+        for args in (("approve", people[1]), ("reject", people[2]))
+    ]
+    with tenant_context(tenant), transaction.atomic():
+        Proposal.objects.select_for_update().get(pk=order.pk)
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(0.5)
+            assert thread.is_alive()  # both wait for the proposal
+    for thread in threads:
+        thread.join(20)
+    (won,) = [result for result in results if isinstance(result, str)]
+    (lost,) = [result for result in results if not isinstance(result, str)]
+    assert isinstance(lost, Refused) and lost.reason is Refusal.DECIDED
+    with tenant_context(tenant):
+        order.refresh_from_db()
+        assert order.state == {"approve": "approved", "reject": "rejected"}[won]
+        assert Approval.objects.count() + Rejection.objects.count() == 1

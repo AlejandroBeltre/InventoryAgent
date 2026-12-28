@@ -38,7 +38,7 @@ from tenants.models import Tenant
 
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
-from tests.test_proposal_states import approve_now, move, on_order
+from tests.test_proposal_states import an_approver, approve_now, move, on_order
 from tests.test_proposals import forecast_run, generate, get, make_item, part, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -668,6 +668,7 @@ def test_a_change_waits_for_an_approval_that_is_under_way(
     raw write of a line is refused."""
     tenant = Tenant.objects.create(name="Race", slug="race")
     user = member(User.objects.create_user("race@example.com", PASSWORD), tenant, "buyer").user
+    approver = an_approver(tenant)
     with tenant_context(tenant):
         forecast_run(user)
         make_item("A")
@@ -699,7 +700,7 @@ def test_a_change_waits_for_an_approval_that_is_under_way(
 
     monkeypatch.setattr("proposals.approvals.change_state", change_state_later)
     with tenant_context(tenant):
-        approve(order.pk, actor=user, reason="x", seen_hash=seen)
+        approve(order.pk, actor=approver, reason="x", seen_hash=seen)
         thread.join(30)
         assert not thread.is_alive()
         order.refresh_from_db()

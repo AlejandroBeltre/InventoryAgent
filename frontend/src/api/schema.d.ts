@@ -868,6 +868,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/proposals/{id}/approve/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Approve exactly what the caller saw. Nothing is sent to the supplier.
+         *
+         *     With `risk_changed` the current risk checks are stored, and the proposal has a new
+         *     `revision`: read both again. A high-risk order is refused.
+         */
+        post: operations["proposals_approve_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/proposals/{id}/reject/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Reject what the caller saw, for good. */
+        post: operations["proposals_reject_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/purchases/": {
         parameters: {
             query?: never;
@@ -1286,6 +1325,13 @@ export interface components {
              */
             voided_at: string | null;
             voided_by: components["schemas"]["Person"] | null;
+        };
+        ApproveRequest: {
+            reason: string;
+            /** @description content_hash of the proposal that the person saw. */
+            content_hash: string;
+            /** @description revision of the risk checks that the person saw. */
+            revision: number;
         };
         /** @enum {unknown} */
         BlankEnum: "";
@@ -2847,8 +2893,9 @@ export interface components {
              * @description Null while its state never changed.
              */
             state_changed_at: string | null;
-            /** @description 1, and one more with every edit. */
+            /** @description 1, and one more with every edit, and with every approval that was refused because the risk checks had another outcome by then. */
             revision: number;
+            readonly created_by_me: boolean;
         };
         ProposalDetail: {
             readonly id: number;
@@ -2891,8 +2938,9 @@ export interface components {
              * @description Null while its state never changed.
              */
             state_changed_at: string | null;
-            /** @description 1, and one more with every edit. */
+            /** @description 1, and one more with every edit, and with every approval that was refused because the risk checks had another outcome by then. */
             revision: number;
+            readonly created_by_me: boolean;
             created_by: components["schemas"]["Person"];
             /** @description Everyone who edited it. None of them may approve it. */
             readonly editors: components["schemas"]["Person"][];
@@ -2902,6 +2950,12 @@ export interface components {
             content_hash: string;
             /** @description The latest approval, void or not. Null when nobody approved it. */
             readonly approval: components["schemas"]["Approval"] | null;
+            /** @description Null unless somebody rejected it. */
+            readonly rejection: components["schemas"]["Rejection"] | null;
+            /** @description Why the caller cannot approve it. Null when they can, after a fresh MFA check. The checks run again at that moment. */
+            readonly approve_refusal: (components["schemas"]["ProposalRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Why the caller cannot reject it. Null when they can, after a fresh MFA check. */
+            readonly reject_refusal: (components["schemas"]["ProposalRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
         };
         ProposalLine: {
             readonly id: number;
@@ -2930,6 +2984,8 @@ export interface components {
             /** @description The numbers and versions behind the line. */
             plan: components["schemas"]["ItemPlan"];
         };
+        /** @enum {string} */
+        ProposalRefusalEnum: "proposal_not_waiting" | "proposal_expired" | "creator" | "editor" | "role" | "high_risk";
         ProposalRun: {
             readonly id: number;
             forecast_run: number;
@@ -3011,6 +3067,19 @@ export interface components {
          * @enum {string}
          */
         ReasonEnum: "damage" | "loss" | "found" | "correction" | "other";
+        RejectRequest: {
+            reason: string;
+            /** @description content_hash of the proposal that the person saw. */
+            content_hash: string;
+        };
+        Rejection: {
+            /** @description Id of the person. */
+            rejected_by: number;
+            /** Format: date-time */
+            readonly rejected_at: string;
+            readonly reason: string;
+            readonly content_hash: string;
+        };
         /**
          * @description * `role_approver` - role_approver
          *     * `role_admin` - role_admin
@@ -5836,6 +5905,100 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    proposals_approve_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied, step_up_required, creator, editor, role, high_risk. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description proposal_not_waiting, proposal_expired, proposal_changed, risk_changed, proposal_busy. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    proposals_reject_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalDetail"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            /** @description permission_denied, step_up_required, creator, editor, role. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description proposal_not_waiting, proposal_expired, proposal_changed, proposal_busy. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     purchases_list: {

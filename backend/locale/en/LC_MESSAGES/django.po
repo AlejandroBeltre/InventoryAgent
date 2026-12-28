@@ -1081,3 +1081,30 @@ msgstr "category %(category)s: %(total)s of %(cap)s"
 
 msgid "The medium limit cannot be above the high limit."
 msgstr "The medium limit cannot be above the high limit."
+
+msgid "This proposal no longer waits for a decision."
+msgstr "This proposal no longer waits for a decision."
+
+msgid "This proposal expired. Generate new proposals to order these items."
+msgstr "This proposal expired. Generate new proposals to order these items."
+
+msgid "You created this proposal, so you cannot approve or reject it."
+msgstr "You created this proposal, so you cannot approve or reject it."
+
+msgid "You edited this proposal, so you cannot approve or reject it."
+msgstr "You edited this proposal, so you cannot approve or reject it."
+
+msgid "Only the Approver role can approve or reject a proposal."
+msgstr "Only the Approver role can approve or reject a proposal."
+
+msgid "This order is high risk, so it cannot be approved in the normal way."
+msgstr "This order is high risk, so it cannot be approved in the normal way."
+
+msgid "The proposal changed after you opened it. Look at the current version."
+msgstr "The proposal changed after you opened it. Look at the current version."
+
+msgid "The risk checks have a new result. Look at it before you decide."
+msgstr "The risk checks have a new result. Look at it before you decide."
+
+msgid "Another change is in progress. Nothing was decided. Try again in a moment."
+msgstr "Another change is in progress. Nothing was decided. Try again in a moment."

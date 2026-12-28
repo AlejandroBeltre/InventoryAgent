@@ -1,7 +1,8 @@
 """The risk checks of the proposals (FR-E1): reads their facts, runs `engine.risk`, stores all.
 
 `check_proposals` runs in the transaction that makes the proposals, so none exists without its
-checks, and `check_edited_proposal` in the one that edits a proposal. The rules and their limits are
+checks, `check_edited_proposal` in the one that edits a proposal, and `recheck_proposal` in the one
+that approves it. The rules and their limits are
 in `engine.risk`; this module only decides what they see:
 
 * prices     purchases of the item, from any supplier, in the last `price_history_days`. Free ones
@@ -159,13 +160,46 @@ def check_edited_proposal(proposal: Proposal, user: Any) -> None:
     _run_checks([proposal], proposal.run_id, timezone.now().date(), user)
 
 
+def recheck_proposal(proposal: Proposal, user: Any) -> bool:
+    """Run every check again now, on the same contents. For decisions.py, before an approval, in its
+    transaction and under its locks.
+
+    True when a check has another status or severity than the stored one, better or worse, or was
+    never stored. The new outcomes are then stored as a new revision of the proposal, and the
+    earlier ones stay as the record of what was known before. False writes nothing.
+    """
+    [(_same, checks)] = _outcomes([proposal], timezone.now().date())
+    stored = RiskCheck.objects.filter(proposal=proposal, revision=proposal.revision)
+    before = {(row.kind, row.line_id): (row.status, row.severity) for row in stored}
+    if before == {(row.kind, row.line_id): (row.status, row.severity) for row in checks}:
+        return False
+    proposal.revision += 1
+    Proposal.objects.checked_write(proposal.pk, revision=proposal.revision)
+    for check in checks:
+        check.revision = proposal.revision
+    _store([(proposal, checks)], proposal.run_id, user)
+    return True
+
+
 def _run_checks(proposals: Sequence[Proposal], run_id: int, as_of: date, user: Any) -> None:
+    _store(_outcomes(proposals, as_of), run_id, user)
+
+
+def _outcomes(
+    proposals: Sequence[Proposal], as_of: date
+) -> Iterator[tuple[Proposal, list[RiskCheck]]]:
+    """The checks of each proposal, not saved."""
     limits = {code: load_risk_thresholds(code) for code in {p.currency_code for p in proposals}}
     facts = _read_facts(proposals, as_of, max((x.split_days for x in limits.values()), default=1))
-    outcomes: Counter[str] = Counter()
     for proposal in proposals:
         checks = _order_checks(proposal, facts, limits[proposal.currency_code])
         checks += _line_checks(proposal, as_of, limits[proposal.currency_code])
+        yield proposal, checks
+
+
+def _store(checked: Iterable[tuple[Proposal, Sequence[RiskCheck]]], run_id: int, user: Any) -> None:
+    outcomes: Counter[str] = Counter()
+    for proposal, checks in checked:
         _save(proposal, checks, user)
         outcomes.update(check.status for check in checks)
     if outcomes[RiskStatus.FAILED]:

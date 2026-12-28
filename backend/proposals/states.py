@@ -19,8 +19,8 @@ A proposal expires at its `expires_at` (FR-F6). From then on `change_state` refu
 with ProposalExpired, whether or not the job of expiry.py has run, and the database refuses it too.
 
 `change_state` knows which moves exist, not who may make them. The rules of an approval (another
-person, fresh MFA) belong to the approve endpoint, so nothing may pass APPROVED here except
-approvals.py. tests/test_proposal_states.py lists every caller.
+person, fresh MFA) belong to decisions.py, so nothing may pass APPROVED here except approvals.py,
+and nothing REJECTED except decisions.py. tests/test_proposal_states.py lists every caller.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ from datetime import datetime
 from typing import Any
 
 from audit.services import record_event
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from .contents import content_hash
@@ -44,6 +44,9 @@ TRANSITIONS: Mapping[State, frozenset[State]] = {
     State.CANCELLED: frozenset(),
     State.ORDERED: frozenset(),
 }
+
+# The refusal of the database (migration 0005), whose clock can be ahead of ours.
+_LATE = "an expired proposal cannot be approved"
 
 _EVENTS = {
     State.PROPOSED: "proposal.approval_voided",
@@ -128,13 +131,18 @@ def change_state(
         proposal.state = to
         proposal.state_changed_at = now
         proposal.replaced_by = replaced_by
-        Proposal.objects.checked_write(
-            proposal_id,
-            state=to,
-            approved_at=proposal.approved_at,
-            state_changed_at=now,
-            replaced_by=replaced_by,
-        )
+        try:
+            Proposal.objects.checked_write(
+                proposal_id,
+                state=to,
+                approved_at=proposal.approved_at,
+                state_changed_at=now,
+                replaced_by=replaced_by,
+            )
+        except IntegrityError as exc:
+            if _LATE not in str(exc):
+                raise
+            raise ProposalExpired(proposal_id, proposal.expires_at) from exc
         record_event(
             event_type=_EVENTS[to],
             actor=actor,

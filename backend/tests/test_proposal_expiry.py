@@ -25,7 +25,7 @@ from tenants.models import Tenant
 
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
-from tests.test_proposal_states import a_proposal, approve_now, raw_state
+from tests.test_proposal_states import a_proposal, an_approver, approve_now, raw_state
 from tests.test_proposals import forecast_run, generate, get, make_item, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -159,6 +159,7 @@ def test_the_time_is_checked_after_the_wait_for_the_row(
     """An approval that starts in time and gets the row after it is refused."""
     tenant = Tenant.objects.create(name="Race", slug="race")
     buyer = member(User.objects.create_user("race@example.com", PASSWORD), tenant, "buyer").user
+    approver = an_approver(tenant)
     with tenant_context(tenant):
         forecast_run(buyer)
         make_item("A")
@@ -169,7 +170,7 @@ def test_the_time_is_checked_after_the_wait_for_the_row(
     def approve() -> None:
         try:
             with tenant_context(tenant):
-                results.append(approve_now(proposal, buyer))
+                results.append(approve_now(proposal, approver))
         except BaseException as exc:  # noqa: BLE001 (shown by the assertion below)
             results.append(exc)
         finally:
