@@ -49,13 +49,14 @@ def lock_allowed_actions(user: User) -> frozenset[Action]:
     membership row is locked. Take this lock before those of the tenant and of any
     other row (accounts/locking.py)."""
     current = get_current_tenant()
-    if not User.objects.filter(pk=user.pk, is_active=True).exists():
-        return frozenset()
     membership = (
         Membership.objects.select_for_update(no_key=True)
         .filter(user_id=user.pk, tenant=current, is_active=True)
         .first()
     )
+    # After the wait for the lock: the user may have been deactivated in it.
+    if not User.objects.filter(pk=user.pk, is_active=True).exists():
+        return frozenset()
     return _actions_of(membership)
 
 

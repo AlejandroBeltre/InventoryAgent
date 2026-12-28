@@ -43,8 +43,8 @@ from tests.test_proposal_states import (
     a_proposal,
     approve_now,
     on_order,
+    order_now,
     plan_of_run,
-    record_placement,
 )
 from tests.test_proposals import add_forecast, forecast_run, generate, make_item, tenant
 
@@ -65,8 +65,7 @@ def order(world: World, tenant: Tenant) -> Proposal:
 
 def mark_ordered(world: World, order: Proposal) -> None:
     with tenant_context(order.tenant):
-        record_placement(order, world.a.users["buyer"])
-        change_state(order.pk, State.ORDERED, actor=world.a.users["buyer"])
+        order_now(order, world.a.users["buyer"])
 
 
 def body_for(shown: dict[str, Any]) -> dict[str, Any]:
@@ -469,13 +468,14 @@ def test_the_database_asks_for_the_record_of_that_state(
                 Cancellation.objects.create(**values)
         with pytest.raises(IntegrityError, match="only with a record"), transaction.atomic():
             change_state(order.pk, State.CANCELLED, actor=buyer, details={"reason": "x"})
-        Cancellation.objects.create(cancelled_from="approved", reason="x", **common)
-        record_placement(order, buyer)
-        change_state(order.pk, State.ORDERED, actor=buyer)
-        with pytest.raises(IntegrityError, match="only with a record"), transaction.atomic():
-            change_state(order.pk, State.CANCELLED, actor=buyer, details={"reason": "x"})
-        order.refresh_from_db()
-        assert order.state == "ordered"
+        with transaction.atomic():
+            Cancellation.objects.create(cancelled_from="approved", reason="x", **common)
+            order_now(order, buyer)
+            with pytest.raises(IntegrityError, match="only with a record"), transaction.atomic():
+                change_state(order.pk, State.CANCELLED, actor=buyer, details={"reason": "x"})
+            order.refresh_from_db()
+            assert order.state == "ordered"
+            transaction.set_rollback(True)  # a commit would refuse the record that is left
 
 
 # ---- at the same time ---------------------------------------------------------------------------
@@ -497,8 +497,7 @@ def test_a_cancellation_waits_for_a_generation_and_only_one_wins(
         services.generate(buyer)
         order = Proposal.objects.get()
         approve_now(order, approver)
-        record_placement(order, buyer)
-        change_state(order.pk, State.ORDERED, actor=buyer)
+        order_now(order, buyer)
         seen = content_hash(order.pk)
     results: list[object] = []
 

@@ -41,6 +41,7 @@ from tests.test_policies import call, code
 from tests.test_proposal_states import (
     a_proposal,
     approve_now,
+    order_now,
     record_cancellation,
     record_placement,
 )
@@ -277,8 +278,7 @@ def test_an_order_counts_on_the_day_it_was_ordered_not_approved(
     with tenant_context(tenant):
         item = make_item("A")
         first = order(world, approve=True)
-        record_placement(first, approver)
-        change_state(first.pk, State.ORDERED, actor=approver)
+        order_now(first, approver)
         move_times(first, approved_at=now - timedelta(days=40))
         assert spent() == {("Main", False): D(60)}
         assert risk._item_facts(Proposal(pk=first.pk + 1), [item.pk], TODAY, DEFAULT_THRESHOLDS)[

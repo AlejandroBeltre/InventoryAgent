@@ -1,9 +1,15 @@
 """The reference of an order that was placed with the supplier, and the stored PDFs (S5-08).
 
-A trigger of its own refuses `approved` to `ordered` without a Placement of the same tenant. The one
-of the states (0009) stays as it is.
+The database checks that they agree with the proposal, as migration 0011 does for the decisions. The
+triggers of 0009 and 0011 stay as they are.
+
+1. `approved` to `ordered` needs a Placement of the same tenant.
+2. Both records belong to the tenant of their proposal.
+3. Only an ordered or a cancelled proposal has a Placement. Checked when the transaction ends,
+   because the Placement comes first. Not on SQLite, which cannot do that.
 """
 
+from importlib import import_module
 from typing import Any
 
 import django.db.models.deletion
@@ -12,7 +18,10 @@ from django.db import migrations, models
 from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from forecasts.migrations._never_changes import never_changes_trigger
 
-TABLE = "proposals_proposal"
+records: Any = import_module("proposals.migrations.0011_decision_records")
+
+TABLE = records.PROPOSAL
+PLACEMENT = "proposals_placement"
 TRIGGER = "proposals_proposal_placed"
 UNPLACED = "an approved proposal is marked as ordered only with a record of who and the reference"
 _UNPLACED_WHEN = """
@@ -21,6 +30,69 @@ _UNPLACED_WHEN = """
         WHERE proposal_id = NEW.id AND tenant_id = NEW.tenant_id
     )
 """
+
+
+TENANT_TABLES = (PLACEMENT, "proposals_orderdocument")
+_OTHER_TENANT_WHEN = f"NEW.tenant_id <> (SELECT tenant_id FROM {TABLE} WHERE id = NEW.proposal_id)"  # noqa: S608
+OTHER_TENANT = "a record of an order belongs to the tenant of its proposal"
+FITS_STATE = "proposals_placement_fits_state"
+NOT_ORDERED = "only an ordered or cancelled proposal has a placement"
+
+
+def create_record_triggers(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    postgres = schema_editor.connection.vendor == "postgresql"
+    for table in TENANT_TABLES:
+        name = f"{table}_tenant"
+        if postgres:
+            schema_editor.execute(f"""
+                CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN
+                    IF {_OTHER_TENANT_WHEN} THEN
+                        RAISE EXCEPTION '{OTHER_TENANT}' USING ERRCODE = 'check_violation';
+                    END IF;
+                    RETURN NULL;
+                END;
+                $$
+            """)
+            schema_editor.execute(f"""
+                CREATE TRIGGER {name} AFTER INSERT ON {table}
+                FOR EACH ROW EXECUTE FUNCTION {name}()
+            """)
+        else:
+            schema_editor.execute(f"""
+                CREATE TRIGGER {name} AFTER INSERT ON {table} WHEN {_OTHER_TENANT_WHEN}
+                BEGIN SELECT RAISE(ABORT, '{OTHER_TENANT}'); END
+            """)
+    if not postgres:
+        return
+    schema_editor.execute(f"""
+        CREATE FUNCTION {FITS_STATE}() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            IF NOT EXISTS (
+                SELECT 1 FROM {TABLE}
+                WHERE id = NEW.proposal_id AND state IN ('ordered', 'cancelled')
+            ) THEN
+                RAISE EXCEPTION '{NOT_ORDERED}' USING ERRCODE = 'integrity_constraint_violation';
+            END IF;
+            RETURN NULL;
+        END;
+        $$
+    """)  # noqa: S608
+    schema_editor.execute(f"""
+        CREATE CONSTRAINT TRIGGER {FITS_STATE} AFTER INSERT ON {PLACEMENT}
+        DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {FITS_STATE}()
+    """)
+
+
+def drop_record_triggers(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    postgres = schema_editor.connection.vendor == "postgresql"
+    names = [(table, f"{table}_tenant") for table in TENANT_TABLES]
+    if postgres:
+        names.append((PLACEMENT, FITS_STATE))
+    for table, name in names:
+        schema_editor.execute(f"DROP TRIGGER {name}" + (f" ON {table}" if postgres else ""))
+        if postgres:
+            schema_editor.execute(f"DROP FUNCTION {name}()")
 
 
 def create_trigger(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
@@ -70,7 +142,7 @@ def refuse_to_lose_records(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("proposals", "0010_justification"),
+        ("proposals", "0011_decision_records"),
         ("tenants", "0006_exchange_rate"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -210,6 +282,7 @@ class Migration(migrations.Migration):
         never_changes_trigger("proposals_orderdocument"),
         never_changes_trigger("proposals_placement"),
         migrations.RunPython(create_trigger, drop_trigger),
+        migrations.RunPython(create_record_triggers, drop_record_triggers),
         # Last, so that it runs first on the way back.
         migrations.RunPython(migrations.RunPython.noop, refuse_to_lose_records),
     ]

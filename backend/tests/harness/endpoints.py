@@ -25,6 +25,7 @@ from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, Stoc
 from imports import views as import_views
 from imports.models import ImportFile, ImportJob, ImportRowError
 from policies.models import PolicySettings, RiskSettings
+from proposals.approvals import approve
 from proposals.contents import content_hash
 from proposals.models import (
     Approval,
@@ -38,8 +39,10 @@ from proposals.models import (
     ProposalRun,
     Rejection,
     RiskCheck,
+    State,
 )
 from proposals.serializers import PlanInputsSerializer, PlanNumbersSerializer
+from proposals.states import change_state
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -1172,7 +1175,7 @@ def _seed_risk_check(tenant: Tenant) -> RiskCheck:
         status="INSUFFICIENT_DATA",
         severity="MEDIUM",
         reason="NO_FORECAST",
-        rules_version="risk-2",
+        rules_version="risk-3",
         numbers={"quantity": "4.000"},
     )
     return check
@@ -1183,50 +1186,45 @@ def _secret_reason(proposal: Proposal) -> str:
 
 
 def _seed_decided(tenant: Tenant) -> Proposal:
-    """With the people and texts that the detail nests: an editor, a void approval, a rejection and
-    a cancellation."""
+    """With the people and texts that the detail nests: an editor, a void approval and a
+    cancellation. A second proposal has a rejection with the same text: no proposal can have both.
+    """
     proposal: Proposal = _seed_line(tenant).proposal
-    token, now = _fresh(), timezone.now()
-    people = [
+    secret, token, now = _secret_reason(proposal), _fresh(), timezone.now()
+    editor, approver = [
         member(User.objects.create_user(f"{name}-{token}@example.com", PASSWORD), tenant, role).user
         for name, role in (("editor", "buyer"), ("approver", "approver"))
     ]
     seen = content_hash(proposal.pk)
-    ProposalEdit.objects.create(proposal=proposal, revision=2, edited_by=people[0], edited_at=now)
-    Approval.objects.create(
-        proposal=proposal,
-        content_hash=seen,
-        approved_by=people[1],
-        approved_at=now,
-        reason="",
-        justification=_secret_reason(proposal),
-        revision=1,
-        risk_severity="HIGH",
-        voided_at=now,
-        voided_by=people[0],
-    )
-    Rejection.objects.create(
-        proposal=proposal,
-        content_hash=seen,
-        rejected_by=people[1],
-        rejected_at=now,
-        reason=_secret_reason(proposal),
-    )
+    ProposalEdit.objects.create(proposal=proposal, revision=2, edited_by=editor, edited_at=now)
+    # It has no risk checks, so it is high risk.
+    approve(proposal.pk, actor=approver, seen_hash=seen, justification=secret)
     Cancellation.objects.create(
         proposal=proposal,
         cancelled_from="approved",
         content_hash=seen,
-        cancelled_by=people[0],
+        cancelled_by=editor,
         cancelled_at=now,
-        reason=_secret_reason(proposal),
+        reason=secret,
     )
     Placement.objects.create(
         proposal=proposal,
         order_reference=f"secret-reference-{proposal.supplier.name}",
         content_hash=seen,
-        placed_by=people[0],
+        placed_by=editor,
         placed_at=now,
     )
+    change_state(proposal.pk, State.CANCELLED, actor=editor, details={"reason": secret})
+
+    rejected = _seed_line(tenant).proposal
+    Rejection.objects.create(
+        proposal=rejected,
+        content_hash=content_hash(rejected.pk),
+        rejected_by=approver,
+        rejected_at=now,
+        reason=secret,
+    )
+    change_state(rejected.pk, State.REJECTED, actor=approver)
     return proposal
 
 

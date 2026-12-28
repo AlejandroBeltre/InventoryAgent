@@ -23,9 +23,15 @@ from proposals.states import change_state
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
-from engine.risk import DEFAULT_THRESHOLDS, RiskReason
+from engine.risk import DEFAULT_THRESHOLDS, RULES_VERSION, RiskReason
 from tests.harness.world import World
-from tests.test_proposal_states import approve_now, record_cancellation, record_placement
+from tests.test_proposal_states import (
+    approve_now,
+    order_now,
+    record_cancellation,
+    record_placement,
+    record_rejection,
+)
 from tests.test_proposals import (
     PRIVATE,
     TODAY,
@@ -89,7 +95,7 @@ def test_an_ordinary_order_passes_every_check(world: World, tenant: Tenant) -> N
     }
     assert {row["severity"] for row in checks.values()} == {None}
     assert risk_of(proposal) == (None, 0, 0)
-    assert {row["rules_version"] for row in checks.values()} == {"risk-2"}
+    assert {row["rules_version"] for row in checks.values()} == {RULES_VERSION}
     assert (checks["NEW_SUPPLIER"]["line"], checks["NEW_SUPPLIER"]["item_sku"]) == (None, None)
     assert (checks["QUANTITY"]["line"], checks["QUANTITY"]["item_sku"]) == (line["id"], "A")
     # 5 in stock and 24 ordered, for a need of 20.
@@ -231,6 +237,8 @@ def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
                     record_cancellation(first, world.a.users["approver"])
                 if state == "ordered":
                     record_placement(first, world.a.users["approver"])
+                if state == "rejected":
+                    record_rejection(first, world.a.users["approver"])
                 change_state(
                     first.pk, State(state), actor=world.a.users["approver"], details={"reason": "x"}
                 )
@@ -264,8 +272,7 @@ def test_an_approved_order_stays_a_fact_until_it_is_ordered(world: World, tenant
         assert orders() == []
         approve_now(first, approver)
         assert orders() == [(first.supplier_id, TODAY, Decimal(24), True)]
-        record_placement(first, approver)
-        change_state(first.pk, State.ORDERED, actor=approver)
+        order_now(first, approver)
         assert orders() == []
 
 

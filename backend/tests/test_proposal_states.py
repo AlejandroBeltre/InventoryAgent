@@ -29,6 +29,7 @@ from proposals.models import (
     DirectWriteForbidden,
     Placement,
     Proposal,
+    Rejection,
     State,
 )
 from proposals.positions import StockPosition, read_positions
@@ -138,6 +139,24 @@ def record_placement(proposal: Proposal, actor: Any) -> Placement:
     return placement
 
 
+def order_now(proposal: Proposal, actor: Any) -> None:
+    with transaction.atomic():
+        record_placement(proposal, actor)
+        change_state(proposal.pk, State.ORDERED, actor=actor)
+
+
+def record_rejection(proposal: Proposal, actor: Any) -> Rejection:
+    """What the database asks for before a transaction that rejects a proposal ends."""
+    rejection: Rejection = Rejection.objects.create(
+        proposal=proposal,
+        content_hash=content_hash(proposal.pk),
+        rejected_by=actor,
+        rejected_at=timezone.now(),
+        **REASON,
+    )
+    return rejection
+
+
 def an_approver(tenant: Tenant) -> User:
     user = User.objects.create_user("second@example.com", PASSWORD)
     return member(user, tenant, "approver").user
@@ -151,6 +170,8 @@ def move(world: World, proposal: Proposal, state: State) -> Proposal:
         record_cancellation(proposal, actor)
     if state is State.ORDERED:
         record_placement(proposal, actor)
+    if state is State.REJECTED:
+        record_rejection(proposal, actor)
     if state not in (State.PROPOSED, State.APPROVED):
         change_state(proposal.pk, state, actor=actor, details=REASON)
     proposal.refresh_from_db()
@@ -190,6 +211,8 @@ def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: Sta
                     record_cancellation(proposal, user)
                 if new is State.ORDERED:
                     record_placement(proposal, user)
+                if new is State.REJECTED:
+                    record_rejection(proposal, user)
                 change_state(proposal.pk, new, actor=user, details=REASON)
             if approval := Approval.objects.first():
                 expected["approval"] = approval.pk
@@ -337,8 +360,7 @@ def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
         approve_now(proposal, world.a.users["approver"])
         for state in (State.APPROVED, State.ORDERED):
             if state is State.ORDERED:
-                record_placement(proposal, world.a.users["buyer"])
-                change_state(proposal.pk, state, actor=world.a.users["buyer"])
+                order_now(proposal, world.a.users["buyer"])
             for details in (None, {}, {"reason": None}, {"reason": "  "}):
                 with pytest.raises(ValueError, match="needs a reason"):
                     change_state(

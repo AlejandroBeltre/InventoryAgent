@@ -29,8 +29,9 @@ from tests.test_proposal_states import (
     a_proposal,
     an_approver,
     approve_now,
+    order_now,
     raw_state,
-    record_placement,
+    record_rejection,
 )
 from tests.test_proposals import forecast_run, generate, get, make_item, tenant
 
@@ -130,8 +131,7 @@ def test_it_can_be_approved_until_that_moment(
         at(monkeypatch, proposal.expires_at + MINUTE)
         # An approval in time stays, also when the order is placed later.
         assert tasks.expire_proposals() == 0
-        record_placement(proposal, world.a.users["buyer"])
-        change_state(proposal.pk, State.ORDERED, actor=world.a.users["buyer"])
+        order_now(proposal, world.a.users["buyer"])
 
 
 def test_the_database_refuses_a_late_approval_too(world: World, tenant: Tenant) -> None:
@@ -143,7 +143,9 @@ def test_the_database_refuses_a_late_approval_too(world: World, tenant: Tenant) 
             proposal = a_proposal(world)
         with pytest.raises(IntegrityError, match="expired proposal cannot be approved"):
             raw_state(proposal, "approved")
-        raw_state(proposal, "rejected")
+        with transaction.atomic():
+            raw_state(proposal, "rejected")
+            transaction.set_rollback(True)
 
 
 def test_a_voided_approval_keeps_its_time(
@@ -240,6 +242,7 @@ def test_a_decision_that_comes_first_wins(
         proposal = a_proposal(world, overdue=True)
 
         def after_a_rejection(*args: Any, **kwargs: Any) -> Any:
+            record_rejection(proposal, world.a.users["approver"])
             real(proposal.pk, State.REJECTED, actor=world.a.users["approver"])
             return real(*args, **kwargs)
 

@@ -38,7 +38,7 @@ from tenants.models import Tenant
 
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
-from tests.test_proposal_states import an_approver, approve_now, move, on_order, record_placement
+from tests.test_proposal_states import an_approver, approve_now, move, on_order, order_now
 from tests.test_proposals import forecast_run, generate, get, make_item, part, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -108,8 +108,7 @@ def test_only_the_contents_change_the_hash(world: World, tenant: Tenant, order: 
         before = content_hash(order.pk)
         approve_now(order, world.a.users["approver"])
         assert content_hash(order.pk) == before
-        record_placement(order, world.a.users["buyer"])
-        change_state(order.pk, State.ORDERED, actor=world.a.users["buyer"])
+        order_now(order, world.a.users["buyer"])
         assert content_hash(order.pk) == before
 
 
@@ -129,8 +128,7 @@ def test_a_change_in_the_catalog_does_not_change_an_approved_order(
     assert (line["item_sku"], line["item_name"], line["stock_unit"]) == ("A", "name A", "bag")
     assert (line["pack_size"], line["pack_unit"], line["unit_cost"]) == ("12.000", "box", "2.5000")
     with tenant_context(tenant):
-        record_placement(order, world.a.users["buyer"])
-        change_state(order.pk, State.ORDERED, actor=world.a.users["buyer"])
+        order_now(order, world.a.users["buyer"])
 
 
 def test_there_is_no_hash_of_another_tenants_proposal(world: World, order: Proposal) -> None:
@@ -220,6 +218,8 @@ def test_the_state_cannot_become_approved_without_an_approval(
                 approved_by=approver,
                 approved_at=timezone.now(),
                 reason="x",
+                revision=1,
+                risk_severity="MEDIUM",
             )
             change_state(order.pk, State.APPROVED, actor=approver)
         # Nor again with one that was voided.

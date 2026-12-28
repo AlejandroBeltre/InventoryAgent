@@ -1,4 +1,4 @@
-.PHONY: test lint up down format db-check
+.PHONY: test test-approval lint up down format db-check
 
 PY ?= python
 
@@ -6,6 +6,13 @@ test:
 	cd engine && $(PY) -m pytest
 	cd backend && $(PY) -m pytest
 	npm --prefix frontend run test
+
+# The approval integrity suite (NFR-3, AC-2), a CI check of its own. Naming the files makes a missing
+# one an error.
+test-approval:
+	cd backend && $(PY) -m pytest tests/test_approval_integrity.py tests/test_proposal_states.py \
+		tests/test_proposal_approvals.py tests/test_proposal_expiry.py \
+		tests/test_proposal_decisions.py tests/test_proposal_cancel.py
 
 lint:
 	$(PY) -m ruff check backend engine

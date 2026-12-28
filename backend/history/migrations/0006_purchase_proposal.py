@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
     dependencies = [
         ("history", "0005_stockout_has_no_stock"),
-        ("proposals", "0011_order_placement"),
+        ("proposals", "0012_order_placement"),
     ]
 
     operations = [
