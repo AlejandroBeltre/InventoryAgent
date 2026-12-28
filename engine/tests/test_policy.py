@@ -46,14 +46,17 @@ def _periods(weeks: Sequence[Week]) -> tuple[PeriodForecast, ...]:
     )
 
 
-def _forecast(weeks: Sequence[Week], status: ForecastStatus = ForecastStatus.OK) -> ForecastResult:
+def _forecast(
+    weeks: Sequence[Week], status: ForecastStatus = ForecastStatus.OK, *, missing: int = 0
+) -> ForecastResult:
+    """`missing`: how many of the weeks were over at the cutoff, without imported sales."""
     return ForecastResult(
         key=SeriesKey("item", "main"),
         status=status,
         model="any",
         parameters={},
         library_versions={},
-        data_cutoff=MONDAY - timedelta(days=1),
+        data_cutoff=MONDAY + timedelta(days=7 * missing - 1),
         levels=QuantileLevels(),
         periods=_periods(weeks),
     )
@@ -68,6 +71,7 @@ def _inputs(
     pack: str = "1",
     on_hand: str | None = "0",
     on_order: str = "0",
+    stock_date: date = MONDAY - timedelta(days=1),
 ) -> ReorderInputs:
     return ReorderInputs(
         horizon=PlanningHorizon(lead, review),
@@ -75,6 +79,7 @@ def _inputs(
         moq=D(moq),
         pack_size=D(pack),
         on_hand=None if on_hand is None else D(on_hand),
+        stock_date=None if on_hand is None else stock_date,
         on_order=D(on_order),
     )
 
@@ -107,6 +112,7 @@ inputs_of_any_kind = st.builds(
     moq=_quantity("0.001"),
     pack_size=_quantity("0.001", "5000"),
     on_hand=_quantity("0", "1000000"),
+    stock_date=st.just(MONDAY - timedelta(days=1)),
     on_order=_quantity(),
 )
 
@@ -273,6 +279,53 @@ def test_a_started_week_counts() -> None:
     assert _numbers(forecast, _inputs(lead=8)).reorder_point == 30
 
 
+# --- weeks whose sales are missing -------------------------------------------------------------
+
+LATE = _forecast([("60", "100", "140")] * 4, missing=2)  # and then two weeks of horizon
+
+
+@pytest.mark.parametrize(
+    ("day", "weeks"),
+    [
+        (-1, 4),  # stock from before the missing weeks: both have left the shelf
+        (5, 4),  # the first missing week was not over
+        (6, 3),
+        (13, 2),
+        (15, 2),  # counted after the cutoff: the weeks of the horizon all stay
+        (40, 2),
+    ],
+)
+def test_missing_weeks_count_until_the_stock_was_counted(day: int, weeks: int) -> None:
+    n = _numbers(LATE, _inputs(stock_date=MONDAY + timedelta(days=day)))
+    assert n.demand.expected == 100 * weeks
+    assert n.demand_from == MONDAY + timedelta(days=7 * (4 - weeks))
+
+
+def test_the_missing_weeks_do_not_count_as_horizon() -> None:
+    plan = plan_order(LATE, _inputs(lead=14))
+    assert (plan.reason, plan.numbers) == (PolicyReason.FORECAST_TOO_SHORT, None)
+
+
+def test_a_started_week_without_sales_yet_is_not_missing() -> None:
+    forecast = replace(LATE, data_cutoff=MONDAY + timedelta(days=2))
+    assert _numbers(forecast, _inputs()).demand.expected == 200
+
+
+def test_stock_older_than_the_forecast_gives_no_plan() -> None:
+    plan = plan_order(LATE, _inputs(stock_date=MONDAY - timedelta(days=2)))
+    assert (plan.reason, plan.numbers) == (PolicyReason.STOCK_OUTDATED, None)
+    assert plan.status is PolicyStatus.INSUFFICIENT_DATA
+
+
+def test_a_miss_in_a_skipped_week_still_counts_after_it() -> None:
+    """A random walk, weeks 3 and 4 only. Misses of weeks 1 to 4 count 2, 2, 2 and 1 times."""
+    periods = _periods([_normal_week(1000, 10 * math.sqrt(k)) for k in range(1, 5)])
+    total = demand_total(periods, QuantileLevels(), D("0.95"), skip=2)
+    assert total.expected == 2000
+    spread = float(total.safety_stock) / NormalDist().inv_cdf(0.95)
+    assert spread == pytest.approx(10 * math.sqrt(13), abs=0.01)
+
+
 # --- no numbers --------------------------------------------------------------------------------
 
 WEEK: Week = ("1", "2", "3")
@@ -336,6 +389,11 @@ def test_impossible_inputs_are_refused(wrong: dict[str, str]) -> None:
         _inputs(**wrong)  # type: ignore[arg-type]
 
 
+def test_a_stock_without_its_date_is_refused() -> None:
+    with pytest.raises(ValueError, match="together"):
+        replace(_inputs(), stock_date=None)
+
+
 def test_a_float_is_refused() -> None:
     with pytest.raises(ValueError, match="pack_size"):
         replace(_inputs(), pack_size=1.5)  # type: ignore[arg-type]
@@ -351,8 +409,11 @@ def test_with_the_forecast_of_a_model() -> None:
     history = SkuHistory(SkuStockHistory(SeriesKey("item", "main"), [], [], []), sales)
     series = build_weekly_series(history, as_of=MONDAY + timedelta(days=7 * 40 - 1))
     (forecast,) = registry.create("naive_baseline").forecast([ForecastRequest(series, 3)])
-    n = _numbers(forecast, _inputs(lead=14, moq="24", pack="12"))
+    n = _numbers(forecast, _inputs(lead=14, moq="24", pack="12", stock_date=series.as_of))
     summed_highs = sum(p.high for p in forecast.periods)
     assert sum(p.median for p in forecast.periods) < n.reorder_point
-    assert _numbers(forecast, _inputs(lead=14, level="0.9")).reorder_point < summed_highs
+    assert (
+        _numbers(forecast, _inputs(lead=14, level="0.9", stock_date=series.as_of)).reorder_point
+        < summed_highs
+    )
     assert n.quantity % 12 == 0

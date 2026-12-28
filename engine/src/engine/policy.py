@@ -17,6 +17,15 @@ it, so the stock has to last for both. That is why the reorder point is also the
 order fills up to. The horizon is counted in whole weeks, and a started week counts
 (`PlanningHorizon.weeks`).
 
+When the latest sales are missing
+---------------------------------
+A forecast can start before the data cutoff, because the client has not imported the sales of the
+last weeks. It then covers those weeks first and the horizon after them. What was sold in them has
+left the shelf, unless the stock is newer. So the demand also counts each of these weeks that was
+not over on `stock_date`, the last day whose sales and deliveries are in the stock on hand. The
+reorder point includes them. Stock that is older than the start of the forecast gives no plan: the
+sales between the two are in neither number.
+
 Demand over the whole horizon
 -----------------------------
 The forecast gives quantiles per week. Adding up the weekly high quantiles is wrong: it assumes that
@@ -35,7 +44,8 @@ mean and its spread:
   `c1 = s1` and `ck = sqrt(sk^2 - s(k-1)^2)` (0 where the spread does not grow), the variance of the
   total is the sum of the squares of `c1`, `c1 + c2`, `c1 + c2 + c3` and so on. This is exact for
   the naive method and for exponential smoothing without a trend, where a miss stays in full or in
-  one fixed part.
+  one fixed part. Weeks that the stock already contains are not in the total, but a miss that
+  started in them still counts in the weeks after.
 * The total at the service level is the mean plus the spread times the normal value of that level.
 
 Known limits
@@ -67,12 +77,13 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, timedelta
 from decimal import ROUND_CEILING, ROUND_HALF_EVEN, Decimal, localcontext
 from enum import StrEnum
 from statistics import NormalDist
 
 from engine.forecasting import ForecastResult, ForecastStatus, PeriodForecast, QuantileLevels
-from engine.weekly import PlanningHorizon
+from engine.weekly import PlanningHorizon, week_start
 
 # Stored with every plan. Change it with every change that can alter a number; never reuse one.
 FORMULA_VERSION = "reorder-1"
@@ -96,6 +107,7 @@ class PolicyReason(StrEnum):
     NO_FORECAST = "NO_FORECAST"  # the item has none, or its data was not enough for the model
     FORECAST_TOO_SHORT = "FORECAST_TOO_SHORT"  # fewer weeks than lead time plus review period
     STOCK_UNKNOWN = "STOCK_UNKNOWN"
+    STOCK_OUTDATED = "STOCK_OUTDATED"  # older than the start of the forecast
     FORECAST_FAILED = "FORECAST_FAILED"
 
 
@@ -106,6 +118,7 @@ _STATUS = {
     PolicyReason.NO_FORECAST: PolicyStatus.INSUFFICIENT_DATA,
     PolicyReason.FORECAST_TOO_SHORT: PolicyStatus.INSUFFICIENT_DATA,
     PolicyReason.STOCK_UNKNOWN: PolicyStatus.INSUFFICIENT_DATA,
+    PolicyReason.STOCK_OUTDATED: PolicyStatus.INSUFFICIENT_DATA,
     PolicyReason.FORECAST_FAILED: PolicyStatus.FAILED,
 }
 
@@ -129,6 +142,7 @@ class ReorderInputs:
     moq: Decimal
     pack_size: Decimal  # stock units per pack
     on_hand: Decimal | None  # None: not known
+    stock_date: date | None  # the last day whose sales and deliveries are in on_hand
     on_order: Decimal  # ordered and not received yet
 
     def __post_init__(self) -> None:
@@ -142,6 +156,8 @@ class ReorderInputs:
         _check_quantity("moq", self.moq, above_zero=True)
         _check_quantity("pack_size", self.pack_size, above_zero=True)
         _check_quantity("on_order", self.on_order)
+        if (self.on_hand is None) != (self.stock_date is None):
+            raise ValueError("on_hand and stock_date must be given together")
         if self.on_hand is not None:
             _check_quantity("on_hand", self.on_hand)
 
@@ -161,6 +177,7 @@ class DemandTotal:
 @dataclass(frozen=True)
 class OrderNumbers:
     demand: DemandTotal
+    demand_from: date  # the Monday of the first week in `demand`
     position: Decimal
     shortage: Decimal  # zero if there is none
     packs: int
@@ -192,14 +209,21 @@ def _normal_value(level: float) -> Decimal:
 
 
 def demand_total(
-    periods: Sequence[PeriodForecast], levels: QuantileLevels, service_level: Decimal
+    periods: Sequence[PeriodForecast],
+    levels: QuantileLevels,
+    service_level: Decimal,
+    *,
+    skip: int = 0,
 ) -> DemandTotal:
-    """The demand of all these weeks together, see the module docstring.
+    """The demand of these weeks together, without the first `skip`; see the module docstring.
+
+    `periods` starts with the first week of the forecast, also when that week is skipped: the
+    spread of the later ones includes what was missed in it.
 
     `levels` are those of the forecast. They must lie far enough from the median to say something
     about the mean (their normal values multiplied give at least 1); the default 10% and 90% do.
     """
-    if not periods:
+    if not 0 <= skip < len(periods):
         raise ValueError("there are no weeks to add up")
     with localcontext(prec=_PRECISION):
         below, above = -_normal_value(levels.low), _normal_value(levels.high)
@@ -210,16 +234,21 @@ def demand_total(
         mean = sum(
             (
                 p.median + low_weight * (p.low - p.median) + high_weight * (p.high - p.median)
-                for p in periods
+                for p in periods[skip:]
             ),
             _ZERO,
         )
-        largest = variance = carried = _ZERO
+        # carried[k]: what a miss of one week adds up to over that week and the k - 1 after it.
+        largest = _ZERO
+        carried = [_ZERO]
         for period in periods:
             spread = (period.high - period.median) / above
-            carried += max(_ZERO, spread**2 - largest**2).sqrt()
+            carried.append(carried[-1] + max(_ZERO, spread**2 - largest**2).sqrt())
             largest = max(largest, spread)
-            variance += carried**2
+        end = len(periods)
+        variance = sum(
+            ((carried[end - k] - carried[max(0, skip - k)]) ** 2 for k in range(end)), _ZERO
+        )
         total = mean + _normal_value(float(service_level)) * variance.sqrt()
         return DemandTotal(
             expected=mean.quantize(_QUANTUM, ROUND_HALF_EVEN),
@@ -242,19 +271,35 @@ def plan_order(forecast: ForecastResult | None, inputs: ReorderInputs) -> OrderP
         return OrderPlan(PolicyReason.NO_FORECAST, inputs)
     if forecast.status is ForecastStatus.FAILED:
         return OrderPlan(PolicyReason.FORECAST_FAILED, inputs)
-    weeks = inputs.horizon.weeks
-    if len(forecast.periods) < weeks:
+    # The horizon starts after the last complete week before the cutoff. Earlier weeks of the
+    # forecast are those whose sales are missing. It can also be longer than the horizon, because
+    # it covers the slowest supplier of the item.
+    planning_start = week_start(forecast.data_cutoff + timedelta(days=1))
+    missing = [p for p in forecast.periods if p.week_start < planning_start]
+    end = len(missing) + inputs.horizon.weeks
+    if len(forecast.periods) < end:
         return OrderPlan(PolicyReason.FORECAST_TOO_SHORT, inputs)
-    if inputs.on_hand is None:
+    if inputs.on_hand is None or inputs.stock_date is None:
         return OrderPlan(PolicyReason.STOCK_UNKNOWN, inputs)
+    if inputs.stock_date < forecast.periods[0].week_start - timedelta(days=1):
+        return OrderPlan(PolicyReason.STOCK_OUTDATED, inputs)
 
-    # The forecast can be longer: it covers the slowest supplier of the item.
-    demand = demand_total(forecast.periods[:weeks], forecast.levels, inputs.service_level)
+    # A week that was over on the stock date has left the stock already. One that was not counts
+    # whole, which is the safe side.
+    skip = sum(p.week_start + timedelta(days=6) <= inputs.stock_date for p in missing)
+    demand = demand_total(forecast.periods[:end], forecast.levels, inputs.service_level, skip=skip)
     with localcontext(prec=_PRECISION):
         position = inputs.on_hand + inputs.on_order
         shortage = max(_ZERO, demand.at_level - position)
         packs = packs_to_order(shortage, inputs.moq, inputs.pack_size)
-        numbers = OrderNumbers(demand, position, shortage, packs, packs * inputs.pack_size)
+        numbers = OrderNumbers(
+            demand=demand,
+            demand_from=forecast.periods[skip].week_start,
+            position=position,
+            shortage=shortage,
+            packs=packs,
+            quantity=packs * inputs.pack_size,
+        )
     if packs:
         reason = PolicyReason.BELOW_REORDER_POINT
     elif demand.at_level == 0:
