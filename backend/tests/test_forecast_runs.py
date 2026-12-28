@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import threading
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -20,10 +21,11 @@ from django.db import IntegrityError, connection, transaction
 from django.test import RequestFactory
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.translation import override
 from forecasts import batches, histories, runs, tasks
-from forecasts.messages import ITEM_MESSAGES, RUN_MESSAGES
+from forecasts.messages import ITEM_MESSAGES, RUN_MESSAGES, missing_sales_message
 from forecasts.models import Forecast, ForecastRun, RunError
-from forecasts.services import reproduce
+from forecasts.services import reproduce, stored_result
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from kombu.exceptions import OperationalError
 from support.services import delete_records
@@ -53,14 +55,23 @@ def tenant(world: World) -> Tenant:
 
 
 def make_item(
-    tenant: Tenant, sku: str, *, weeks: int = 20, every: int = 1, lead_time: int | None = 7
+    tenant: Tenant,
+    sku: str,
+    *,
+    weeks: int = 20,
+    every: int = 1,
+    lead_time: int | None = 7,
+    behind: int = 0,
 ) -> Item:
+    """One stock count a week up to the last complete one. The sales stop `behind` weeks earlier."""
     with tenant_context(tenant):
         item: Item = Item.objects.create(sku=sku, name=sku, stock_unit="unit")
         at = {"item": item, "location": Location.objects.get(is_default=True)}
         days = [MONDAY - timedelta(days=7 * back) for back in range(weeks, 0, -1)]
         Sale.objects.bulk_create(
-            Sale(date=day, quantity=3 + i % 4, **at) for i, day in enumerate(days) if i % every == 0
+            Sale(date=day, quantity=3 + i % 4, **at)
+            for i, day in enumerate(days[: weeks - behind])
+            if i % every == 0
         )
         StockRecord.objects.bulk_create(StockRecord(as_of_date=d, on_hand=20, **at) for d in days)
         if lead_time is not None:
@@ -475,6 +486,111 @@ def test_a_run_sees_and_writes_its_own_tenant_only(world: World, tenant: Tenant)
         assert not Forecast.objects.exists() and not ForecastRun.objects.exists()
         with pytest.raises(ForecastRun.DoesNotExist):
             runs.execute(run["id"])
+
+
+# ---- sales that the client has not imported yet --------------------------------------------------
+
+
+def test_a_run_starts_after_the_last_imported_week_and_names_the_missing_ones(
+    world: World, tenant: Tenant
+) -> None:
+    make_item(tenant, "LATE", behind=2)
+    make_item(tenant, "QUIET", behind=5)  # sold nothing in the last 3 imported weeks
+    run = start(world).json()
+    first = MONDAY - timedelta(days=14)
+    missing = run["missing_sales"]
+    assert run["status"] == "succeeded"
+    assert (missing["first_day"], missing["last_day"], missing["weeks"]) == (
+        first.isoformat(),
+        (MONDAY - timedelta(days=1)).isoformat(),
+        2,
+    )
+    rows = outcomes(world, run)
+    for row in rows.values():
+        # The 2 missing weeks, then lead time plus review period.
+        assert (row["status"], row["horizon_weeks"]) == ("OK", 4)
+        assert [p["week_start"] for p in row["periods"]] == [
+            (first + timedelta(days=7 * i)).isoformat() for i in range(4)
+        ]
+        assert row["data_cutoff"] == CUTOFF.isoformat()
+    with tenant_context(tenant):
+        for stored in Forecast.objects.select_related("item"):
+            assert stored_result(stored).missing_weeks == 2
+            assert reproduce(stored).matches
+            sold = [Decimal(value) for value in stored.inputs["sold"]]
+            zeros = 3 if stored.item.sku == "QUIET" else 0
+            assert len(sold) == 18
+            assert [value == 0 for value in sold] == [False] * (18 - zeros) + [True] * zeros
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_one_item_with_sales_makes_a_week_imported(
+    world: World, tenant: Tenant, active: bool
+) -> None:
+    make_item(tenant, "QUIET", behind=2)
+    sold_item = make_item(tenant, "SOLD")
+    with tenant_context(tenant):
+        Item.objects.filter(pk=sold_item.pk).update(is_active=active)
+    run = start(world).json()
+    assert run["missing_sales"] is None
+    quiet = outcomes(world, run)["QUIET"]
+    assert (quiet["horizon_weeks"], quiet["periods"][0]["week_start"]) == (2, MONDAY.isoformat())
+    with tenant_context(tenant):
+        sold = Forecast.objects.get(item__sku="QUIET").inputs["sold"]
+        assert [Decimal(value) for value in sold[-2:]] == [0, 0]
+
+
+def test_the_sales_of_another_tenant_do_not_make_a_week_imported(
+    world: World, tenant: Tenant
+) -> None:
+    make_item(tenant, "LATE", behind=1)
+    make_item(world.b.tenant, "THEIRS")
+    assert start(world).json()["missing_sales"]["weeks"] == 1
+
+
+def test_the_backtest_covers_the_missing_weeks_too(world: World, tenant: Tenant) -> None:
+    item = make_item(tenant, "LONG", weeks=80, behind=3)
+    with tenant_context(tenant):
+        Purchase.objects.create(
+            item=item,
+            location=Location.objects.get(is_default=True),
+            supplier=Supplier.objects.get(name="Main"),
+            ordered_date=MONDAY - timedelta(days=7 * 80),
+            received_date=MONDAY - timedelta(days=7 * 79),
+            quantity=1,
+            unit_cost=1,
+        )
+    row = outcomes(world, start(world).json())["LONG"]
+    assert (row["status"], row["tier"], row["horizon_weeks"]) == ("OK", 2, 5)
+    with tenant_context(tenant):
+        tested = Forecast.objects.get(item=item).backtest
+        assert tested is not None
+        assert (tested.status, tested.horizon_weeks) == ("OK", 5)
+
+
+def test_a_client_without_any_sale_has_no_missing_weeks(world: World, tenant: Tenant) -> None:
+    make_item(tenant, "NEW", weeks=0)
+    with tenant_context(tenant):
+        Sale.objects.update(date=TODAY)  # after the cutoff
+    run = start(world).json()
+    assert (run["status"], run["missing_sales"], counts(run)) == ("succeeded", None, (1, 0, 1, 0))
+
+
+@pytest.mark.parametrize(
+    ("language", "text"),
+    [
+        ("en", "No sales are recorded from Dec. 14, 2026 to Dec. 27, 2026 (weeks: 2)."),
+        (
+            "es",
+            "No hay ventas registradas del 14 de diciembre de 2026 al 27 de diciembre de 2026 "
+            "(semanas: 2).",
+        ),
+    ],
+)
+def test_the_warning_names_the_missing_weeks_in_each_language(language: str, text: str) -> None:
+    run = ForecastRun(last_sales_date=date(2026, 12, 9), data_cutoff=date(2026, 12, 29))
+    with override(language):
+        assert missing_sales_message(run.missing_sales_weeks).startswith(text)
 
 
 # ---- what the engine gets to see ----------------------------------------------------------------

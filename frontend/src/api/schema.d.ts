@@ -1147,6 +1147,8 @@ export interface components {
             readonly error: components["schemas"]["ForecastRunError"] | null;
             /** Format: date */
             readonly data_cutoff: string;
+            /** @description The latest complete weeks without a sale of any item, taken as not imported. The forecasts cover them first. Null when there are none, and until a worker starts. */
+            readonly missing_sales: components["schemas"]["MissingSales"] | null;
             readonly review_period_days: number;
             /** @description The active items; null until a worker starts the run. */
             total_items: number | null;
@@ -1502,6 +1504,20 @@ export interface components {
         MfaVerifyRequest: {
             challenge: string;
             code: string;
+        };
+        MissingSales: {
+            /**
+             * Format: date
+             * @description A Monday: also where the forecasts start.
+             */
+            first_day: string;
+            /**
+             * Format: date
+             * @description A Sunday.
+             */
+            last_day: string;
+            weeks: number;
+            message: string;
         };
         /**
          * @description * `TIER_DEFAULT` - TIER_DEFAULT

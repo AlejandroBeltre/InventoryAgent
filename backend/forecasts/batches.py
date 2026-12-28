@@ -25,7 +25,7 @@ from engine.backtest import BacktestResult, backtest
 from engine.forecasting import Forecaster, ForecastRequest, ForecastResult
 from engine.selection import CANDIDATES, ModelChoice, choose_model, chosen_by_backtest
 from engine.tiers import TierResult, assign_tier
-from engine.weekly import PlanningHorizon, build_weekly_series
+from engine.weekly import PlanningHorizon, build_weekly_series, missing_sales_weeks
 
 from .histories import ItemRecords
 from .services import ForecastOutcome, UntieredFailure
@@ -45,8 +45,15 @@ class _Task:
 class BatchForecaster:
     """Make one per run, inside the tenant's context: the models stay the same for all its items."""
 
-    def __init__(self, *, cutoff: date, review_period_days: int, label: str) -> None:
+    def __init__(
+        self, *, cutoff: date, client_last_sale: date | None, review_period_days: int, label: str
+    ) -> None:
         self._cutoff = cutoff
+        self._client_last_sale = client_last_sale  # None: the client has no sales at all
+        # Every forecast starts with these weeks, so its horizon is longer by them.
+        self._missing_weeks = (
+            len(missing_sales_weeks(client_last_sale, as_of=cutoff)) if client_last_sale else 0
+        )
         self._review_period_days = review_period_days
         self._label = label  # for the log
         self._models: dict[str, Forecaster] = {}
@@ -91,14 +98,16 @@ class BatchForecaster:
             else PlanningHorizon(item.lead_time_days, self._review_period_days)
         )
         try:
-            series = build_weekly_series(history, as_of=self._cutoff)
+            series = build_weekly_series(
+                history, as_of=self._cutoff, client_last_sale=self._client_last_sale
+            )
             gate = assign_tier(history, series, purchases=item.purchases, horizon=horizon)
         except Exception as exc:
             self._log(f"item {history.key.item}, before the model", exc)
             return UntieredFailure(history.key, self._cutoff, type(exc).__name__)
         if horizon is None or not gate.can_forecast:
             return ForecastOutcome(gate)
-        return _Task(index, gate, ForecastRequest(series, horizon.weeks))
+        return _Task(index, gate, ForecastRequest(series, self._missing_weeks + horizon.weeks))
 
     def _backtests(
         self, tasks: Sequence[_Task], found: dict[int, ForecastOutcome | UntieredFailure]

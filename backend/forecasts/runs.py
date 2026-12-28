@@ -8,6 +8,9 @@
   with a message. An exception on one item fails that item only (`batches.py`).
 * An exception outside the items (the database, a missing location) fails the run. The rows it had
   saved stay, because each is complete by itself; the counts of the run say how many there are.
+* When the client has not sent the latest sales, the forecasts start after the last week that has
+  any and cover the missing weeks too. The run keeps `last_sales_date`, and from it says which
+  weeks are missing. It is not a failure.
 * `failed` and `partial` raise an alert in the same transaction.
 * Every change of status is conditional on the status before it, so a task that Celery delivers
   twice, or that wakes up after its run was given up, changes nothing.
@@ -36,7 +39,7 @@ from tenants.models import Tenant
 from engine.forecasting import ForecastStatus
 
 from .batches import BatchForecaster, log_failure
-from .histories import read_records
+from .histories import client_last_sale, read_records
 from .models import COMPLETED, WORKING, ForecastRun, RunError, RunStatus
 from .services import save_forecasts
 
@@ -134,10 +137,15 @@ def _forecast_all(run: ForecastRun) -> None:
         fail(run, RunError.NO_DEFAULT_LOCATION)
         return
     items = Item.objects.filter(is_active=True).order_by("pk")
-    if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, total_items=items.count()):
+    last_sale = client_last_sale(location_id=location.pk, cutoff=run.data_cutoff)
+    known = {"total_items": items.count(), "last_sales_date": last_sale}
+    if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, **known):
         raise RunGone
     forecaster = BatchForecaster(
-        cutoff=run.data_cutoff, review_period_days=run.review_period_days, label=_label(run)
+        cutoff=run.data_cutoff,
+        client_last_sale=last_sale,
+        review_period_days=run.review_period_days,
+        label=_label(run),
     )
     counts = dict.fromkeys(ForecastStatus, 0)
     last = 0

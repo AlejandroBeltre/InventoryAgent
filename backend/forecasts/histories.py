@@ -91,6 +91,14 @@ def read_records(
     }
 
 
+def client_last_sale(*, location_id: int, cutoff: date) -> date | None:
+    """The date of the last sale of any item up to the cutoff, inactive items included: it says how
+    far the client has sent its sales. None without any sale."""
+    sales = Sale.objects.filter(location_id=location_id, date__lte=cutoff)
+    last: date | None = sales.aggregate(last=Max("date"))["last"]
+    return last
+
+
 def _by_item(rows: Iterable[tuple[Any, ...]], entry: Any) -> defaultdict[int, list[Any]]:
     grouped: defaultdict[int, list[Any]] = defaultdict(list)
     for item_id, *values in rows:

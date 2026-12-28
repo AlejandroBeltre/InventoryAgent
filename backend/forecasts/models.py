@@ -24,6 +24,8 @@ quantities in them are strings, exact to 3 decimals; read them through `services
 
 from __future__ import annotations
 
+from datetime import date
+
 from catalog.models import Item, Location
 from django.conf import settings
 from django.db import models
@@ -35,6 +37,7 @@ from engine.backtest import BacktestStatus
 from engine.forecasting import ForecastStatus
 from engine.selection import ChoiceReason
 from engine.tiers import Tier, TierStatus
+from engine.weekly import missing_sales_weeks
 
 STATUSES = [status.value for status in ForecastStatus]
 TIER_STATUSES = [status.value for status in TierStatus]
@@ -73,6 +76,8 @@ class ForecastRun(TenantOwnedModel):
     status = models.CharField(max_length=20, choices=RunStatus.choices, default=RunStatus.QUEUED)
     error_code = models.CharField(max_length=40, choices=RunError.choices, blank=True)
     data_cutoff = models.DateField()
+    # The last sale of any item up to the cutoff. Null until a worker starts, and without any sale.
+    last_sales_date = models.DateField(null=True)
     review_period_days = models.PositiveSmallIntegerField()
 
     total_items = models.PositiveIntegerField(null=True)  # null until a worker starts
@@ -114,6 +119,14 @@ class ForecastRun(TenantOwnedModel):
 
     def __str__(self) -> str:
         return f"forecast run {self.pk}"
+
+    @property
+    def missing_sales_weeks(self) -> tuple[date, ...]:
+        """The Mondays of the weeks whose sales the client has not sent. The forecasts cover them
+        first, and only then the weeks to plan for."""
+        if self.last_sales_date is None:
+            return ()
+        return missing_sales_weeks(self.last_sales_date, as_of=self.data_cutoff)
 
 
 class Forecast(SoftDeletableModel):

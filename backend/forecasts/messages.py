@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from datetime import date, timedelta
 from typing import Any
 
+from django.utils import formats
 from django.utils.translation import gettext_lazy as _
 
 from engine.forecasting import ForecastStatus
@@ -20,6 +23,13 @@ RUN_MESSAGES: dict[str, Any] = {
     RunError.STALLED: _("The forecast run stopped responding."),
     RunError.QUEUE_UNAVAILABLE: _("The forecast run could not be started."),
 }
+
+# "Weeks: x" avoids a plural.
+MISSING_SALES = _(
+    "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on "
+    "%(first)s and does not count these weeks as zero sales. Import the missing sales and run the "
+    "forecast again."
+)
 
 ITEM_MESSAGES: dict[str, Any] = {
     ForecastStatus.INSUFFICIENT_DATA: _("There is not enough data to forecast this item."),
@@ -73,6 +83,15 @@ NEED_MESSAGES: dict[str, Any] = {
     NeedCode.CONSISTENT_STOCK: _("Correct the stock records that contradict each other."),
     NeedCode.RECENT_DATA: _("Add recent sales or stock records. The latest ones are too old."),
 }
+
+
+def missing_sales_message(weeks: Sequence[date]) -> str:
+    """The warning for `ForecastRun.missing_sales_weeks`, when there are any."""
+    return str(MISSING_SALES) % {
+        "first": formats.date_format(weeks[0]),
+        "last": formats.date_format(weeks[-1] + timedelta(days=6)),
+        "weeks": len(weeks),
+    }
 
 
 def need_message(need: dict[str, Any]) -> str:
