@@ -88,9 +88,7 @@ def generate(user: Any) -> ProposalRun:
         )
         with correlation_scope(f"proposal-run-{run.pk}"):
             for proposal_id in replaced:
-                change_state(
-                    proposal_id, State.CANCELLED, actor=user, details={"replaced_by_run": run.pk}
-                )
+                change_state(proposal_id, State.CANCELLED, actor=user, replaced_by=run)
             _save_plans(run, plans, user)
             proposals = _save_proposals(run, orders, tenant.currency_code, user)
             check_proposals(run, user)

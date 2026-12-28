@@ -1,0 +1,190 @@
+"""Change the contents of a proposal: the only way (FR-F3).
+
+An edit makes a new revision, in one transaction: it voids an approval, so that the proposal waits
+for a decision again, changes the rows, records the editor, and runs every risk check again on the
+new contents. The editor may not approve the proposal afterwards (FR-F2).
+
+No endpoint uses it yet. The caller checks that the actor may create purchase orders.
+
+The plan and the explanation of a line stay as they were: they say what the system proposed. So the
+quantity check still compares with the need until the lead time of the planned supplier, also after
+the supplier was changed.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
+
+from audit.services import record_event
+from catalog.models import Item, Supplier, SupplierPart
+from catalog.services import lock_active_rows
+from django.db import transaction
+from django.utils import timezone
+
+from .contents import content_hash
+from .models import Proposal, ProposalEdit, ProposalLine, State
+from .risk import check_edited_proposal
+from .states import change_state
+
+LINES_PER_EVENT = 50  # their old and new values fit in one audit event
+# What LineEdit does not set, so that only its numbers are validated.
+_NOT_EDITED = {"tenant", "proposal", "plan", "item", "supplier_part", "explanation", "removed_at"}
+
+
+class NotEditable(Exception):
+    """The proposal is in a final state."""
+
+
+class InvalidEdit(Exception):
+    """The edit does not fit the proposal. Nothing was changed."""
+
+
+@dataclass(frozen=True)
+class LineEdit:
+    """New values of a line. None leaves the value as it is."""
+
+    quantity: Decimal | None = None  # in stock units
+    unit_cost: Decimal | None = None  # per stock unit
+
+
+def edit_proposal(
+    proposal_id: int,
+    *,
+    actor: Any,
+    lines: Mapping[int, LineEdit] | None = None,
+    remove: Collection[int] = (),
+    supplier_id: int | None = None,
+) -> Proposal:
+    """Change lines by id, remove lines, or order everything from another supplier.
+
+    With another supplier every line takes that supplier's part of its item and the cost of that
+    part, unless `lines` gives a cost. An edit that changes nothing leaves the approval valid.
+
+    Raises NotEditable, InvalidEdit, Proposal.DoesNotExist, django's ValidationError for a number
+    that its column cannot hold exactly, or catalog.services.InactiveReference.
+    """
+    changes = dict(lines or {})
+    with transaction.atomic():
+        proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
+        if proposal.state not in (State.PROPOSED, State.APPROVED):
+            raise NotEditable(f"proposal {proposal_id} is {proposal.state}")
+        rows = {
+            line.pk: line
+            for line in ProposalLine.objects.filter(proposal=proposal, removed_at__isnull=True)
+        }
+        if unknown := (set(changes) | set(remove)) - set(rows):
+            raise InvalidEdit(f"not lines of proposal {proposal_id}: {sorted(unknown)}")
+        if both := set(changes) & set(remove):
+            raise InvalidEdit(f"lines both changed and removed: {sorted(both)}")
+        kept = [line for pk, line in sorted(rows.items()) if pk not in remove]
+        if not kept:
+            raise InvalidEdit("a proposal keeps at least one line")
+
+        old = {line.pk: _values(line) for line in kept}
+        new = {pk: dict(values) for pk, values in old.items()}
+        old_supplier = proposal.supplier_id
+        if supplier_id is not None and supplier_id != old_supplier:
+            for line_id, part in _parts_of(proposal, supplier_id, kept).items():
+                new[line_id].update(supplier_part=part.pk, unit_cost=part.unit_cost)
+            proposal.supplier_id = supplier_id
+        for line_id, change in changes.items():
+            line = rows[line_id]
+            if change.quantity is not None:
+                line.quantity = new[line_id]["quantity"] = change.quantity
+            if change.unit_cost is not None:
+                line.unit_cost = new[line_id]["unit_cost"] = change.unit_cost
+            line.clean_fields(exclude=_NOT_EDITED)
+        changed = {
+            pk: {name: value for name, value in values.items() if value != old[pk][name]}
+            for pk, values in new.items()
+            if values != old[pk]
+        }
+        if not changed and not remove and proposal.supplier_id == old_supplier:
+            return proposal
+
+        before = content_hash(proposal_id)
+        if proposal.state == State.APPROVED:
+            supplier = proposal.supplier_id
+            proposal = change_state(proposal_id, State.PROPOSED, actor=actor)
+            proposal.supplier_id = supplier
+        now = timezone.now()
+        proposal.revision += 1
+        Proposal.objects.checked_write(
+            proposal_id, supplier=proposal.supplier_id, revision=proposal.revision
+        )
+        events: list[dict[str, Any]] = []
+        for line_id, values in changed.items():
+            events.append({"id": line_id, **{k: [old[line_id][k], v] for k, v in values.items()}})
+            ProposalLine.objects.checked_write(line_id, **values)
+        for line_id in sorted(remove):
+            events.append({"id": line_id, "removed": True})
+            ProposalLine.objects.checked_write(line_id, removed_at=now)
+        ProposalEdit.objects.create(
+            proposal=proposal, revision=proposal.revision, edited_by=actor, edited_at=now
+        )
+        _audit(proposal, actor, before, old_supplier, events)
+        check_edited_proposal(proposal, actor)
+    return proposal
+
+
+def _values(line: ProposalLine) -> dict[str, Any]:
+    return {
+        "supplier_part": line.supplier_part_id,
+        "quantity": line.quantity,
+        "unit_cost": line.unit_cost,
+    }
+
+
+def _parts_of(
+    proposal: Proposal, supplier_id: int, lines: Sequence[ProposalLine]
+) -> dict[int, SupplierPart]:
+    """The active part of the supplier for the item of each line, locked in the usual order."""
+    if (
+        Proposal.objects.filter(run=proposal.run_id, supplier=supplier_id)
+        .exclude(pk=proposal.pk)
+        .exists()
+    ):
+        raise InvalidEdit(f"supplier {supplier_id} has a proposal in this run already")
+    found = {
+        part.item_id: part.pk
+        for part in SupplierPart.objects.filter(
+            supplier=supplier_id, item__in=[line.item_id for line in lines], is_active=True
+        )
+    }
+    if missing := [line.pk for line in lines if line.item_id not in found]:
+        raise InvalidEdit(f"supplier {supplier_id} does not sell the items of lines {missing}")
+    lock_active_rows(SupplierPart, set(found.values()))
+    lock_active_rows(Item, set(found))
+    lock_active_rows(Supplier, {supplier_id})
+    parts = SupplierPart.objects.in_bulk(found.values())  # again: the cost under the lock
+    return {line.pk: parts[found[line.item_id]] for line in lines}
+
+
+def _audit(
+    proposal: Proposal,
+    actor: Any,
+    before: str,
+    old_supplier: int,
+    lines: Sequence[dict[str, Any]],
+) -> None:
+    record_event(
+        event_type="proposal.edited",
+        actor=actor,
+        target=proposal,
+        payload={
+            "revision": proposal.revision,
+            "supplier": [old_supplier, proposal.supplier_id],
+            "lines": len(lines),
+            "content_hash": [before, content_hash(proposal.pk)],
+        },
+    )
+    for start in range(0, len(lines), LINES_PER_EVENT):
+        record_event(
+            event_type="proposal_line.edited",
+            actor=actor,
+            target=proposal,
+            payload={"lines": lines[start : start + LINES_PER_EVENT]},
+        )

@@ -25,6 +25,7 @@ from tenants.models import Tenant
 
 from engine.risk import RiskReason
 from tests.harness.world import World
+from tests.test_proposal_states import approve_now
 from tests.test_proposals import (
     PRIVATE,
     TODAY,
@@ -211,9 +212,12 @@ def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
         generate(world)
         first = Proposal.objects.get()
         for state in moves:
-            change_state(
-                first.pk, State(state), actor=world.a.users["approver"], details={"reason": "x"}
-            )
+            if state == "approved":
+                approve_now(first, world.a.users["approver"])
+            else:
+                change_state(
+                    first.pk, State(state), actor=world.a.users["approver"], details={"reason": "x"}
+                )
         # Generated long ago: only the day of the approval counts.
         ProposalRun.objects.update(as_of=OLD)
         # So much is sold that the same quantity is needed again, although the first is on order.
@@ -242,7 +246,7 @@ def test_an_approved_order_stays_a_fact_until_it_is_ordered(world: World, tenant
 
         approver = world.a.users["approver"]
         assert orders() == []
-        change_state(first.pk, State.APPROVED, actor=approver)
+        approve_now(first, approver)
         assert orders() == [(first.supplier_id, TODAY, Decimal(24), True)]
         change_state(first.pk, State.ORDERED, actor=approver)
         assert orders() == []
