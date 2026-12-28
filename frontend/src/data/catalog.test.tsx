@@ -4,7 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { startSession } from "../api/client";
 import { setOnline } from "../api/connectivity";
-import type { Item, Role, Supplier, Unit } from "../api/types";
+import type { ItemRow, Role, Supplier, Unit } from "../api/types";
 import type { Language } from "../i18n/language";
 import { apiError, installFetch, json, tokenBody, user, userWithRole, type Handler } from "../test/fetchMock";
 import { copy, renderApp } from "../test/render";
@@ -14,8 +14,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const RICE: Item = { id: 1, sku: "ARR-001", name: "Arroz selecto", stock_unit: "bag", net_content_quantity: "5.000", net_content_unit: "lb", net_content_label: "5 lb", is_active: true };
-const SOAP: Item = { id: 2, sku: "JAB-110", name: "Jabón de cuaba", stock_unit: "fl_oz", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: false };
+const RICE: ItemRow = { id: 1, sku: "ARR-001", name: "Arroz selecto", stock_unit: "bag", net_content_quantity: "5.000", net_content_unit: "lb", net_content_label: "5 lb", is_active: true, forecast: null };
+const SOAP: ItemRow = { id: 2, sku: "JAB-110", name: "Jabón de cuaba", stock_unit: "fl_oz", net_content_quantity: null, net_content_unit: null, net_content_label: null, is_active: false, forecast: null };
 const MILL: Supplier = { id: 3, name: "Molinos del Cibao", is_active: true };
 const unit = (code: string, kind: string): Unit => ({ code, kind, name: code, name_plural: code, abbreviation: code });
 const UNITS = [unit("lb", "weight"), unit("l", "volume"), unit("dozen", "count"), unit("bag", "packaging")];

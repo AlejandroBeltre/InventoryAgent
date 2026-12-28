@@ -407,6 +407,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/forecasts/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description What each item got: a forecast, or the reason why it has none. Filter by `run`. */
+        get: operations["forecasts_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/import-errors/": {
         parameters: {
             query?: never;
@@ -774,8 +791,12 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * @description Active items with their latest stock count, read only. The count is the one with the latest
-         *     date (then the highest id), at any location; adjustments are not added to it.
+         * @description Active items with their latest stock count and their forecast in the last completed run, read
+         *     only. The count is the one with the latest date (then the highest id), at any location;
+         *     adjustments are not added to it.
+         *
+         *     `tier` is 0 to 3, or `none` for items that failed before they had a tier or that the run did
+         *     not cover. `forecast_status` is what needs attention, and an item can match several.
          */
         get: operations["stock_overview_list"];
         put?: never;
@@ -1012,12 +1033,18 @@ export interface components {
             /** Format: email */
             email: string;
             locale: components["schemas"]["LocaleEnum"];
-            state: components["schemas"]["StateEnum"];
+            state: components["schemas"]["CurrentUserStateEnum"];
             denial_reason: (components["schemas"]["DenialReasonEnum"] | components["schemas"]["NullEnum"]) | null;
             tenant: components["schemas"]["TenantSummary"] | null;
             role: (components["schemas"]["RoleEnum"] | components["schemas"]["NullEnum"]) | null;
             can_approve_risky: boolean;
         };
+        /**
+         * @description * `active` - active
+         *     * `no_active_tenant` - no_active_tenant
+         * @enum {string}
+         */
+        CurrentUserStateEnum: "active" | "no_active_tenant";
         /**
          * @description * `0` - MANUAL
          *     * `1` - BASELINE
@@ -1109,6 +1136,73 @@ export interface components {
             readonly high_level: number | null;
             periods: components["schemas"]["ForecastPeriod"][];
         };
+        /** @description One forecast with the weekly sales it was made from, for the chart. */
+        ForecastDetail: {
+            readonly id: number;
+            run: number | null;
+            item: number;
+            item_sku: string;
+            item_name: string;
+            location: number;
+            status: components["schemas"]["ForecastStatusEnum"];
+            /** @description Why there is no forecast, or empty. */
+            readonly message: string;
+            /** Format: date */
+            readonly data_cutoff: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** @description 0 to 3; null when the item failed before it had a tier. */
+            tier: number | null;
+            /**
+             * @description Warnings about the data, also when there is a forecast. Empty without a tier.
+             *
+             *     * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+             *     * `STALE` - STALE
+             *     * `INCONSISTENT_STOCK` - INCONSISTENT_STOCK
+             *     * `OK` - OK
+             */
+            tier_status: components["schemas"]["TierStatusEnum"] | components["schemas"]["BlankEnum"];
+            tier_reasons: components["schemas"]["TierReasonsEnum"][];
+            /** @description What would raise the tier. */
+            tier_needs: components["schemas"]["TierNeed"][];
+            readonly demoted_from: (components["schemas"]["DemotedFromEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: date */
+            readonly last_data_date: string | null;
+            /** @description Empty when no model ran. */
+            model_name: string;
+            readonly horizon_weeks: number | null;
+            /** Format: double */
+            readonly low_level: number | null;
+            /** Format: double */
+            readonly high_level: number | null;
+            periods: components["schemas"]["ForecastPeriod"][];
+            item_stock_unit: string;
+            /** @description As the model saw it, oldest first. Empty when no model ran. */
+            readonly history: components["schemas"]["ForecastHistoryWeek"][];
+        };
+        ForecastHistoryWeek: {
+            /**
+             * Format: date
+             * @description A Monday.
+             */
+            week_start: string;
+            sold: string;
+            /**
+             * @description The sales of a STOCKOUT week are not used: demand may have been higher.
+             *
+             *     * `observed` - observed
+             *     * `stockout` - stockout
+             *     * `unverified` - unverified
+             */
+            state: components["schemas"]["ForecastHistoryWeekStateEnum"];
+        };
+        /**
+         * @description * `observed` - observed
+         *     * `stockout` - stockout
+         *     * `unverified` - unverified
+         * @enum {string}
+         */
+        ForecastHistoryWeekStateEnum: "observed" | "stockout" | "unverified";
         ForecastPeriod: {
             /**
              * Format: date
@@ -1126,6 +1220,11 @@ export interface components {
             readonly error: components["schemas"]["ForecastRunError"] | null;
             /** Format: date */
             readonly data_cutoff: string;
+            /**
+             * Format: date
+             * @description The Monday of the first week that this run forecasts.
+             */
+            readonly first_week: string;
             readonly review_period_days: number;
             /** @description The active items; null until a worker starts the run. */
             total_items: number | null;
@@ -1316,6 +1415,19 @@ export interface components {
             readonly net_content_label: string | null;
             is_active?: boolean;
         };
+        /** @description The forecast of an item in the last completed run, short enough for a list. */
+        ItemForecast: {
+            readonly id: number;
+            status: components["schemas"]["ForecastStatusEnum"];
+            /** @description 0 to 3; null when the item failed before it had a tier. */
+            tier: number | null;
+            tier_reasons: components["schemas"]["TierReasonsEnum"][];
+            readonly demoted_from: (components["schemas"]["DemotedFromEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** Format: date */
+            readonly last_data_date: string | null;
+            /** @description The first forecast week; null without a forecast. */
+            readonly first_period: components["schemas"]["ForecastPeriod"] | null;
+        };
         ItemRequest: {
             sku: string;
             name: string;
@@ -1324,6 +1436,20 @@ export interface components {
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
             is_active?: boolean;
+        };
+        /** @description A row of the item list. The forecast is no part of an item, so only the list shows it. */
+        ItemRow: {
+            readonly id: number;
+            sku: string;
+            name: string;
+            stock_unit: components["schemas"]["StockUnitEnum"];
+            /** Format: decimal */
+            net_content_quantity?: string | null;
+            net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
+            readonly net_content_label: string | null;
+            is_active?: boolean;
+            /** @description From the last completed run; null when that run did not cover the item. */
+            readonly forecast: components["schemas"]["ItemForecast"] | null;
         };
         /**
          * @description * `en` - en
@@ -1568,7 +1694,7 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["ImportRowError"][];
         };
-        PaginatedItemList: {
+        PaginatedItemRowList: {
             /** @example 123 */
             count: number;
             /**
@@ -1581,7 +1707,7 @@ export interface components {
              * @example http://api.example.org/accounts/?page=2
              */
             previous?: string | null;
-            results: components["schemas"]["Item"][];
+            results: components["schemas"]["ItemRow"][];
         };
         PaginatedLocationList: {
             /** @example 123 */
@@ -1970,12 +2096,6 @@ export interface components {
          * @enum {string}
          */
         SourceEnum: "count" | "system";
-        /**
-         * @description * `active` - active
-         *     * `no_active_tenant` - no_active_tenant
-         * @enum {string}
-         */
-        StateEnum: "active" | "no_active_tenant";
         StockAdjustment: {
             readonly id: number;
             /** Format: date */
@@ -2021,6 +2141,8 @@ export interface components {
             readonly latest_on_hand: string | null;
             /** Format: date */
             readonly latest_count_date: string | null;
+            /** @description From the last completed run; null when that run did not cover the item. */
+            readonly forecast: components["schemas"]["ItemForecast"] | null;
         };
         StockRecord: {
             readonly id: number;
@@ -3309,6 +3431,31 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    forecasts_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForecastDetail"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     import_errors_list: {
         parameters: {
             query?: {
@@ -3661,7 +3808,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["PaginatedItemList"];
+                    "application/json": components["schemas"]["PaginatedItemRowList"];
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -4432,14 +4579,16 @@ export interface operations {
     stock_overview_list: {
         parameters: {
             query?: {
+                forecast_status?: "INSUFFICIENT_DATA" | "FAILED" | "STALE_DATA" | "INCONSISTENT_STOCK" | "NOT_EVALUATED";
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: sku. The id is always the last key. */
-                ordering?: ("id" | "name" | "sku" | "-id" | "-name" | "-sku")[];
+                ordering?: ("id" | "name" | "sku" | "tier" | "-id" | "-name" | "-sku" | "-tier")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
                 /** @description Search terms (at most 5) over: sku, name */
                 search?: string;
+                tier?: "0" | "1" | "2" | "3" | "none";
             };
             header?: never;
             path?: never;

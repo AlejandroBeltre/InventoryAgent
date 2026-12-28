@@ -1039,6 +1039,36 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/forecasts/{id}/:
+    get:
+      operationId: forecasts_retrieve
+      description: 'What each item got: a forecast, or the reason why it has none.
+        Filter by `run`.'
+      parameters:
+      - in: path
+        name: id
+        schema:
+          type: integer
+          minimum: 1
+        description: 'The row id: a positive integer without leading zeros.'
+        required: true
+      tags:
+      - forecasts
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ForecastDetail'
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/import-errors/:
     get:
       operationId: import_errors_list
@@ -1577,7 +1607,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/PaginatedItemList'
+                $ref: '#/components/schemas/PaginatedItemRowList'
           description: ''
         '400':
           $ref: '#/components/responses/BadRequest'
@@ -2665,9 +2695,23 @@ paths:
     get:
       operationId: stock_overview_list
       description: |-
-        Active items with their latest stock count, read only. The count is the one with the latest
-        date (then the highest id), at any location; adjustments are not added to it.
+        Active items with their latest stock count and their forecast in the last completed run, read
+        only. The count is the one with the latest date (then the highest id), at any location;
+        adjustments are not added to it.
+
+        `tier` is 0 to 3, or `none` for items that failed before they had a tier or that the run did
+        not cover. `forecast_status` is what needs attention, and an item can match several.
       parameters:
+      - in: query
+        name: forecast_status
+        schema:
+          type: string
+          enum:
+          - INSUFFICIENT_DATA
+          - FAILED
+          - STALE_DATA
+          - INCONSISTENT_STOCK
+          - NOT_EVALUATED
       - in: query
         name: ordering
         schema:
@@ -2678,9 +2722,11 @@ paths:
             - id
             - name
             - sku
+            - tier
             - -id
             - -name
             - -sku
+            - -tier
           minItems: 1
           maxItems: 3
         description: 'Comma-separated sort keys; a leading ''-'' sorts descending.
@@ -2707,6 +2753,16 @@ paths:
           type: string
           maxLength: 100
         description: 'Search terms (at most 5) over: sku, name'
+      - in: query
+        name: tier
+        schema:
+          type: string
+          enum:
+          - '0'
+          - '1'
+          - '2'
+          - '3'
+          - none
       tags:
       - stock-overview
       security:
@@ -3671,7 +3727,7 @@ components:
         locale:
           $ref: '#/components/schemas/LocaleEnum'
         state:
-          $ref: '#/components/schemas/StateEnum'
+          $ref: '#/components/schemas/CurrentUserStateEnum'
         denial_reason:
           nullable: true
           oneOf:
@@ -3697,6 +3753,14 @@ components:
       - role
       - state
       - tenant
+    CurrentUserStateEnum:
+      enum:
+      - active
+      - no_active_tenant
+      type: string
+      description: |-
+        * `active` - active
+        * `no_active_tenant` - no_active_tenant
     DemotedFromEnum:
       enum:
       - 0
@@ -3898,6 +3962,158 @@ components:
       - tier_needs
       - tier_reasons
       - tier_status
+    ForecastDetail:
+      type: object
+      description: One forecast with the weekly sales it was made from, for the chart.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        run:
+          type: integer
+          nullable: true
+        item:
+          type: integer
+        item_sku:
+          type: string
+        item_name:
+          type: string
+        location:
+          type: integer
+        status:
+          $ref: '#/components/schemas/ForecastStatusEnum'
+        message:
+          type: string
+          readOnly: true
+          description: Why there is no forecast, or empty.
+        data_cutoff:
+          type: string
+          format: date
+          readOnly: true
+        created_at:
+          type: string
+          format: date-time
+          readOnly: true
+        tier:
+          type: integer
+          nullable: true
+          description: 0 to 3; null when the item failed before it had a tier.
+        tier_status:
+          description: |-
+            Warnings about the data, also when there is a forecast. Empty without a tier.
+
+            * `INSUFFICIENT_DATA` - INSUFFICIENT_DATA
+            * `STALE` - STALE
+            * `INCONSISTENT_STOCK` - INCONSISTENT_STOCK
+            * `OK` - OK
+          oneOf:
+          - $ref: '#/components/schemas/TierStatusEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        tier_reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/TierReasonsEnum'
+        tier_needs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TierNeed'
+          description: What would raise the tier.
+        demoted_from:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/DemotedFromEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        last_data_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        model_name:
+          type: string
+          description: Empty when no model ran.
+        horizon_weeks:
+          type: integer
+          readOnly: true
+          nullable: true
+        low_level:
+          type: number
+          format: double
+          readOnly: true
+          nullable: true
+        high_level:
+          type: number
+          format: double
+          readOnly: true
+          nullable: true
+        periods:
+          type: array
+          items:
+            $ref: '#/components/schemas/ForecastPeriod'
+        item_stock_unit:
+          type: string
+        history:
+          type: array
+          items:
+            $ref: '#/components/schemas/ForecastHistoryWeek'
+          readOnly: true
+          description: As the model saw it, oldest first. Empty when no model ran.
+      required:
+      - created_at
+      - data_cutoff
+      - demoted_from
+      - high_level
+      - history
+      - horizon_weeks
+      - id
+      - item
+      - item_name
+      - item_sku
+      - item_stock_unit
+      - last_data_date
+      - location
+      - low_level
+      - message
+      - model_name
+      - periods
+      - run
+      - status
+      - tier
+      - tier_needs
+      - tier_reasons
+      - tier_status
+    ForecastHistoryWeek:
+      type: object
+      properties:
+        week_start:
+          type: string
+          format: date
+          description: A Monday.
+        sold:
+          type: string
+        state:
+          allOf:
+          - $ref: '#/components/schemas/ForecastHistoryWeekStateEnum'
+          description: |-
+            The sales of a STOCKOUT week are not used: demand may have been higher.
+
+            * `observed` - observed
+            * `stockout` - stockout
+            * `unverified` - unverified
+      required:
+      - sold
+      - state
+      - week_start
+    ForecastHistoryWeekStateEnum:
+      enum:
+      - observed
+      - stockout
+      - unverified
+      type: string
+      description: |-
+        * `observed` - observed
+        * `stockout` - stockout
+        * `unverified` - unverified
     ForecastPeriod:
       type: object
       properties:
@@ -3934,6 +4150,11 @@ components:
           type: string
           format: date
           readOnly: true
+        first_week:
+          type: string
+          format: date
+          readOnly: true
+          description: The Monday of the first week that this run forecasts.
         review_period_days:
           type: integer
           readOnly: true
@@ -3970,6 +4191,7 @@ components:
       - error
       - failed_items
       - finished_at
+      - first_week
       - forecast_items
       - id
       - insufficient_items
@@ -4441,6 +4663,49 @@ components:
       - net_content_label
       - sku
       - stock_unit
+    ItemForecast:
+      type: object
+      description: The forecast of an item in the last completed run, short enough
+        for a list.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        status:
+          $ref: '#/components/schemas/ForecastStatusEnum'
+        tier:
+          type: integer
+          nullable: true
+          description: 0 to 3; null when the item failed before it had a tier.
+        tier_reasons:
+          type: array
+          items:
+            $ref: '#/components/schemas/TierReasonsEnum'
+        demoted_from:
+          readOnly: true
+          nullable: true
+          oneOf:
+          - $ref: '#/components/schemas/DemotedFromEnum'
+          - $ref: '#/components/schemas/NullEnum'
+        last_data_date:
+          type: string
+          format: date
+          readOnly: true
+          nullable: true
+        first_period:
+          allOf:
+          - $ref: '#/components/schemas/ForecastPeriod'
+          nullable: true
+          readOnly: true
+          description: The first forecast week; null without a forecast.
+      required:
+      - demoted_from
+      - first_period
+      - id
+      - last_data_date
+      - status
+      - tier
+      - tier_reasons
     ItemRequest:
       type: object
       properties:
@@ -4467,6 +4732,51 @@ components:
           type: boolean
       required:
       - name
+      - sku
+      - stock_unit
+    ItemRow:
+      type: object
+      description: A row of the item list. The forecast is no part of an item, so
+        only the list shows it.
+      properties:
+        id:
+          type: integer
+          readOnly: true
+        sku:
+          type: string
+          maxLength: 100
+        name:
+          type: string
+          maxLength: 200
+        stock_unit:
+          $ref: '#/components/schemas/StockUnitEnum'
+        net_content_quantity:
+          type: string
+          format: decimal
+          pattern: ^\d{1,9}(?:\.\d{1,3})?$
+          nullable: true
+        net_content_unit:
+          allOf:
+          - $ref: '#/components/schemas/NetContentUnitEnum'
+          nullable: true
+        net_content_label:
+          type: string
+          nullable: true
+          readOnly: true
+        is_active:
+          type: boolean
+        forecast:
+          allOf:
+          - $ref: '#/components/schemas/ItemForecast'
+          readOnly: true
+          nullable: true
+          description: From the last completed run; null when that run did not cover
+            the item.
+      required:
+      - forecast
+      - id
+      - name
+      - net_content_label
       - sku
       - stock_unit
     LocaleEnum:
@@ -4952,7 +5262,7 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/ImportRowError'
-    PaginatedItemList:
+    PaginatedItemRowList:
       type: object
       required:
       - count
@@ -4974,7 +5284,7 @@ components:
         results:
           type: array
           items:
-            $ref: '#/components/schemas/Item'
+            $ref: '#/components/schemas/ItemRow'
     PaginatedLocationList:
       type: object
       required:
@@ -5701,14 +6011,6 @@ components:
       description: |-
         * `count` - Count
         * `system` - System snapshot
-    StateEnum:
-      enum:
-      - active
-      - no_active_tenant
-      type: string
-      description: |-
-        * `active` - active
-        * `no_active_tenant` - no_active_tenant
     StockAdjustment:
       type: object
       properties:
@@ -5816,7 +6118,15 @@ components:
           format: date
           readOnly: true
           nullable: true
+        forecast:
+          allOf:
+          - $ref: '#/components/schemas/ItemForecast'
+          readOnly: true
+          nullable: true
+          description: From the last completed run; null when that run did not cover
+            the item.
       required:
+      - forecast
       - id
       - latest_count_date
       - latest_on_hand

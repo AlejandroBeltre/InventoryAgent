@@ -466,6 +466,7 @@ def test_every_route_names_its_permission() -> None:
         "forecasts:forecastrun-tier-report": {"get"},
         "forecasts:forecastrun-tier-report-csv": {"get"},
         "forecasts:forecast-list": {"get"},
+        "forecasts:forecast-detail": {"get"},
         "alerts:alert-list": {"get"},
     }
 

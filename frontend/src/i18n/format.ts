@@ -17,6 +17,16 @@ export function formatDateTime(iso: string, language: Language): string {
   return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium", timeStyle: "short" }).format(new Date(iso));
 }
 
+/** The day of a moment, in the reader's own time zone. */
+export function formatDay(iso: string, language: Language): string {
+  return new Intl.DateTimeFormat(intlLocale(language), { dateStyle: "medium" }).format(new Date(iso));
+}
+
+/** "Jan 26": the month of an ISO date, for an axis. */
+export function formatMonth(iso: string, language: Language): string {
+  return new Intl.DateTimeFormat(intlLocale(language), { month: "short", year: "2-digit", timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
+}
+
 export function formatDate(iso: string, language: Language): string {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   if (match === null) {

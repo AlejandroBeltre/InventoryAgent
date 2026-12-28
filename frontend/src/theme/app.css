@@ -249,3 +249,47 @@ details summary { cursor: pointer; padding: var(--sp-2) 0; font-weight: 600; }
 .linkrow .input { flex: 1; min-width: 0; }
 .sub { display: block; margin-top: 2px; font-size: var(--fs-xs); color: var(--text-muted); }
 .effects { margin: 0 0 var(--sp-3); padding-left: var(--sp-5); }
+
+/* forecasts (S4-09): tier tiles, run line, chart. Reuses the existing tokens only. */
+.runline { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: center; margin-bottom: var(--sp-4); }
+.runline p { margin: 0; flex: 1 1 320px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--sp-3); margin-bottom: var(--sp-4); }
+.tile { display: flex; flex-direction: column; justify-content: flex-start; text-align: left; font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md); padding: var(--sp-3) var(--sp-4); cursor: pointer; }
+.tile:hover { background: var(--surface-2); }
+.tile[aria-pressed="true"] { background: var(--primary-subtle); border-color: var(--primary); box-shadow: inset 0 0 0 1px var(--primary); }
+.tile b { display: block; font-size: var(--fs-xl); line-height: var(--lh-tight); }
+.tile span { display: block; font-weight: 600; }
+.tile small { display: block; font-size: var(--fs-xs); color: var(--text-muted); }
+.pills { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--sp-1); padding: var(--sp-1) 0; }
+tr.nodata td { background: var(--danger-subtle); }
+tr.nodata td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
+.card + .card { margin-top: var(--sp-4); }
+.chartcard { position: relative; margin-bottom: var(--sp-4); }
+.charthead { display: flex; flex-wrap: wrap; gap: var(--sp-3); align-items: flex-end; justify-content: space-between; margin-bottom: var(--sp-3); }
+.charthead h2 { margin: 0; font-size: var(--fs-lg); }
+.charthead .field { margin: 0; }
+.chart { position: relative; }
+.chart svg { display: block; max-width: 100%; }
+.chart .grid { stroke: var(--border); stroke-width: 1; }
+.chart .now, .chart .cross { stroke: var(--border-strong); stroke-width: 1; }
+.chart .tick { fill: var(--text-muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.chart path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.chart path.past { stroke: var(--text-muted); }
+.chart path.median { stroke: var(--primary); }
+.chart path.band { fill: var(--primary); fill-opacity: 0.18; stroke: none; }
+.chart rect.out { fill: var(--border-strong); fill-opacity: 0.25; }
+.chart .dot { stroke: var(--surface); stroke-width: 2; }
+.chart .dot.past { fill: var(--text-muted); } .chart .dot.median { fill: var(--primary); }
+.tip { position: absolute; top: 8px; pointer-events: none; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-md); box-shadow: var(--shadow-2); padding: var(--sp-2) var(--sp-3); font-size: var(--fs-sm); white-space: nowrap; }
+.tip p { margin: 0 0 2px; color: var(--text-muted); }
+.legend { display: flex; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); list-style: none; padding: 0; margin: 0 0 var(--sp-3); font-size: var(--fs-sm); }
+.legend li { display: flex; align-items: center; gap: var(--sp-2); }
+.k { display: inline-block; width: 16px; height: 0; border-top: 2px solid transparent; vertical-align: middle; margin-right: 4px; }
+.k.past { border-color: var(--text-muted); } .k.median { border-color: var(--primary); }
+.legend .k.band, .legend .k.out, .tip .k.out { height: 12px; border: 0; border-radius: 2px; }
+.k.band { background: color-mix(in srgb, var(--primary) 18%, transparent); } .k.out { background: color-mix(in srgb, var(--border-strong) 25%, transparent); }
+.split { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: var(--sp-4); align-items: start; }
+.split .card { margin: 0; }
+.split .card + .card { margin-top: var(--sp-4); }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: var(--sp-2) var(--sp-4); margin: 0; font-size: var(--fs-sm); }
+.facts dt { color: var(--text-muted); } .facts dd { margin: 0; }

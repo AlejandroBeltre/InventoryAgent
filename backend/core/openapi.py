@@ -162,7 +162,6 @@ def _filter_schema(param: str, parse: Callable[[str, str], Any]) -> dict[str, An
 def _list_parameters(view: Any) -> list[OpenApiParameter]:
     from catalog.filters import MAX_ORDERING_TERMS, MAX_SEARCH_CHARS, ORDERING_PARAM, SEARCH_PARAM
     from catalog.pagination import MAX_PAGE_NUMBER_DIGITS, MAX_PAGE_SIZE, CatalogPagination
-    from history.filters import DATE_FROM, DATE_TO
 
     params: list[OpenApiParameter] = []
     if getattr(view, "pagination_class", None) is CatalogPagination:
@@ -207,13 +206,8 @@ def _list_parameters(view: Any) -> list[OpenApiParameter]:
     )
     for name, query_filter in view.query_filters.items():
         params.append(OpenApiParameter(name, _filter_schema(name, query_filter.parse)))
-    for name in view.extra_params:
-        if name not in (DATE_FROM, DATE_TO):
-            raise SchemaGenerationProblem(
-                f"extra list parameter {name!r} of {type(view).__name__} has no known type: add "
-                "it to core.openapi._list_parameters"
-            )
-        params.append(OpenApiParameter(name, {"type": "string", "format": "date"}))
+    for name, parse in view.extra_params.items():
+        params.append(OpenApiParameter(name, _filter_schema(name, parse)))
     return params
 
 

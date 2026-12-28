@@ -1,7 +1,7 @@
 import { screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 
-import type { Item, Location, Purchase, Role, Sale, StockAdjustment, StockCount, Stockout, Supplier, SupplierPart, Unit } from "../api/types";
+import type { ForecastDetail, ForecastRun, Item, ItemForecast, Location, Purchase, Role, Sale, StockAdjustment, StockCount, Stockout, Supplier, SupplierPart, Unit } from "../api/types";
 import type { Language } from "../i18n/language";
 import { apiError, installFetch, json, userWithRole, type Handler } from "../test/fetchMock";
 import { copy, renderApp, type Key } from "../test/render";
@@ -47,6 +47,69 @@ export const ADJUSTMENT: StockAdjustment = { id: 51, ...onRice, date: "2026-12-0
 export const STOCKOUT: Stockout = { id: 61, ...onRice, start_date: "2026-12-04", end_date: null };
 const MAIN: Location = { id: 1, code: "MAIN", name: "Principal", is_default: true };
 
+export const RUN: ForecastRun = {
+  id: 71,
+  status: "succeeded",
+  error: null,
+  data_cutoff: "2026-12-27",
+  first_week: "2026-12-28",
+  review_period_days: 7,
+  total_items: 2,
+  forecast_items: 1,
+  insufficient_items: 1,
+  failed_items: 0,
+  created_at: "2026-12-28T12:00:00Z",
+  started_at: "2026-12-28T12:00:01Z",
+  finished_at: "2026-12-28T12:01:00Z",
+};
+export const RICE_FORECAST: ItemForecast = {
+  id: 81,
+  status: "OK",
+  tier: 2,
+  tier_reasons: ["MEETS_CALIBRATED"],
+  demoted_from: null,
+  last_data_date: "2026-12-26",
+  first_period: { week_start: "2026-12-28", low: "40.125", median: "61.849", high: "88.961" },
+};
+export const FLOUR_FORECAST: ItemForecast = { id: 82, status: "INSUFFICIENT_DATA", tier: 0, tier_reasons: ["BELOW_MINIMUM"], demoted_from: null, last_data_date: "2026-12-20", first_period: null };
+export const RICE_DETAIL: ForecastDetail = {
+  ...RICE_FORECAST,
+  run: 71,
+  item: 1,
+  item_sku: RICE.sku,
+  item_name: RICE.name,
+  item_stock_unit: "bag",
+  location: 1,
+  message: "",
+  data_cutoff: "2026-12-27",
+  created_at: "2026-12-28T12:00:30Z",
+  tier_status: "OK",
+  tier_needs: [{ code: "HISTORY_WEEKS", have: 70, required: 104, message: "Add 34 more weeks of sales history." }],
+  model_name: "auto_ets",
+  horizon_weeks: 2,
+  low_level: 0.1,
+  high_level: 0.9,
+  periods: [
+    { week_start: "2026-12-28", low: "40.125", median: "61.849", high: "88.961" },
+    { week_start: "2027-01-04", low: "39.000", median: "1.000", high: "90.000" },
+  ],
+  history: [
+    { week_start: "2026-12-07", sold: "55.125", state: "observed" },
+    { week_start: "2026-12-14", sold: "12.000", state: "stockout" },
+    { week_start: "2026-12-21", sold: "60.000", state: "unverified" },
+  ],
+};
+export const tierReport = (tiers: [number, number, number, number], failed_items = 0, not_covered_items = 0): Response =>
+  json(200, {
+    run: RUN.id,
+    data_cutoff: RUN.data_cutoff,
+    total_items: tiers.reduce((sum, items) => sum + items, failed_items + not_covered_items),
+    tiers: tiers.map((items, tier) => ({ tier, name: String(tier), items })),
+    failed_items,
+    not_covered_items,
+    needs: [],
+  });
+
 const unit = (code: string, kind: string): Unit => ({ code, kind, name: code, name_plural: code, abbreviation: code });
 
 export const page = (results: unknown[], count = results.length): Response => json(200, { count, next: null, previous: null, results });
@@ -55,7 +118,7 @@ export const invalid = (errors: Record<string, { message: string; code: string }
 export function api(routes: Record<string, Handler | Handler[]> = {}, role: Role = "admin"): ReturnType<typeof installFetch> {
   return installFetch({
     ...signedInRoutes(userWithRole(role)),
-    "GET /api/items/": () => page([RICE, FLOUR]),
+    "GET /api/items/": () => page([{ ...RICE, forecast: null }, { ...FLOUR, forecast: null }]),
     "GET /api/items/1/": () => json(200, RICE),
     "GET /api/suppliers/": () => page([MILL, PORT]),
     "GET /api/suppliers/3/": () => json(200, MILL),
@@ -73,11 +136,18 @@ export function api(routes: Record<string, Handler | Handler[]> = {}, role: Role
     "GET /api/stock-adjustments/51/": () => json(200, ADJUSTMENT),
     "GET /api/stockout-periods/": () => page([STOCKOUT]),
     "GET /api/stockout-periods/61/": () => json(200, STOCKOUT),
-    "GET /api/stock-overview/": () =>
-      page([
-        { id: 1, sku: RICE.sku, name: RICE.name, stock_unit: "bag", latest_on_hand: "0.000", latest_count_date: "2026-12-01" },
-        { id: 2, sku: FLOUR.sku, name: FLOUR.name, stock_unit: "kg", latest_on_hand: null, latest_count_date: null },
-      ]),
+    "GET /api/stock-overview/": (call) =>
+      page(
+        queryOf(call.path)["forecast_status"] === "STALE_DATA"
+          ? []
+          : [
+              { id: 1, sku: RICE.sku, name: RICE.name, stock_unit: "bag", latest_on_hand: "0.000", latest_count_date: "2026-12-01", forecast: RICE_FORECAST },
+              { id: 2, sku: FLOUR.sku, name: FLOUR.name, stock_unit: "kg", latest_on_hand: null, latest_count_date: null, forecast: FLOUR_FORECAST },
+            ],
+      ),
+    "GET /api/forecast-runs/": () => page([RUN]),
+    "GET /api/forecast-runs/71/tier-report/": () => tierReport([1, 0, 1, 0]),
+    "GET /api/forecasts/81/": () => json(200, RICE_DETAIL),
     ...routes,
   });
 }

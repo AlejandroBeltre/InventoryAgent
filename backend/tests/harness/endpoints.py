@@ -881,6 +881,18 @@ REGISTRY.register(
 )
 REGISTRY.register(
     Endpoint(
+        url_name="forecasts:forecast-detail",
+        kind="detail",
+        model=Forecast,
+        seed=_seed_forecast,
+        marker=lambda o: o.item.sku,
+        writable=False,
+        read_only_reason="Written by the forecast run only: only GET is routed.",
+        no_foreign_keys_reason="Read only: no request body names the item of a forecast.",
+    )
+)
+REGISTRY.register(
+    Endpoint(
         url_name="forecasts:forecast-list",
         kind="list",
         model=Forecast,

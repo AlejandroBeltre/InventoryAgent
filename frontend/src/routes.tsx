@@ -14,6 +14,7 @@ import { StockPage } from "./data/StockPage";
 import { AdjustmentPage, CountPage, NewAdjustmentPage, NewCountPage, NewStockoutPage, StockoutPage } from "./data/StockRecordPages";
 import { NewSupplierPage, SupplierPage } from "./data/SupplierPage";
 import { SuppliersPage } from "./data/SuppliersPage";
+import { ForecastPage } from "./forecasts/ForecastPage";
 import { ImportPage } from "./imports/ImportPage";
 import { AccountSecurityPage, SECURITY_PATH, SecurityReplacePage, SecuritySetupPage } from "./pages/AccountSecurityPage";
 import { ChangePasswordPage } from "./pages/ChangePasswordPage";
@@ -162,6 +163,7 @@ export function AppRoutes(): React.JSX.Element {
           <Route path="/purchases/new" element={<NewPurchasePage />} />
           <Route path="/purchases/:id" element={<PurchasePage />} />
           <Route path="/stock" element={<StockPage />} />
+          <Route path="/stock/forecasts/:id" element={<ForecastPage />} />
           <Route path="/stock/counts/new" element={<NewCountPage />} />
           <Route path="/stock/counts/:id" element={<CountPage />} />
           <Route path="/stock/adjustments/new" element={<NewAdjustmentPage />} />

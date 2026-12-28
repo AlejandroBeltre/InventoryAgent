@@ -20,6 +20,7 @@ Rules every view here follows:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Any, ClassVar, cast
 
 from accounts.permissions import require
@@ -30,6 +31,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema
+from forecasts import summaries
+from forecasts.runs import latest_completed_run
 from rest_framework import status, viewsets
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.renderers import JSONRenderer
@@ -53,6 +56,7 @@ from .filters import (
 from .models import Item, Location, Supplier, SupplierPart
 from .pagination import CatalogPagination
 from .serializers import (
+    ItemRowSerializer,
     ItemSerializer,
     LocationSerializer,
     SupplierPartSerializer,
@@ -84,8 +88,8 @@ class CatalogViewSet(TenantContextMixin, viewsets.GenericViewSet[Any]):
     ordering_map: ClassVar[dict[str, str]] = {"id": "id"}
     default_ordering: ClassVar[list[str]] = ["id"]
     query_filters: ClassVar[dict[str, QueryFilter]] = {}
-    # Parameters a view parses itself in filter_queryset (so they are not 'unknown').
-    extra_params: ClassVar[tuple[str, ...]] = ()
+    # Parameters a view applies itself in filter_queryset, each with its parser (for the schema).
+    extra_params: ClassVar[dict[str, Callable[[str, str], Any]]] = {}
 
     def get_permissions(self) -> list[BasePermission]:
         # The permission classes hold no per-request state, so shared instances are safe.
@@ -226,6 +230,14 @@ class ItemViewSet(
 
     def get_queryset(self) -> Any:
         return Item.objects.all()
+
+    def get_serializer_class(self) -> Any:
+        return ItemRowSerializer if self.action == "list" else ItemSerializer
+
+    def paginate_queryset(self, queryset: Any) -> Any:
+        page = super().paginate_queryset(queryset)
+        summaries.attach(page or [], latest_completed_run())
+        return page
 
 
 class SupplierViewSet(
