@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Sequence
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -29,7 +29,7 @@ from tenants.context import get_current_tenant
 from tenants.models import Tenant
 
 from engine.policy import PolicyStatus
-from engine.weekly import week_start
+from engine.weekly import first_open_week, week_start
 
 from .explanations import explain
 from .models import ItemPlan, Proposal, ProposalLine, ProposalRun
@@ -108,7 +108,7 @@ def _usable_forecast_run(today: date) -> ForecastRun:
         raise NoForecastRun
     if ProposalRun.objects.filter(forecast_run=run).exists():
         raise AlreadyGenerated
-    if week_start(run.data_cutoff + timedelta(days=1)) != week_start(today):
+    if first_open_week(run.data_cutoff) != week_start(today):
         raise ForecastRunOutdated
     return run
 

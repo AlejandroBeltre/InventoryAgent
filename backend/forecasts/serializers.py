@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 from drf_spectacular.utils import extend_schema_field
@@ -11,7 +12,7 @@ from engine.forecasting import ForecastStatus
 from engine.selection import ChoiceReason
 from engine.tiers import NeedCode, Tier, TierReason, TierStatus
 
-from .messages import ITEM_MESSAGES, RUN_MESSAGES, need_message
+from .messages import ITEM_MESSAGES, RUN_MESSAGES, missing_sales_message, need_message
 from .models import Forecast, ForecastRun, RateStatus, RunError, RunStatus
 
 
@@ -20,9 +21,20 @@ class ForecastRunErrorSerializer(serializers.Serializer[Any]):
     message = serializers.CharField()
 
 
+class MissingSalesSerializer(serializers.Serializer[Any]):
+    first_day = serializers.DateField(help_text="A Monday: also where the forecasts start.")
+    last_day = serializers.DateField(help_text="A Sunday.")
+    weeks = serializers.IntegerField()
+    message = serializers.CharField()
+
+
 class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
     status = serializers.ChoiceField(choices=RunStatus.values)
     error = serializers.SerializerMethodField(help_text="Why the run failed; null if it did not.")
+    missing_sales = serializers.SerializerMethodField(
+        help_text="The latest complete weeks without a sale of any item, taken as not imported. "
+        "The forecasts cover them first. Null when there are none, and until a worker starts."
+    )
     total_items = serializers.IntegerField(
         allow_null=True, help_text="The active items; null until a worker starts the run."
     )
@@ -51,6 +63,7 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
             "status",
             "error",
             "data_cutoff",
+            "missing_sales",
             "review_period_days",
             "holiday_country",
             "exchange_rate_currency",
@@ -70,6 +83,18 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
         if not run.error_code:
             return None
         return {"code": run.error_code, "message": str(RUN_MESSAGES[run.error_code])}
+
+    @extend_schema_field(MissingSalesSerializer(allow_null=True))
+    def get_missing_sales(self, run: ForecastRun) -> dict[str, Any] | None:
+        weeks = run.missing_sales_weeks
+        if not weeks:
+            return None
+        return {
+            "first_day": weeks[0].isoformat(),
+            "last_day": (weeks[-1] + timedelta(days=6)).isoformat(),
+            "weeks": len(weeks),
+            "message": missing_sales_message(weeks),
+        }
 
 
 class TierNeedSerializer(serializers.Serializer[Any]):

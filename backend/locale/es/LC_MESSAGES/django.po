@@ -973,3 +973,6 @@ msgstr "Mientras tanto se desactivó un artículo o un proveedor. Inténtelo de 
 
 msgid "The stock and the open orders are below the minimum set for this item."
 msgstr "Las existencias y los pedidos pendientes están por debajo del mínimo fijado para este artículo."
+
+msgid "No sales are recorded from %(first)s to %(last)s (weeks: %(weeks)s). The forecast starts on %(first)s and does not count these weeks as zero sales. Import the missing sales and run the forecast again."
+msgstr "No hay ventas registradas del %(first)s al %(last)s (semanas: %(weeks)s). El pronóstico empieza el %(first)s y no cuenta estas semanas como ventas de cero. Importe las ventas que faltan y ejecute de nuevo el cálculo de pronósticos."

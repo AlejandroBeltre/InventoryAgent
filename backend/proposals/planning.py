@@ -40,7 +40,7 @@ from engine.policy import (
     ReorderInputs,
     plan_order,
 )
-from engine.weekly import PlanningHorizon, week_start
+from engine.weekly import PlanningHorizon, first_open_week
 
 from .models import ItemPlan, Reason, Source
 from .positions import StockPosition
@@ -137,7 +137,7 @@ def _stock_date(facts: ItemFacts) -> date | None:
 
 def _planning_start(forecast: Forecast) -> date:
     """The Monday of the first week to plan for. Earlier weeks of a forecast lack their sales."""
-    return week_start(forecast.data_cutoff + _DAY)
+    return first_open_week(forecast.data_cutoff)
 
 
 def _inputs(facts: ItemFacts, part: SupplierPart | None) -> dict[str, Any]:
