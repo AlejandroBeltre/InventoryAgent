@@ -67,11 +67,12 @@ export const RICE_FORECAST: ItemForecast = {
   status: "OK",
   tier: 2,
   tier_reasons: ["MEETS_CALIBRATED"],
+  low_confidence: false,
   demoted_from: null,
   last_data_date: "2026-12-26",
   first_period: { week_start: "2026-12-28", low: "40.125", median: "61.849", high: "88.961" },
 };
-export const FLOUR_FORECAST: ItemForecast = { id: 82, status: "INSUFFICIENT_DATA", tier: 0, tier_reasons: ["BELOW_MINIMUM"], demoted_from: null, last_data_date: "2026-12-20", first_period: null };
+export const FLOUR_FORECAST: ItemForecast = { id: 82, status: "INSUFFICIENT_DATA", tier: 0, tier_reasons: ["BELOW_MINIMUM"], low_confidence: null, demoted_from: null, last_data_date: "2026-12-20", first_period: null };
 export const RICE_DETAIL: ForecastDetail = {
   ...RICE_FORECAST,
   run: 71,
@@ -86,6 +87,9 @@ export const RICE_DETAIL: ForecastDetail = {
   tier_status: "OK",
   tier_needs: [{ code: "HISTORY_WEEKS", have: 70, required: 104, message: "Add 34 more weeks of sales history." }],
   model_name: "auto_ets",
+  model_choice: "BEST_BACKTEST",
+  model_error: "3.200000",
+  baseline_error: "4.100000",
   horizon_weeks: 2,
   low_level: 0.1,
   high_level: 0.9,

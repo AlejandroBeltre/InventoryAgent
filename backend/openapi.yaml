@@ -4065,6 +4065,35 @@ components:
         model_name:
           type: string
           description: Empty when no model ran.
+        model_choice:
+          description: |-
+            Why this model was used. Empty when no model was chosen.
+
+            * `TIER_DEFAULT` - TIER_DEFAULT
+            * `BACKTEST_NOT_POSSIBLE` - BACKTEST_NOT_POSSIBLE
+            * `BEST_BACKTEST` - BEST_BACKTEST
+            * `BASELINE_NOT_BEATEN` - BASELINE_NOT_BEATEN
+          oneOf:
+          - $ref: '#/components/schemas/ModelChoiceEnum'
+          - $ref: '#/components/schemas/BlankEnum'
+        low_confidence:
+          type: boolean
+          nullable: true
+          description: True when no backtest supports the model, as always at tier
+            1. Null when no model was chosen.
+        model_error:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,18}(?:\.\d{0,6})?$
+          nullable: true
+          description: Mean pinball loss of the model in the backtest, in stock units;
+            lower is better. Null without a backtest.
+        baseline_error:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,18}(?:\.\d{0,6})?$
+          nullable: true
+          description: The same for the naive baseline, on the same past weeks.
         horizon_weeks:
           type: integer
           readOnly: true
@@ -4092,6 +4121,7 @@ components:
           readOnly: true
           description: As the model saw it, oldest first. Empty when no model ran.
       required:
+      - baseline_error
       - created_at
       - data_cutoff
       - demoted_from
@@ -4105,8 +4135,11 @@ components:
       - item_stock_unit
       - last_data_date
       - location
+      - low_confidence
       - low_level
       - message
+      - model_choice
+      - model_error
       - model_name
       - periods
       - run
@@ -4714,6 +4747,12 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/TierReasonsEnum'
+        low_confidence:
+          type: boolean
+          nullable: true
+          description: No backtest supports the model, as always at tier 1. None if
+            no model was chosen.
+          readOnly: true
         demoted_from:
           readOnly: true
           nullable: true
@@ -4736,6 +4775,7 @@ components:
       - first_period
       - id
       - last_data_date
+      - low_confidence
       - status
       - tier
       - tier_reasons

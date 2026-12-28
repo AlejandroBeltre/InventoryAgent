@@ -85,6 +85,7 @@ def test_a_list_shows_the_first_week_of_the_forecast(
         "status": "OK",
         "tier": 1,
         "tier_reasons": ["MEETS_BASELINE"],
+        "low_confidence": saved.low_confidence,
         "demoted_from": None,
         "last_data_date": (CUTOFF - timedelta(days=6)).isoformat(),
         "first_period": saved.periods[0],

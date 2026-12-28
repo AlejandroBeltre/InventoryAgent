@@ -218,6 +218,7 @@ class ItemForecastSerializer(serializers.ModelSerializer[Forecast]):
             "status",
             "tier",
             "tier_reasons",
+            "low_confidence",
             "demoted_from",
             "last_data_date",
             "first_period",

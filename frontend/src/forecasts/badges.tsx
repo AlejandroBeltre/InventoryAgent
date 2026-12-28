@@ -11,7 +11,7 @@ type Kind = "danger" | "warning" | "info" | "success" | "neutral";
 const ICONS: Record<Kind, IconName> = { danger: "error", warning: "warning", info: "info", success: "check_circle", neutral: "circle" };
 
 /** What the badges need: of a list row, or of the forecast itself. */
-export type Outcome = Pick<ItemForecast, "status" | "tier" | "tier_reasons" | "demoted_from" | "last_data_date">;
+export type Outcome = Pick<ItemForecast, "status" | "tier" | "tier_reasons" | "low_confidence" | "demoted_from" | "last_data_date">;
 
 function Badge({ kind, text, help }: { kind: Kind; text: string; help?: string }): React.JSX.Element {
   return (
@@ -75,8 +75,9 @@ export function ForecastBadges({ forecast }: { forecast: Outcome | null }): Reac
   if (reasons.includes("INCONSISTENT_STOCK")) {
     badges.push(<Badge key="stock" kind="warning" text={t("forecast.status_stock")} help={t("forecast.status_stock_help")} />);
   }
-  if (badges.length === 0 && tier === 1) {
-    badges.push(<Badge key="low" kind="warning" text={t("badge.low_confidence")} help={t("badge.tier_help.1")} />);
+  // Always at tier 1, and above it when no backtest supports the model.
+  if (badges.length === 0 && (tier === 1 || forecast.low_confidence === true)) {
+    badges.push(<Badge key="low" kind="warning" text={t("badge.low_confidence")} help={tier === 1 ? t("badge.tier_help.1") : undefined} />);
   }
   return badges.length === 0 ? <Badge kind="success" text={t("forecast.status_ok")} /> : <span className="pills">{badges}</span>;
 }

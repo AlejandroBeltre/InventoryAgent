@@ -53,6 +53,7 @@ describe("forecast overview", () => {
     ["never covered", null, ["badge.not_evaluated"]],
     ["failed", { status: "FAILED", tier: null, tier_reasons: [], first_period: null }, ["forecast.status_failed"]],
     ["tier 1", { tier: 1, tier_reasons: ["MEETS_BASELINE"] }, ["badge.low_confidence"]],
+    ["tier 2 without a backtest behind it", { low_confidence: true }, ["badge.low_confidence"]],
     ["stale and moved down", { tier: 1, tier_reasons: ["MEETS_CALIBRATED", "STALE_DATA"], demoted_from: 2 }, ["badge.stale", "badge.demoted"]],
     ["contradicting stock", { tier: 1, tier_reasons: ["MEETS_BASELINE", "INCONSISTENT_STOCK"] }, ["forecast.status_stock"]],
   ])("status of an item that is %s", async (_name, change, keys) => {
