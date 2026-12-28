@@ -15,7 +15,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "mypy>=1.11"]
+dev = [
+  "pytest>=8",
+  "mypy>=1.11",
+  "hypothesis>=6.100,<7",  # MPL-2.0, tests only: never installed on a server
+]
 # Chronos-2 (S3-04). Large, so it is in no default install. Install it only with the CPU build of
 # torch, as the README shows: the default Linux build brings NVIDIA libraries that are proprietary.
 # Apache-2.0. Upper bound: a new minor version can change the numbers, so it is reviewed first.
