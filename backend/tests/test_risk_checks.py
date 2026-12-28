@@ -6,6 +6,7 @@ facts reach them and how the outcome is stored and read."""
 from __future__ import annotations
 
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -13,10 +14,12 @@ from alerts.models import Alert
 from audit.models import AuditEvent
 from catalog.models import Item, Supplier
 from django.db import DatabaseError, IntegrityError, transaction
-from history.models import Purchase
+from history.models import Purchase, Sale
+from policies.models import PolicySettings
 from proposals import risk
 from proposals.messages import RISK_MESSAGES
-from proposals.models import Proposal, ProposalLine, RiskCheck, State
+from proposals.models import Proposal, ProposalLine, ProposalRun, RiskCheck, State
+from proposals.states import change_state
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -179,33 +182,108 @@ def test_which_purchases_are_the_price_history(world: World, tenant: Tenant) -> 
     assert (numbers["purchases"], numbers["typical_cost"]) == (2, "2.5000")
 
 
-def new_generation(world: World) -> None:
-    """The next proposals of the same week, from another forecast of the same items."""
+def new_generation(world: World) -> Proposal:
+    """The next proposal of the same week, from another forecast of the same items."""
     forecast_run(world.a.users["buyer"])
     for item in Item.objects.filter(is_active=True):
         add_forecast(item)
     assert generate(world).status_code == 201
+    latest: Proposal = Proposal.objects.latest("pk")
+    return latest
 
 
-def test_a_usable_earlier_proposal_is_a_possible_duplicate(world: World, tenant: Tenant) -> None:
+@pytest.mark.parametrize(
+    ("moves", "reason"),
+    [
+        (["approved"], "SAME_ORDER_AGAIN"),
+        (["approved", "ordered"], "SAME_ORDER_AGAIN"),
+        ([], "NO_DUPLICATE"),  # the new generation cancels it
+        (["rejected"], "NO_DUPLICATE"),
+        (["expired"], "NO_DUPLICATE"),
+        (["approved", "cancelled"], "NO_DUPLICATE"),
+    ],
+)
+def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
+    world: World, tenant: Tenant, moves: list[str], reason: str
+) -> None:
     with tenant_context(tenant):
-        make_item("A")
-    generate(world)
-    with tenant_context(tenant):
+        item = make_item("A")
+        generate(world)
         first = Proposal.objects.get()
-        new_generation(world)
-        second = Proposal.objects.latest("pk")
+        for state in moves:
+            change_state(
+                first.pk, State(state), actor=world.a.users["approver"], details={"reason": "x"}
+            )
+        # Generated long ago: only the day of the approval counts.
+        ProposalRun.objects.update(as_of=OLD)
+        # So much is sold that the same quantity is needed again, although the first is on order.
+        Sale.objects.create(date=TODAY, quantity=5, **at(item))
+        item.supplier_parts.update(moq=24)
+        PolicySettings.objects.filter(category=None).update(review_period_days=21)
+        second = new_generation(world)
     found = outcomes(world, proposal=second.pk)["DUPLICATE"]
-    assert (found["reason"], found["severity"]) == ("SAME_ORDER_AGAIN", "HIGH")
-    assert found["numbers"]["other_quantity"] == "24.000"
-    assert found["numbers"]["other_date"] == TODAY.isoformat()
-    # A proposal is not a duplicate of itself, and an old outcome does not change.
+    assert found["reason"] == reason
+    if reason == "SAME_ORDER_AGAIN":
+        assert found["numbers"]["other_quantity"] == "24.000"
+        assert found["numbers"]["other_date"] == TODAY.isoformat()
     assert outcomes(world, proposal=first.pk)["DUPLICATE"]["reason"] == "NO_DUPLICATE"
 
 
-def test_closed_proposals_are_no_duplicates() -> None:
-    assert not set(risk._OPEN_STATES) & {"rejected", "expired", "cancelled"}
-    assert State.PROPOSED in risk._OPEN_STATES
+def test_an_approved_order_stays_a_fact_until_it_is_ordered(world: World, tenant: Tenant) -> None:
+    later = TODAY + timedelta(days=30)
+    with tenant_context(tenant):
+        item = make_item("A")
+        generate(world)
+        first = Proposal.objects.get()
+        second = Proposal(pk=first.pk + 1)
+
+        def orders() -> list[Any]:
+            return risk._item_facts(second, [item.pk], later)[item.pk].orders
+
+        approver = world.a.users["approver"]
+        assert orders() == []
+        change_state(first.pk, State.APPROVED, actor=approver)
+        assert orders() == [(first.supplier_id, TODAY, Decimal(24), True)]
+        change_state(first.pk, State.ORDERED, actor=approver)
+        assert orders() == []
+
+
+@pytest.mark.parametrize("missing", ["all", "NEW_SUPPLIER", "DUPLICATE"])
+def test_a_proposal_with_a_missing_check_is_high_risk(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    """Such as one made before the checks existed. It must not look like one that passed."""
+    save = risk._save
+
+    def save_some(proposal: Proposal, checks: Any, user: Any) -> None:
+        kept = [check for check in checks if missing not in ("all", check.kind)]
+        save(proposal, kept, user)
+
+    monkeypatch.setattr(risk, "_save", save_some)
+    with tenant_context(tenant):
+        bought(make_item("A"), times=3)
+    generate(world)
+    (proposal,) = get(world, "proposal")
+    assert risk_of(proposal) == ("HIGH", 0, 0)
+    assert proposal["risk_checked"] is False
+
+
+def test_a_forecast_plan_without_its_need_is_a_failed_check(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a manual rule has no forecast."""
+    checks_of_line = risk._checks_of_line
+
+    def without_need(proposal: Any, line: ProposalLine, facts: Any, as_of: date) -> Any:
+        del line.plan.numbers["reorder_point"]
+        return checks_of_line(proposal, line, facts, as_of)
+
+    monkeypatch.setattr(risk, "_checks_of_line", without_need)
+    with tenant_context(tenant):
+        make_item("A")
+    generate(world)
+    found = outcomes(world)["QUANTITY"]
+    assert (found["status"], found["severity"]) == ("FAILED", "HIGH")
 
 
 def test_another_tenants_purchases_and_proposals_are_never_facts(
@@ -322,8 +400,16 @@ def test_the_database_keeps_an_outcome_as_it_was(world: World, tenant: Tenant) -
             ({"line": None, "kind": "NEW_SUPPLIER"}, "uniq_riskcheck_proposal_kind"),
             ({"line": None}, "riskcheck_kind_fits_line"),
             ({"severity": None}, "riskcheck_severity_unless_passed"),
-            ({"status": "PASSED"}, "riskcheck_severity_unless_passed"),
-            ({"reason": "OTHER"}, "riskcheck_reason_valid"),
+            (
+                {"status": "PASSED", "reason": "PRICE_IN_RANGE"},
+                "riskcheck_severity_unless_passed",
+            ),
+            ({"status": "PASSED", "severity": None}, "riskcheck_reason_fits_status"),
+            ({"reason": "OTHER"}, "riskcheck_reason_fits_status"),
+            (
+                {"status": "FAILED", "severity": "MEDIUM", "reason": "CHECK_FAILED"},
+                "riskcheck_failed_is_high",
+            ),
         ):
             with pytest.raises(IntegrityError, match=f"{constraint}|UNIQUE"), transaction.atomic():
                 RiskCheck.objects.create(**{**values, **change})

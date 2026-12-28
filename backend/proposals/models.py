@@ -13,15 +13,18 @@ A `ProposalRun` turns one completed forecast run into proposals, once. It leaves
 
 Every proposal has its risk checks (FR-E1) in `RiskCheck`, written with it by `risk.py`.
 
-A proposal can only be `proposed`: the database refuses every other state until the state machine
-with its approval rules exists (FR-F1).
+`Proposal.state` changes only through `states.change_state` (FR-F1). Every other write of it is
+refused here, and the database refuses a move that is not in the table of states.py.
 
 Lines and proposals are not deletable, by support either: they are the record of what was proposed.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
+from typing import Any
 
 from catalog.models import Item, Supplier, SupplierPart
 from catalog.quantities import positive_quantity, positive_quantity_check
@@ -30,11 +33,19 @@ from django.core.validators import MinValueValidator
 from django.db import models
 from django.db.models import F, Q
 from forecasts.models import Forecast, ForecastRun
-from tenants.models import Currency, TenantOwnedModel
+from tenants.context import get_current_tenant
+from tenants.exceptions import TenantScopingError
+from tenants.models import (
+    Currency,
+    TenantManager,
+    TenantOwnedModel,
+    TenantQuerySet,
+    UnscopedTenantQuerySet,
+)
 from tenants.soft_delete import LIVE, SoftDeletableModel
 
 from engine.policy import PolicyReason, PolicyStatus
-from engine.risk import RiskKind, RiskReason, RiskSeverity, RiskStatus
+from engine.risk import STATUS_OF_REASON, RiskKind, RiskReason, RiskSeverity, RiskStatus
 
 CENT = Decimal("0.01")
 
@@ -55,6 +66,8 @@ class Reason(models.TextChoices):
     STOCK_UNKNOWN = (PolicyReason.STOCK_UNKNOWN.value,) * 2
     STOCK_OUTDATED = (PolicyReason.STOCK_OUTDATED.value,) * 2
     FORECAST_FAILED = (PolicyReason.FORECAST_FAILED.value,) * 2
+    # No sale and no stock record for too long, so the forecast took the silent weeks as zero sales.
+    DATA_OUTDATED = "DATA_OUTDATED", "DATA_OUTDATED"
     NOT_IN_RUN = "NOT_IN_RUN", "NOT_IN_RUN"  # added or activated after the forecast run
     NO_SUPPLIER = "NO_SUPPLIER", "NO_SUPPLIER"  # no active part of an active supplier
     # More was taken out since the last count than it had.
@@ -160,12 +173,70 @@ class ItemPlan(SoftDeletableModel):
 
 class State(models.TextChoices):
     PROPOSED = "proposed", "proposed"
+    APPROVED = "approved", "approved"
+    REJECTED = "rejected", "rejected"
+    EXPIRED = "expired", "expired"
+    CANCELLED = "cancelled", "cancelled"
+    ORDERED = "ordered", "ordered"
+
+
+# Somebody approved it and that still counts.
+WITH_APPROVAL = [State.APPROVED.value, State.ORDERED.value]
+_STATE_FIELDS = frozenset({"state", "approved_at"})
+
+
+class StateWriteForbidden(Exception):
+    """The state of a proposal changes only through proposals.states.change_state."""
+
+
+def _refuse_state(names: Iterable[str]) -> None:
+    if _STATE_FIELDS & set(names):
+        raise StateWriteForbidden("use proposals.states.change_state")
+
+
+class _StateReadOnly:
+    def update(self, **kwargs: Any) -> int:
+        _refuse_state(kwargs)
+        result: int = super().update(**kwargs)  # type: ignore[misc]
+        return result
+
+    def bulk_update(self, objs: Iterable[Any], fields: Iterable[str], *a: Any, **k: Any) -> int:
+        names = list(fields)
+        _refuse_state(names)
+        result: int = super().bulk_update(objs, names, *a, **k)  # type: ignore[misc]
+        return result
+
+
+class ProposalQuerySet(_StateReadOnly, TenantQuerySet["Proposal"]):
+    """Proposals of the current tenant."""
+
+
+class UnscopedProposalQuerySet(_StateReadOnly, UnscopedTenantQuerySet["Proposal"]):
+    """Proposals of every tenant. See TenantManager.all_tenants()."""
+
+
+class ProposalManager(TenantManager["Proposal"]):
+    def get_queryset(self) -> ProposalQuerySet:
+        tenant = get_current_tenant()
+        return ProposalQuerySet(self.model, using=self._db).filter(tenant_id=tenant.pk)
+
+    def all_tenants(self) -> UnscopedProposalQuerySet:
+        if hasattr(self, "instance"):
+            raise TenantScopingError("all_tenants() on a related manager would ignore the relation")
+        return UnscopedProposalQuerySet(self.model, using=self._db)
+
+    def write_state(self, proposal_id: int, state: State, approved_at: datetime | None) -> None:
+        """For states.change_state only: it checks the move and audits it."""
+        row = self.get_queryset().filter(pk=proposal_id)
+        TenantQuerySet.update(row, state=state, approved_at=approved_at)
 
 
 class Proposal(TenantOwnedModel):
     run = models.ForeignKey(ProposalRun, on_delete=models.PROTECT, related_name="proposals")
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="proposals")
     state = models.CharField(max_length=20, choices=State.choices, default=State.PROPOSED)
+    # Null unless the proposal is approved or ordered. A voided or cancelled one has no date.
+    approved_at = models.DateTimeField(null=True, editable=False)
     # The currency of the tenant at that moment. Null when the tenant had chosen none.
     currency_code = models.CharField(  # noqa: DJ001
         max_length=3, choices=Currency.choices, null=True
@@ -175,6 +246,8 @@ class Proposal(TenantOwnedModel):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
+    objects: ProposalManager = ProposalManager()
+
     class Meta(TenantOwnedModel.Meta):
         constraints = [
             models.UniqueConstraint(
@@ -183,12 +256,33 @@ class Proposal(TenantOwnedModel):
             models.CheckConstraint(
                 condition=Q(state__in=State.values), name="proposal_state_valid"
             ),
+            models.CheckConstraint(
+                condition=Q(state__in=WITH_APPROVAL, approved_at__isnull=False)
+                | (~Q(state__in=WITH_APPROVAL) & Q(approved_at__isnull=True)),
+                name="proposal_approved_at_with_approval",
+            ),
         ]
         indexes = [models.Index(fields=["tenant", "state", "-id"], name="proposal_state_idx")]
         ordering = ["-id"]
 
     def __str__(self) -> str:
         return f"proposal {self.pk}"
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        """A stored proposal is saved with `update_fields`, so that an old copy cannot bring back a
+        state that changed meanwhile."""
+        if self._state.adding:
+            if self.state != State.PROPOSED or self.approved_at is not None:
+                raise StateWriteForbidden("a proposal starts as proposed")
+            # Never an UPDATE, which Django tries first for an instance made with an existing id.
+            kwargs["force_insert"] = True
+        else:
+            fields = kwargs.get("update_fields")
+            if fields is None:
+                raise StateWriteForbidden("name the fields to save in update_fields")
+            fields = kwargs["update_fields"] = list(fields)
+            _refuse_state(fields)
+        super().save(*args, **kwargs)
 
 
 class ProposalLine(TenantOwnedModel):
@@ -235,6 +329,15 @@ RISK_SEVERITIES = [severity.value for severity in RiskSeverity]
 RISK_REASONS = [reason.value for reason in RiskReason]
 # The checks of the whole order. The others check one line.
 ORDER_RISK_KINDS = [RiskKind.NEW_SUPPLIER.value]
+LINE_RISK_KINDS = [kind for kind in RISK_KINDS if kind not in ORDER_RISK_KINDS]
+
+
+def _reasons_fit_status() -> Q:
+    allowed = Q()
+    for status in RISK_STATUSES:
+        reasons = [reason.value for reason, fits in STATUS_OF_REASON.items() if fits == status]
+        allowed |= Q(status=status, reason__in=reasons)
+    return allowed
 
 
 class RiskCheck(TenantOwnedModel):
@@ -274,10 +377,7 @@ class RiskCheck(TenantOwnedModel):
             ),
             models.CheckConstraint(
                 condition=Q(kind__in=ORDER_RISK_KINDS, line__isnull=True)
-                | Q(
-                    kind__in=[k for k in RISK_KINDS if k not in ORDER_RISK_KINDS],
-                    line__isnull=False,
-                ),
+                | Q(kind__in=LINE_RISK_KINDS, line__isnull=False),
                 name="riskcheck_kind_fits_line",
             ),
             models.CheckConstraint(
@@ -291,7 +391,12 @@ class RiskCheck(TenantOwnedModel):
                 name="riskcheck_severity_unless_passed",
             ),
             models.CheckConstraint(
-                condition=Q(reason__in=RISK_REASONS), name="riskcheck_reason_valid"
+                condition=~Q(status=RiskStatus.FAILED.value)
+                | Q(severity=RiskSeverity.HIGH.value, severity__isnull=False),
+                name="riskcheck_failed_is_high",
+            ),
+            models.CheckConstraint(
+                condition=_reasons_fit_status(), name="riskcheck_reason_fits_status"
             ),
         ]
         indexes = [

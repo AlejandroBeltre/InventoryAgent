@@ -40,6 +40,9 @@ from engine.policy import PolicyReason
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
+from tests.test_forecast_runs import make_item as make_history
+from tests.test_forecast_runs import start
+from tests.test_model_choice import make_calibrated
 
 PRIVATE = "Client's 12.5 units"  # in an exception, never in a log
 TODAY = timezone.now().date()
@@ -226,6 +229,7 @@ def test_each_supplier_gets_one_draft_order_with_its_lines(world: World, tenant:
         "oldest_open_order": None,
         "tier": 1,
         "tier_status": "OK",
+        "last_data_date": None,
         "model": "naive",
         "low_confidence": True,
         "supplier": main["supplier"],
@@ -304,6 +308,7 @@ def test_an_item_without_an_order_says_why(
             "ENOUGH_STOCK": make_item("1", stock=20),
             "NO_DEMAND_EXPECTED": make_item("2", stock=0, periods=zero, horizon_weeks=2),
             "NO_FORECAST": make_item("3", **TIER_0),
+            "DATA_OUTDATED": make_item("11", tier_status="STALE", demoted_from=2),
             "FORECAST_TOO_SHORT": make_item("4", weeks=1),
             "STOCK_UNKNOWN": make_item("5", stock=None),
             "FORECAST_FAILED": make_item("6", status="FAILED", **NOTHING),
@@ -327,7 +332,7 @@ def test_an_item_without_an_order_says_why(
         reason: reason for reason in items
     }
     assert get(world, "proposal") == []
-    assert (run["no_order_items"], run["insufficient_items"], run["failed_items"]) == (2, 6, 2)
+    assert (run["no_order_items"], run["insufficient_items"], run["failed_items"]) == (2, 7, 2)
     for row in plans.values():
         assert (row["numbers"] is None) == (row["status"] != "NO_ORDER")
         assert row["message"] == str(REASON_MESSAGES[row["reason"]])
@@ -336,8 +341,55 @@ def test_an_item_without_an_order_says_why(
     # Failures are alerted, and the log does not quote the client's data.
     with tenant_context(tenant):
         alert = Alert.objects.get(code="proposal_run_partial")
-        assert alert.params == {"run": run["id"], "failed": 2, "total": 10}
+        assert alert.params == {"run": run["id"], "failed": 2, "total": 11}
     assert "ZeroDivisionError" in caplog.text and PRIVATE not in caplog.text
+
+
+def test_an_item_whose_data_stopped_has_no_plan_until_new_data_arrives(
+    world: World, tenant: Tenant
+) -> None:
+    """From the imported records to the plan. SOLD keeps the sales of the client up to date."""
+    make_calibrated(tenant, "SOLD")
+    limit = CUTOFF - timedelta(days=35)
+    stopped = {
+        1: make_history(tenant, "TIER 1", silent=6),
+        2: make_calibrated(tenant, "TIER 2", silent=6),
+        3: make_calibrated(tenant, "TIER 3", weeks=106, silent=6),
+    }
+    edge = make_calibrated(tenant, "EDGE", silent=6)
+    with tenant_context(tenant):
+        count(edge, 20, limit)
+    assert start(world).status_code == 202
+    generate(world)
+    english = {row["item"]: row for row in get(world, "itemplan")}
+    spanish = {row["item"]: row for row in get(world, "itemplan", "es")}
+    with tenant_context(tenant):
+        for tier, item in stopped.items():
+            forecast = Forecast.objects.get(item=item)
+            assert forecast.demoted_from == tier
+            plan = english[item.pk]
+            assert (plan["status"], plan["reason"], plan["numbers"]) == (
+                "INSUFFICIENT_DATA",
+                "DATA_OUTDATED",
+                None,
+            )
+            assert plan["inputs"]["last_data_date"] == str(forecast.last_data_date)
+            assert "for too long, so it gets no order plan" in plan["message"]
+            assert "no tiene plan de pedido" in spanish[item.pk]["message"]
+        # Exactly at the limit the data still counts.
+        assert english[edge.pk]["status"] in ("ORDER", "NO_ORDER")
+
+        # A new count or a new sale, and a new forecast run, bring the plan back.
+        count(stopped[2], 0, CUTOFF)
+        Sale.objects.create(date=CUTOFF, quantity=3, **at(stopped[3]))
+    assert start(world).status_code == 202
+    run = generate(world).json()
+    after = {row["item"]: row for row in get(world, "itemplan", run=run["id"])}
+    assert after[stopped[1].pk]["reason"] == "DATA_OUTDATED"
+    for tier in (2, 3):
+        plan = after[stopped[tier].pk]
+        assert (plan["inputs"]["tier"], plan["inputs"]["tier_status"]) == (tier, "OK")
+        assert plan["status"] in ("ORDER", "NO_ORDER")
 
 
 def test_every_reason_of_the_engine_is_known_and_every_reason_has_a_text() -> None:
@@ -728,16 +780,13 @@ def test_a_manual_plan_that_fails_fails_alone(
 # ---- what the database refuses ------------------------------------------------------------------
 
 
-def test_a_plan_never_changes_and_no_other_state_is_possible(world: World, tenant: Tenant) -> None:
+def test_a_plan_never_changes(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
         make_item("A")
         generate(world)
-        plan, proposal = ItemPlan.objects.get(), Proposal.objects.get()
+        plan = ItemPlan.objects.get()
         with pytest.raises(DatabaseError, match="never change"), transaction.atomic():
             ItemPlan.objects.filter(pk=plan.pk).update(numbers={"quantity": "1.000"})
-        for state in ("approved", "ordered"):
-            with pytest.raises(IntegrityError, match="state_valid"), transaction.atomic():
-                Proposal.objects.filter(pk=proposal.pk).update(state=state)
 
 
 @pytest.mark.skipif(connection.vendor != "postgresql", reason="needs the PostgreSQL trigger")

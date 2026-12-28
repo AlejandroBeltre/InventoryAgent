@@ -21,8 +21,8 @@ from catalog.api_errors import api_error
 from catalog.filters import QueryFilter, parse_id_param
 from catalog.services import InactiveReference
 from catalog.views import CAN_VIEW, ListMixin, RetrieveMixin
-from django.db.models import Count, F, OuterRef, Subquery, Sum
-from django.db.models.functions import Coalesce, Round
+from django.db.models import Count, F, Sum
+from django.db.models.functions import Round
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from history.filters import choice_param
@@ -31,8 +31,6 @@ from rest_framework import status
 from rest_framework.permissions import SAFE_METHODS, BasePermission
 from rest_framework.request import Request
 from rest_framework.response import Response
-
-from engine.risk import RiskSeverity
 
 from . import services
 from .models import (
@@ -49,6 +47,7 @@ from .models import (
     Source,
     State,
 )
+from .risk import with_risk
 from .serializers import (
     ItemPlanSerializer,
     ProposalLineSerializer,
@@ -83,12 +82,6 @@ _REFUSALS: dict[type[Exception], tuple[str, Any]] = {
 }
 
 
-def _count_checks(severity: RiskSeverity) -> Coalesce:
-    checks = RiskCheck.objects.filter(proposal=OuterRef("pk"), severity=severity.value)
-    count = checks.order_by().values("proposal").annotate(n=Count("pk")).values("n")
-    return Coalesce(Subquery(count), 0)
-
-
 class ProposalRunViewSet(ListMixin, RetrieveMixin):
     """Each run turned one forecast run into proposals."""
 
@@ -113,7 +106,9 @@ class ProposalRunViewSet(ListMixin, RetrieveMixin):
         },
     )
     def create(self, request: Request, *args: Any, **kwargs: Any) -> Response:
-        """Propose what to order, from the latest completed forecast run. All or nothing."""
+        """Propose what to order, from the latest completed forecast run. All or nothing.
+
+        The earlier proposals that nobody approved are cancelled."""
         try:
             run = services.generate(request.user)
         except tuple(_REFUSALS) as exc:
@@ -143,12 +138,13 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     def get_queryset(self) -> Any:
         # PostgreSQL rounds a half away from zero, as ProposalLine.amount does.
         amount = Round(F("lines__quantity") * F("lines__unit_cost"), 2)
-        # Counted in subqueries: a second join would multiply the lines.
-        return Proposal.objects.select_related("supplier").annotate(
-            line_count=Count("lines"),
-            total=Sum(amount),
-            high_risk_checks=_count_checks(RiskSeverity.HIGH),
-            medium_risk_checks=_count_checks(RiskSeverity.MEDIUM),
+        return (
+            with_risk(Proposal.objects.all())
+            .select_related("supplier")
+            .annotate(
+                line_count=Count("lines"),
+                total=Sum(amount),
+            )
         )
 
 

@@ -34,6 +34,10 @@ REASON_MESSAGES: dict[str, Any] = {
     Reason.STOCK_OUTDATED: _(
         "The stock count is older than the sales history. Add a new stock count."
     ),
+    Reason.DATA_OUTDATED: _(
+        "There was no sale and no stock record of this item for too long, so it gets no order "
+        "plan. Import its latest sales or add a stock count, then run the forecast again."
+    ),
     Reason.FORECAST_FAILED: _("The forecast of this item failed with an error."),
     Reason.NOT_IN_RUN: _(
         "This item was added or activated after the forecast. Run the forecast again."

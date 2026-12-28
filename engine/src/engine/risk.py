@@ -74,17 +74,17 @@ class RiskReason(StrEnum):
     CHECK_FAILED = "CHECK_FAILED"
 
 
-_PASSED = {
-    RiskReason.PRICE_IN_RANGE,
-    RiskReason.QUANTITY_IN_RANGE,
-    RiskReason.SUPPLIER_KNOWN,
-    RiskReason.NO_DUPLICATE,
+_NOT_FLAGGED = {
+    RiskReason.PRICE_IN_RANGE: RiskStatus.PASSED,
+    RiskReason.QUANTITY_IN_RANGE: RiskStatus.PASSED,
+    RiskReason.SUPPLIER_KNOWN: RiskStatus.PASSED,
+    RiskReason.NO_DUPLICATE: RiskStatus.PASSED,
+    RiskReason.PRICE_HISTORY_SHORT: RiskStatus.INSUFFICIENT_DATA,
+    RiskReason.NO_FORECAST: RiskStatus.INSUFFICIENT_DATA,
+    RiskReason.NO_PURCHASE_HISTORY: RiskStatus.INSUFFICIENT_DATA,
+    RiskReason.CHECK_FAILED: RiskStatus.FAILED,
 }
-_INSUFFICIENT = {
-    RiskReason.PRICE_HISTORY_SHORT,
-    RiskReason.NO_FORECAST,
-    RiskReason.NO_PURCHASE_HISTORY,
-}
+STATUS_OF_REASON = {reason: _NOT_FLAGGED.get(reason, RiskStatus.FLAGGED) for reason in RiskReason}
 
 
 @dataclass(frozen=True)
@@ -134,22 +134,17 @@ class Finding:
 
     @property
     def status(self) -> RiskStatus:
-        if self.reason in _PASSED:
-            return RiskStatus.PASSED
-        if self.reason in _INSUFFICIENT:
-            return RiskStatus.INSUFFICIENT_DATA
-        if self.reason is RiskReason.CHECK_FAILED:
-            return RiskStatus.FAILED
-        return RiskStatus.FLAGGED
+        return STATUS_OF_REASON[self.reason]
 
 
 @dataclass(frozen=True)
 class EarlierOrder:
     """Another order of the same item: a recorded purchase or a purchase order made here."""
 
-    ordered_on: date
+    ordered_on: date  # of a pending one: the day it was approved
     quantity: Decimal
     same_supplier: bool
+    pending: bool = False  # approved and not ordered yet, so it counts whatever its age
 
 
 def failed(kind: RiskKind) -> Finding:
@@ -271,14 +266,14 @@ def check_duplicate(
     limits: RiskThresholds = DEFAULT_THRESHOLDS,
 ) -> Finding:
     """`earlier`: the other orders of the same item, from any supplier. Those that are
-    `duplicate_days` old or older are left out here.
+    `duplicate_days` old or older are left out here, unless they are still pending.
 
-    HIGH if one is from the same supplier with about the same quantity. MEDIUM if the item was
-    ordered in those days in any other way. The numbers are those of the most similar order.
+    HIGH if any of them is from the same supplier with about the same quantity. MEDIUM if the item
+    was ordered in any other way. The numbers are those of the most similar order.
     """
     check_quantity("quantity", quantity, above_zero=True)
     after = as_of - timedelta(days=limits.duplicate_days)
-    recent = [order for order in earlier if order.ordered_on > after]
+    recent = [order for order in earlier if order.pending or order.ordered_on > after]
     numbers: dict[str, Number] = {
         "quantity": quantity,
         "days": limits.duplicate_days,
@@ -293,15 +288,25 @@ def check_duplicate(
     def difference(order: EarlierOrder) -> Decimal:
         return abs(order.quantity - quantity)
 
-    # Same supplier first, then the nearest quantity, then the latest.
-    closest = min(
-        recent, key=lambda o: (not o.same_supplier, difference(o), -o.ordered_on.toordinal())
-    )
+    def same_order(order: EarlierOrder) -> bool:
+        allowed = max(quantity, order.quantity) * limits.duplicate_tolerance / 100
+        return order.same_supplier and difference(order) <= allowed
+
+    # An order that counts as the same always comes first: the nearest quantity need not be one,
+    # because the tolerance grows with the larger of the two.
+    with localcontext(prec=PRECISION):
+        closest = min(
+            recent,
+            key=lambda o: (
+                not same_order(o),
+                not o.same_supplier,
+                difference(o),
+                -o.ordered_on.toordinal(),
+            ),
+        )
+        same = same_order(closest)
     numbers["other_quantity"] = closest.quantity
     numbers["other_date"] = closest.ordered_on
-    with localcontext(prec=PRECISION):
-        allowed = max(quantity, closest.quantity) * limits.duplicate_tolerance / 100
-        same = closest.same_supplier and difference(closest) <= allowed
     if same:
         return Finding(RiskKind.DUPLICATE, RiskReason.SAME_ORDER_AGAIN, RiskSeverity.HIGH, numbers)
     return Finding(

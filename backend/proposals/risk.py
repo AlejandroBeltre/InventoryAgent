@@ -6,14 +6,18 @@ checks. The rules and their limits are in `engine.risk`; this module only decide
 * prices     purchases of the item, from any supplier, in the last `price_history_days`. Free ones
              are left out: they say nothing about the price.
 * forecast   the reorder point and the stock position in the plan of the line. A manual rule has no
-             forecast.
+             forecast; a forecast plan without its reorder point is an error.
 * supplier   every recorded purchase from it. A purchase order made here does not count until its
              purchase is recorded.
-* duplicate  recorded purchases, and purchase orders made here, except those that nobody can use
-             any more (`CLOSED_STATES`).
+* duplicate  recorded purchases by the day they were ordered, and proposals with an approval by the
+             day they got it. One that is approved and not ordered yet counts whatever its age. The
+             unapproved ones do not count: `services.generate` cancelled them just before.
 
 An error in one check fails that check only. It is stored as FAILED with a high severity, logged
 and alerted.
+
+`with_risk` and `risk_severity` say how risky a proposal is. Whatever decides on it uses them: a
+proposal with a missing check is HIGH, not clean.
 """
 
 from __future__ import annotations
@@ -29,7 +33,18 @@ from typing import Any
 from alerts.models import Code
 from alerts.services import raise_alert
 from audit.services import record_event
-from django.db.models import Count, Min
+from django.db.models import (
+    BooleanField,
+    Count,
+    ExpressionWrapper,
+    Min,
+    OuterRef,
+    Q,
+    QuerySet,
+    Subquery,
+)
+from django.db.models.functions import Coalesce
+from django.db.models.lookups import Exact
 from forecasts.batches import log_failure
 from history.models import Purchase
 
@@ -39,6 +54,7 @@ from engine.risk import (
     EarlierOrder,
     Finding,
     RiskKind,
+    RiskSeverity,
     RiskStatus,
     check_duplicate,
     check_new_supplier,
@@ -47,21 +63,59 @@ from engine.risk import (
     failed,
 )
 
-from .models import Proposal, ProposalLine, ProposalRun, RiskCheck, State
+from .models import (
+    LINE_RISK_KINDS,
+    ORDER_RISK_KINDS,
+    WITH_APPROVAL,
+    Proposal,
+    ProposalLine,
+    ProposalRun,
+    RiskCheck,
+    Source,
+    State,
+)
 
 logger = logging.getLogger(__name__)
 
 BATCH = 500  # lines per query, rows per insert and per audit event
-CLOSED_STATES = ("rejected", "expired", "cancelled")
-_OPEN_STATES = [state for state in State.values if state not in CLOSED_STATES]
 _LIMITS = DEFAULT_THRESHOLDS
 
 
 @dataclass
 class _ItemFacts:
     costs: list[Decimal] = field(default_factory=list)
-    # (supplier, day, quantity)
-    orders: list[tuple[int, date, Decimal]] = field(default_factory=list)
+    # (supplier, day, quantity, pending)
+    orders: list[tuple[int, date, Decimal, bool]] = field(default_factory=list)
+
+
+def with_risk(proposals: QuerySet[Proposal]) -> QuerySet[Proposal]:
+    """Adds high_risk_checks, medium_risk_checks and risk_checked: whether it has every check."""
+
+    def count(rows: QuerySet[Any]) -> Coalesce:
+        # A subquery each: a join would multiply the rows of the others.
+        per_proposal = rows.order_by().values("proposal").annotate(n=Count("pk")).values("n")
+        return Coalesce(Subquery(per_proposal), 0)
+
+    checks = RiskCheck.objects.filter(proposal=OuterRef("pk"))
+    of_lines = checks.filter(kind__in=LINE_RISK_KINDS, line__proposal=OuterRef("pk"))
+    lines = ProposalLine.objects.filter(proposal=OuterRef("pk"))
+    # The database allows each kind once for an order and once for a line, so counting is enough.
+    return proposals.annotate(
+        high_risk_checks=count(checks.filter(severity=RiskSeverity.HIGH.value)),
+        medium_risk_checks=count(checks.filter(severity=RiskSeverity.MEDIUM.value)),
+        risk_checked=ExpressionWrapper(
+            Q(Exact(count(checks.filter(kind__in=ORDER_RISK_KINDS)), len(ORDER_RISK_KINDS)))
+            & Q(Exact(count(of_lines), count(lines) * len(LINE_RISK_KINDS))),
+            output_field=BooleanField(),
+        ),
+    )
+
+
+def risk_severity(proposal: Any) -> RiskSeverity | None:
+    """The severity of a proposal read through `with_risk`. None: every check passed."""
+    if proposal.high_risk_checks or not proposal.risk_checked:
+        return RiskSeverity.HIGH
+    return RiskSeverity.MEDIUM if proposal.medium_risk_checks else None
 
 
 def check_proposals(run: ProposalRun, user: Any) -> None:
@@ -112,7 +166,7 @@ def _checks_of_line(
 ) -> Iterator[RiskCheck]:
     def quantity() -> Finding:
         numbers = line.plan.numbers
-        needed = numbers.get("reorder_point")  # absent under a manual rule
+        needed = None if line.plan.source == Source.MANUAL_RULE else numbers["reorder_point"]
         return check_quantity_against_forecast(
             line.quantity,
             Decimal(numbers["position"]),
@@ -122,8 +176,8 @@ def _checks_of_line(
 
     def duplicate() -> Finding:
         earlier = [
-            EarlierOrder(day, amount, supplier == proposal.supplier_id)
-            for supplier, day, amount in facts.orders
+            EarlierOrder(day, amount, supplier == proposal.supplier_id, pending)
+            for supplier, day, amount, pending in facts.orders
         ]
         return check_duplicate(line.quantity, earlier, as_of, _LIMITS)
 
@@ -190,19 +244,26 @@ def _item_facts(
     # No upper limit on the date: a purchase with a wrong date in the future hides nothing.
     after = as_of - timedelta(days=_LIMITS.duplicate_days)
     recent = Purchase.objects.filter(item_id__in=item_ids, ordered_date__gt=after)
-    for item_id, *order in recent.order_by().values_list(
+    for item_id, supplier_id, day, quantity in recent.order_by().values_list(
         "item_id", "supplier_id", "ordered_date", "quantity"
     ):
-        facts[item_id].orders.append((order[0], order[1], order[2]))
-    lines = ProposalLine.objects.filter(
-        item_id__in=item_ids,
-        proposal__state__in=_OPEN_STATES,
-        proposal__run__as_of__gt=after,
-    ).exclude(proposal=proposal)
-    for item_id, *order in lines.order_by().values_list(
-        "item_id", "proposal__supplier_id", "proposal__run__as_of", "quantity"
-    ):
-        facts[item_id].orders.append((order[0], order[1], order[2]))
+        facts[item_id].orders.append((supplier_id, day, quantity, False))
+    lines = (
+        ProposalLine.objects.filter(item_id__in=item_ids, proposal__state__in=WITH_APPROVAL)
+        .filter(Q(proposal__state=State.APPROVED) | Q(proposal__approved_at__date__gt=after))
+        .exclude(proposal=proposal)
+        .select_related("proposal")
+    )
+    for line in lines:
+        other = line.proposal
+        facts[line.item_id].orders.append(
+            (
+                other.supplier_id,
+                other.approved_at.date(),
+                line.quantity,
+                other.state == State.APPROVED,
+            )
+        )
     return facts
 
 

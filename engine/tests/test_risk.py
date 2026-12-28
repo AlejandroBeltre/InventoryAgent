@@ -110,8 +110,8 @@ def test_new_supplier(purchases: int, any_purchases: bool, expected: Any) -> Non
     assert finding.numbers == {"purchases": purchases, "first_purchase": first}
 
 
-def order(days_ago: int, quantity: str, same: bool = True) -> EarlierOrder:
-    return EarlierOrder(TODAY - timedelta(days=days_ago), D(quantity), same)
+def order(days_ago: int, quantity: str, same: bool = True, pending: bool = False) -> EarlierOrder:
+    return EarlierOrder(TODAY - timedelta(days=days_ago), D(quantity), same, pending)
 
 
 @pytest.mark.parametrize(
@@ -121,6 +121,10 @@ def order(days_ago: int, quantity: str, same: bool = True) -> EarlierOrder:
         ([order(0, "100")], ("SAME_ORDER_AGAIN", HIGH), "100"),
         ([order(6, "100")], ("SAME_ORDER_AGAIN", HIGH), "100"),
         ([order(7, "100")], ("NO_DUPLICATE", None), None),
+        ([order(60, "100", pending=True)], ("SAME_ORDER_AGAIN", HIGH), "100"),
+        # Another order never hides a duplicate, although its quantity is nearer.
+        ([order(1, "89.5"), order(1, "111")], ("SAME_ORDER_AGAIN", HIGH), "111"),
+        ([order(1, "111"), order(1, "89.5")], ("SAME_ORDER_AGAIN", HIGH), "111"),
         # A date in the future, from a typing error, hides nothing.
         ([order(-3, "100")], ("SAME_ORDER_AGAIN", HIGH), "100"),
         # Within 10% of the larger of the two.

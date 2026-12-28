@@ -9,8 +9,6 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 from tenants.models import Currency
 
-from engine.risk import RiskSeverity
-
 from .messages import reason_message, risk_message
 from .models import (
     RISK_KINDS,
@@ -27,6 +25,7 @@ from .models import (
     Source,
     State,
 )
+from .risk import risk_severity
 
 
 class ProposalRunSerializer(serializers.ModelSerializer[ProposalRun]):
@@ -69,8 +68,10 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
         max_digits=30, decimal_places=2, help_text="The sum of the amounts of the lines."
     )
     risk_severity = serializers.SerializerMethodField(
-        help_text="The highest severity of its risk checks. Null when all of them passed."
+        help_text="The highest severity of its risk checks, and HIGH when one is missing. Null "
+        "only when all of them passed."
     )
+    risk_checked = serializers.BooleanField(help_text="Whether it has every risk check.")
     high_risk_checks = serializers.IntegerField(help_text="Risk checks with the severity HIGH.")
     medium_risk_checks = serializers.IntegerField(help_text="With the severity MEDIUM.")
 
@@ -86,6 +87,7 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
             "line_count",
             "total",
             "risk_severity",
+            "risk_checked",
             "high_risk_checks",
             "medium_risk_checks",
             "created_at",
@@ -94,9 +96,8 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
 
     @extend_schema_field(serializers.ChoiceField(choices=RISK_SEVERITIES, allow_null=True))
     def get_risk_severity(self, proposal: Any) -> str | None:
-        if proposal.high_risk_checks:
-            return RiskSeverity.HIGH.value
-        return RiskSeverity.MEDIUM.value if proposal.medium_risk_checks else None
+        severity = risk_severity(proposal)
+        return severity.value if severity else None
 
 
 class PlanInputsSerializer(serializers.Serializer[Any]):
@@ -112,7 +113,9 @@ class PlanInputsSerializer(serializers.Serializer[Any]):
     stock_date = serializers.DateField(
         allow_null=True, help_text="The last day whose sales are in on_hand."
     )
-    on_order = serializers.CharField(help_text="Ordered and not received yet.")
+    on_order = serializers.CharField(
+        help_text="Ordered and not received yet, or approved and not recorded as a purchase yet."
+    )
     oldest_open_order = serializers.DateField(allow_null=True)
     tier = serializers.IntegerField(allow_null=True)
     tier_status = serializers.CharField(allow_null=True)
@@ -129,7 +132,7 @@ class PlanInputsSerializer(serializers.Serializer[Any]):
     max_stock = serializers.CharField(allow_null=True, help_text="Null without a manual rule.")
     last_data_date = serializers.DateField(
         allow_null=True,
-        help_text="The last sale or stock record. Null without a manual rule, or without any.",
+        help_text="The last sale or stock record. Null without a forecast, or without any.",
     )
     inconsistent_stock = serializers.BooleanField(
         allow_null=True,

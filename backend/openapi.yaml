@@ -1781,6 +1781,7 @@ paths:
           - STOCK_UNKNOWN
           - STOCK_OUTDATED
           - FORECAST_FAILED
+          - DATA_OUTDATED
           - NOT_IN_RUN
           - NO_SUPPLIER
           - NEGATIVE_STOCK
@@ -2660,8 +2661,10 @@ paths:
           $ref: '#/components/responses/Forbidden'
     post:
       operationId: proposal_runs_create
-      description: Propose what to order, from the latest completed forecast run.
-        All or nothing.
+      description: |-
+        Propose what to order, from the latest completed forecast run. All or nothing.
+
+        The earlier proposals that nobody approved are cancelled.
       tags:
       - proposal-runs
       security:
@@ -2772,6 +2775,11 @@ paths:
           type: string
           enum:
           - proposed
+          - approved
+          - rejected
+          - expired
+          - cancelled
+          - ordered
       - in: query
         name: supplier
         schema:
@@ -7306,7 +7314,8 @@ components:
           description: The last day whose sales are in on_hand.
         on_order:
           type: string
-          description: Ordered and not received yet.
+          description: Ordered and not received yet, or approved and not recorded
+            as a purchase yet.
         oldest_open_order:
           type: string
           format: date
@@ -7356,8 +7365,8 @@ components:
           type: string
           format: date
           nullable: true
-          description: The last sale or stock record. Null without a manual rule,
-            or without any.
+          description: The last sale or stock record. Null without a forecast, or
+            without any.
         inconsistent_stock:
           type: boolean
           nullable: true
@@ -7447,6 +7456,7 @@ components:
       - STOCK_UNKNOWN
       - STOCK_OUTDATED
       - FORECAST_FAILED
+      - DATA_OUTDATED
       - NOT_IN_RUN
       - NO_SUPPLIER
       - NEGATIVE_STOCK
@@ -7462,6 +7472,7 @@ components:
         * `STOCK_UNKNOWN` - STOCK_UNKNOWN
         * `STOCK_OUTDATED` - STOCK_OUTDATED
         * `FORECAST_FAILED` - FORECAST_FAILED
+        * `DATA_OUTDATED` - DATA_OUTDATED
         * `NOT_IN_RUN` - NOT_IN_RUN
         * `NO_SUPPLIER` - NO_SUPPLIER
         * `NEGATIVE_STOCK` - NEGATIVE_STOCK
@@ -7592,13 +7603,16 @@ components:
           pattern: ^-?\d{0,28}(?:\.\d{0,2})?$
           description: The sum of the amounts of the lines.
         risk_severity:
-          description: The highest severity of its risk checks. Null when all of them
-            passed.
+          description: The highest severity of its risk checks, and HIGH when one
+            is missing. Null only when all of them passed.
           nullable: true
           readOnly: true
           oneOf:
           - $ref: '#/components/schemas/RiskSeverityEnum'
           - $ref: '#/components/schemas/NullEnum'
+        risk_checked:
+          type: boolean
+          description: Whether it has every risk check.
         high_risk_checks:
           type: integer
           description: Risk checks with the severity HIGH.
@@ -7616,6 +7630,7 @@ components:
       - id
       - line_count
       - medium_risk_checks
+      - risk_checked
       - risk_severity
       - run
       - state
@@ -7716,8 +7731,19 @@ components:
     ProposalStateEnum:
       enum:
       - proposed
+      - approved
+      - rejected
+      - expired
+      - cancelled
+      - ordered
       type: string
-      description: '* `proposed` - proposed'
+      description: |-
+        * `proposed` - proposed
+        * `approved` - approved
+        * `rejected` - rejected
+        * `expired` - expired
+        * `cancelled` - cancelled
+        * `ordered` - ordered
     Purchase:
       type: object
       properties:

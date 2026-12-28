@@ -1045,3 +1045,6 @@ msgstr "This item was already ordered on %(other_date)s, with another quantity o
 
 msgid "This check failed with an error. Check it by hand."
 msgstr "This check failed with an error. Check it by hand."
+
+msgid "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
+msgstr "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."

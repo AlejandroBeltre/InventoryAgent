@@ -790,7 +790,11 @@ export interface paths {
         /** @description Each run turned one forecast run into proposals. */
         get: operations["proposal_runs_list"];
         put?: never;
-        /** @description Propose what to order, from the latest completed forecast run. All or nothing. */
+        /**
+         * @description Propose what to order, from the latest completed forecast run. All or nothing.
+         *
+         *     The earlier proposals that nobody approved are cancelled.
+         */
         post: operations["proposal_runs_create"];
         delete?: never;
         options?: never;
@@ -2521,7 +2525,7 @@ export interface components {
              * @description The last day whose sales are in on_hand.
              */
             stock_date: string | null;
-            /** @description Ordered and not received yet. */
+            /** @description Ordered and not received yet, or approved and not recorded as a purchase yet. */
             on_order: string;
             /** Format: date */
             oldest_open_order: string | null;
@@ -2542,7 +2546,7 @@ export interface components {
             max_stock: string | null;
             /**
              * Format: date
-             * @description The last sale or stock record. Null without a manual rule, or without any.
+             * @description The last sale or stock record. Null without a forecast, or without any.
              */
             last_data_date: string | null;
             /** @description The stock records contradict each other. Null without a manual rule. */
@@ -2579,6 +2583,7 @@ export interface components {
          *     * `STOCK_UNKNOWN` - STOCK_UNKNOWN
          *     * `STOCK_OUTDATED` - STOCK_OUTDATED
          *     * `FORECAST_FAILED` - FORECAST_FAILED
+         *     * `DATA_OUTDATED` - DATA_OUTDATED
          *     * `NOT_IN_RUN` - NOT_IN_RUN
          *     * `NO_SUPPLIER` - NO_SUPPLIER
          *     * `NEGATIVE_STOCK` - NEGATIVE_STOCK
@@ -2586,7 +2591,7 @@ export interface components {
          *     * `CALCULATION_FAILED` - CALCULATION_FAILED
          * @enum {string}
          */
-        PlanReasonEnum: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
+        PlanReasonEnum: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "DATA_OUTDATED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
         /**
          * @description * `forecast` - forecast
          *     * `manual_rule` - manual_rule
@@ -2655,8 +2660,10 @@ export interface components {
              * @description The sum of the amounts of the lines.
              */
             total: string;
-            /** @description The highest severity of its risk checks. Null when all of them passed. */
+            /** @description The highest severity of its risk checks, and HIGH when one is missing. Null only when all of them passed. */
             readonly risk_severity: (components["schemas"]["RiskSeverityEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Whether it has every risk check. */
+            risk_checked: boolean;
             /** @description Risk checks with the severity HIGH. */
             high_risk_checks: number;
             /** @description With the severity MEDIUM. */
@@ -2705,9 +2712,14 @@ export interface components {
         };
         /**
          * @description * `proposed` - proposed
+         *     * `approved` - approved
+         *     * `rejected` - rejected
+         *     * `expired` - expired
+         *     * `cancelled` - cancelled
+         *     * `ordered` - ordered
          * @enum {string}
          */
-        ProposalStateEnum: "proposed";
+        ProposalStateEnum: "proposed" | "approved" | "rejected" | "expired" | "cancelled" | "ordered";
         Purchase: {
             readonly id: number;
             supplier: number;
@@ -4752,7 +4764,7 @@ export interface operations {
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
-                reason?: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
+                reason?: "BELOW_REORDER_POINT" | "ENOUGH_STOCK" | "NO_DEMAND_EXPECTED" | "NO_FORECAST" | "FORECAST_TOO_SHORT" | "STOCK_UNKNOWN" | "STOCK_OUTDATED" | "FORECAST_FAILED" | "DATA_OUTDATED" | "NOT_IN_RUN" | "NO_SUPPLIER" | "NEGATIVE_STOCK" | "BELOW_MINIMUM" | "CALCULATION_FAILED";
                 run?: number;
                 /** @description Search terms (at most 5) over: item__sku, item__name */
                 search?: string;
@@ -5405,7 +5417,7 @@ export interface operations {
                 run?: number;
                 /** @description Search terms (at most 5) over: supplier__name */
                 search?: string;
-                state?: "proposed";
+                state?: "proposed" | "approved" | "rejected" | "expired" | "cancelled" | "ordered";
                 supplier?: number;
             };
             header?: never;
