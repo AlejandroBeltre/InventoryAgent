@@ -266,7 +266,12 @@ class Proposal(TenantOwnedModel):
     def save(self, *args: Any, **kwargs: Any) -> None:
         """A stored proposal is saved with `update_fields`, so that an old copy cannot bring back a
         state that changed meanwhile."""
-        if not self._state.adding:
+        if self._state.adding:
+            if self.state != State.PROPOSED or self.approved_at is not None:
+                raise StateWriteForbidden("a proposal starts as proposed")
+            # Never an UPDATE, which Django tries first for an instance made with an existing id.
+            kwargs["force_insert"] = True
+        else:
             fields = kwargs.get("update_fields")
             if fields is None:
                 raise StateWriteForbidden("name the fields to save in update_fields")

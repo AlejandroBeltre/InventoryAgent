@@ -67,7 +67,8 @@ def generate(user: Any) -> ProposalRun:
         tenant = Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         today = timezone.now().date()
         forecast_run = _usable_forecast_run(today)
-        # Before the stock is read: an approval meanwhile would be neither on order nor cancelled.
+        # Before the stock is read: a proposal that changes its state meanwhile could be neither on
+        # order nor cancelled.
         replaced = lock_proposed()
         plans = list(_plans(forecast_run, today))
         orders = [plan for plan in plans if plan.status == PolicyStatus.ORDER]
@@ -99,7 +100,7 @@ def generate(user: Any) -> ProposalRun:
                     "forecast_run": forecast_run.pk,
                     "as_of": today,
                     "proposals": proposals,
-                    "cancelled": replaced,
+                    "cancelled": len(replaced),
                     "reasons": dict(Counter(str(plan.reason) for plan in plans)),
                 },
             )

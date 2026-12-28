@@ -15,14 +15,14 @@ settles a line too.
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Collection, Iterator
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
-from django.db.models import F, Max, Min, OuterRef, Q, Subquery, Sum
+from django.db.models import F, Max, OuterRef, Q, Subquery, Sum
 from history.models import Purchase, Sale, StockAdjustment, StockRecord
 
 from .models import WITH_APPROVAL, ProposalLine
@@ -56,21 +56,10 @@ def read_positions(
         for item_id, change in _changes(since, location_id, as_of):
             on_hand[item_id] += change
 
-    open_orders = (
-        Purchase.objects.filter(
-            Q(received_date__isnull=True) | Q(received_date__gt=as_of),
-            item_id__in=item_ids,
-            location_id=location_id,
-            ordered_date__lte=as_of,
-        )
-        .order_by()
-        .values_list("item_id")
-        .annotate(Sum("quantity"), Min("ordered_date"))
-    )
-    orders = {item_id: (quantity, oldest) for item_id, quantity, oldest in open_orders}
-    for item_id, approved, quantity in _approved_not_recorded(item_ids, location_id, as_of):
-        total, oldest = orders.get(item_id, (_ZERO, approved))
-        orders[item_id] = (total + quantity, min(oldest, approved))
+    orders: dict[int, tuple[Decimal, date]] = {}
+    for item_id, ordered, quantity in _open_orders(item_ids, location_id, as_of):
+        total, oldest = orders.get(item_id, (_ZERO, ordered))
+        orders[item_id] = (total + quantity, min(oldest, ordered))
     return {
         item_id: StockPosition(
             on_hand.get(item_id),
@@ -81,10 +70,11 @@ def read_positions(
     }
 
 
-def _approved_not_recorded(
+def _open_orders(
     item_ids: Collection[int], location_id: int, as_of: date
 ) -> Iterator[tuple[int, date, Decimal]]:
-    """(item, day of the approval, quantity) of the approved lines without their purchase.
+    """(item, day, quantity) of every purchase not received, by the day it was ordered, and of every
+    approved line without its purchase, by the day of its approval.
 
     Proposals have no location: they are all for the default one, the only one that is planned.
     """
@@ -94,26 +84,27 @@ def _approved_not_recorded(
         .values_list("item_id", "proposal__supplier_id", "proposal__approved_at", "quantity")
     )
     approved = [(item, supplier, at.date(), quantity) for item, supplier, at, quantity in lines]
-    if not approved:
-        return
-    recorded: defaultdict[tuple[int, int], list[date]] = defaultdict(list)
+    wanted = Q(received_date__isnull=True) | Q(received_date__gt=as_of)
+    if approved:
+        wanted |= Q(ordered_date__gte=approved[0][2] - _TIME_ZONES)
+    # One query for both uses: a purchase recorded between two of them would settle a line without
+    # being on order itself.
     purchases = Purchase.objects.filter(
-        item_id__in={item for item, *_rest in approved},
-        location_id=location_id,
-        ordered_date__gte=approved[0][2] - _TIME_ZONES,
-        ordered_date__lte=as_of,
-    )
-    # The newest first, so that pop() gives the oldest.
-    for item, supplier, day in purchases.order_by("-ordered_date").values_list(
-        "item_id", "supplier_id", "ordered_date"
+        wanted, item_id__in=item_ids, location_id=location_id, ordered_date__lte=as_of
+    ).order_by("ordered_date")
+    recorded: defaultdict[tuple[int, int], deque[date]] = defaultdict(deque)
+    for item, supplier, ordered, received, quantity in purchases.values_list(
+        "item_id", "supplier_id", "ordered_date", "received_date", "quantity"
     ):
-        recorded[item, supplier].append(day)
+        recorded[item, supplier].append(ordered)
+        if received is None or received > as_of:
+            yield item, ordered, quantity
     for item, supplier, approval, quantity in approved:
         days = recorded[item, supplier]
-        while days and days[-1] < approval - _TIME_ZONES:
-            days.pop()
+        while days and days[0] < approval - _TIME_ZONES:
+            days.popleft()
         if days:
-            days.pop()
+            days.popleft()
         else:
             yield item, approval, quantity
 

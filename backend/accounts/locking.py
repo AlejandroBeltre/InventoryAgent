@@ -59,7 +59,7 @@ Both key-share their items in pk order, and a forecast then key-shares its new b
 updates its own run row last.
 
 PROPOSALS (S4-07, `proposals.services.generate`) lock the tenant row in the same way, then the
-proposals that wait for a decision (S5-01, `proposals.states.lock_proposed`, in pk order), then the
+proposed and approved proposals (S5-01, `proposals.states.lock_proposed`, in pk order), then the
 supplier parts, the ordered items and the suppliers as a bulk load does, and only then insert.
 `proposals.states.change_state` locks one proposal row, FOR NO KEY UPDATE, and then inserts its
 audit event. A caller that needs a user, membership or tenant row locks it before the proposal.

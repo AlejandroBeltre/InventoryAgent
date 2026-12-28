@@ -94,14 +94,17 @@ def change_state(
 
 
 def lock_proposed() -> list[int]:
-    """Lock the proposals that wait for a decision, and return their ids.
+    """Lock every proposal that can still change, and return the ids of those that wait for a
+    decision.
 
     An approval that is under way finishes first, and its proposal is then not in the list. One that
-    comes later waits until the caller's transaction ends.
+    comes later waits until the caller's transaction ends. The approved ones are locked too, because
+    an approval can be voided or cancelled, and then its proposal is on order no more.
     """
-    return list(
+    rows = (
         Proposal.objects.select_for_update(no_key=True)
-        .filter(state=State.PROPOSED)
+        .filter(state__in=[state for state, after in TRANSITIONS.items() if after])
         .order_by("pk")
-        .values_list("pk", flat=True)
+        .values_list("pk", "state")
     )
+    return [pk for pk, state in rows if state == State.PROPOSED]
