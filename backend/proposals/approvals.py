@@ -24,8 +24,8 @@ class ProposalChanged(Exception):
 def approve(proposal_id: int, *, actor: Any, reason: str, seen_hash: str) -> Approval:
     """Approve the contents whose hash is `seen_hash`, or nothing.
 
-    Raises IllegalTransition, ProposalChanged or Proposal.DoesNotExist, and ValueError for a reason
-    that is empty or too long.
+    Raises IllegalTransition, ProposalChanged, states.ProposalExpired or Proposal.DoesNotExist, and
+    ValueError for a reason that is empty or too long.
     """
     reason = reason.strip()
     if not 0 < len(reason) <= REASON_LENGTH:

@@ -6,6 +6,7 @@ import hashlib
 import threading
 from collections.abc import Callable
 from decimal import Decimal
+from importlib import import_module
 from typing import Any
 
 import pytest
@@ -15,6 +16,7 @@ from catalog.models import Item, Supplier, SupplierPart
 from catalog.services import InactiveReference
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, connection, transaction
+from django.db.migrations.loader import MigrationLoader
 from django.urls import reverse
 from django.utils import timezone
 from proposals import services
@@ -570,6 +572,18 @@ def test_the_database_wants_a_valid_approval_exactly_while_it_is_approved(
         raw("SET CONSTRAINTS ALL DEFERRED")
         refused("UPDATE proposals_approval SET voided_at = %s, voided_by_id = %s", now, approver.pk)
         refused("UPDATE proposals_proposal SET state = 'proposed', approved_at = NULL")
+
+
+def test_the_migration_is_not_reversed_over_approvals(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    refuse = import_module("proposals.migrations.0006_approval").refuse_to_lose_records
+    apps = MigrationLoader(connection).project_state(("proposals", "0006_approval")).apps
+    refuse(apps, None)
+    with tenant_context(tenant):
+        approve_now(order, world.a.users["approver"])
+    with pytest.raises(RuntimeError, match="erase the records of Approval"):
+        refuse(apps, None)
 
 
 # ---- the API ------------------------------------------------------------------------------------

@@ -273,6 +273,13 @@ def drop_triggers(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
         schema_editor.execute(statement)
 
 
+def refuse_to_lose_records(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
+    """Going back drops the approvals and the edits, which are a permanent record."""
+    for name in ("Approval", "ProposalEdit"):
+        if apps.get_model("proposals", name)._base_manager.exists():
+            raise RuntimeError(f"Refusing to reverse: it would erase the records of {name}.")
+
+
 def rebuilt_on_sqlite(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> None:
     """The earlier triggers of the tables that SQLite rebuilt. Which ones it rebuilds depends on
     its version and on the direction."""
@@ -638,4 +645,6 @@ class Migration(migrations.Migration):
         migrations.RunPython(rebuilt_on_sqlite, migrations.RunPython.noop),
         migrations.RunPython(create_triggers, drop_triggers),
         never_changes_trigger("proposals_proposaledit"),
+        # Last, so that it runs first on the way back.
+        migrations.RunPython(migrations.RunPython.noop, refuse_to_lose_records),
     ]
