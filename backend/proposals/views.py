@@ -182,6 +182,13 @@ def _decision_errors(
     }
 
 
+def _conflict(exc: Exception) -> Exception:
+    code, message = next(
+        text for kind, text in _DECISION_CONFLICTS.items() if isinstance(exc, kind)
+    )
+    return api_error(code, message, status_code=status.HTTP_409_CONFLICT)
+
+
 def _quantity_error(line: int, problem: QuantityProblem) -> dict[str, Any]:
     texts = [number_text(quantity) for quantity in problem.nearest]
     if len(texts) == 2:
@@ -373,8 +380,7 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
             status_code, message = _EDIT_REFUSALS[exc.reason]
             raise api_error(exc.reason.value, message, status_code=status_code) from None
         except (ProposalChanged, decisions.Busy) as exc:
-            code, message = _DECISION_CONFLICTS[type(exc)]
-            raise api_error(code, message, status_code=status.HTTP_409_CONFLICT) from None
+            raise _conflict(exc) from None
         except decisions.QuantitiesRefused as exc:
             raise api_error(
                 "quantities_refused",
@@ -421,10 +427,7 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         except WrongText as exc:
             raise ValidationError({exc.field: [_WRONG_TEXT[exc.field, exc.missing]]}) from None
         except tuple(_DECISION_CONFLICTS) as exc:
-            code, message = next(
-                text for kind, text in _DECISION_CONFLICTS.items() if isinstance(exc, kind)
-            )
-            raise api_error(code, message, status_code=status.HTTP_409_CONFLICT) from None
+            raise _conflict(exc) from None
         return self.retrieve(request)
 
     def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:

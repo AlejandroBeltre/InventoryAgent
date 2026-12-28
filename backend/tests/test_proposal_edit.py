@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from datetime import timedelta
 from decimal import Decimal
 from typing import Any
@@ -15,7 +16,9 @@ from proposals import decisions, services
 from proposals.contents import content_hash
 from proposals.decisions import approve_proposal, revise_proposal
 from proposals.edits import LineEdit, edit_proposal, quantity_problem
-from proposals.models import Proposal, ProposalEdit, ProposalLine, RiskCheck, State
+from proposals.expiry import expire_overdue
+from proposals.models import Approval, Proposal, ProposalEdit, ProposalLine, RiskCheck, State
+from proposals.serializers import MAX_EDITED_LINES
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -92,9 +95,10 @@ def test_a_buyer_or_an_admin_changes_and_removes(
     assert body["last_edit"]["edited_by"] == person
     (removed,) = body["removed_lines"]
     assert removed.pop("removed_at")
+    removed_item = removed["item"]
     assert removed == {
         "id": b,
-        "item": removed["item"],
+        "item": removed_item,
         "item_sku": "B",
         "item_name": removed["item_name"],
         "stock_unit": removed["stock_unit"],
@@ -110,7 +114,10 @@ def test_a_buyer_or_an_admin_changes_and_removes(
         assert event.actor_id == user.pk
         assert event.payload["content_hash"] == [shown["content_hash"], body["content_hash"]]
         lines = AuditEvent.objects.get(event_type="proposal_line.edited").payload["lines"]
-        assert lines == [{"id": a, "quantity": ["24.000", "36.000"]}, {"id": b, "removed": True}]
+        assert lines == [
+            {"id": a, "quantity": ["24.000", "36.000"]},
+            {"id": b, "removed": True, "item": removed_item, "quantity": "24.000"},
+        ]
 
 
 def test_the_proposed_quantity_stays_after_an_edit(
@@ -167,13 +174,8 @@ def test_a_role_that_was_removed_meanwhile_does_not_count(
         ("12.5", "2.5", "17.5", None, []),
         ("12.5", "2.5", "13", "not_whole_packs", ["12.5", "15"]),
         ("0.001", "0.001", "0.003", None, []),
-        (
-            "1",
-            "0.333",
-            "99999999999.999",
-            "not_whole_packs",
-            ["99999999999.900", "100000000000.233"],
-        ),
+        # Nothing is suggested that is too large for an order.
+        ("1", "0.333", "99999999999.999", "not_whole_packs", ["99999999999.900"]),
     ],
 )
 def test_the_quantities_that_a_supplier_accepts(
@@ -274,15 +276,18 @@ def test_an_order_keeps_a_line(world: World, tenant: Tenant, order: Proposal) ->
     assert unchanged(order)
 
 
-@pytest.mark.parametrize("kind", ["missing", "other order", "removed"])
+@pytest.mark.parametrize("kind", ["missing", "too large", "other tenant", "other order", "removed"])
 @pytest.mark.parametrize("change", ["lines", "remove"])
 def test_only_lines_of_the_order(
     world: World, tenant: Tenant, order: Proposal, kind: str, change: str
 ) -> None:
     """A line of another tenant is answered like one that does not exist."""
     buyer, (a, _b) = world.a.users["buyer"], ids(order)
-    line, revision = 10**9, 1
+    line, revision = 10**20 if kind == "too large" else 10**9, 1
     if kind == "other order":
+        with tenant_context(tenant):
+            line = _seed_line(tenant).pk
+    if kind == "other tenant":
         with tenant_context(world.b.tenant):
             line = _seed_line(world.b.tenant).pk
     if kind == "removed":
@@ -329,6 +334,16 @@ def test_a_bad_body_is_refused(world: World, order: Proposal, changes: dict[str,
     if "remove" in changes:
         real["remove"] = [a if row == "A" else row for row in changes["remove"]]
     assert answer(edit(order, world.a.users["buyer"], **real)) == (400, "invalid_request")
+    assert unchanged(order)
+
+
+@pytest.mark.parametrize("change", ["lines", "remove"])
+def test_a_request_has_a_largest_size(world: World, order: Proposal, change: str) -> None:
+    many = range(1, MAX_EDITED_LINES + 2)
+    value: Any = list(many) if change == "remove" else [quantity(n, "12")[0] for n in many]
+    response = edit(order, world.a.users["buyer"], **{change: value})
+    assert answer(response) == (400, "invalid_request")
+    assert list(response.json()["errors"]) == [change]
     assert unchanged(order)
 
 
@@ -434,9 +449,12 @@ def test_a_wait_that_takes_too_long_is_an_answer(
     assert answer(edit(order, world.a.users["buyer"], remove=[a])) == (409, "proposal_busy")
 
 
-@POSTGRES
-def test_an_approval_waits_for_an_edit_and_then_refuses(transactional_audit_db: None) -> None:
-    """The approval never covers contents that the approver did not see."""
+Race = tuple[Tenant, User, User, Proposal]
+
+
+@pytest.fixture
+def race(transactional_audit_db: None) -> Race:
+    """An order of one line, its buyer and an approver, committed so that a thread sees them."""
     tenant = Tenant.objects.create(name="Race", slug="race")
     buyer, approver = [
         member(User.objects.create_user(f"{role}@example.com", PASSWORD), tenant, role).user
@@ -446,33 +464,96 @@ def test_an_approval_waits_for_an_edit_and_then_refuses(transactional_audit_db: 
         forecast_run(buyer)
         make_item("A")
         services.generate(buyer)
-        order = Proposal.objects.get()
-        a = order.lines.get().pk
-        seen = content_hash(order.pk)
+        return tenant, buyer, approver, Proposal.objects.get()
+
+
+def while_waiting(tenant: Tenant, first: Callable[[], object], second: Callable[[], object]) -> str:
+    """What `second` ends with when it comes while `first` is under way."""
     outcome: list[str] = []
 
-    def approve() -> None:
+    def run() -> None:
         try:
             with tenant_context(tenant):
-                approve_proposal(
-                    order.pk,
-                    actor=approver,
-                    check_mfa=lambda: None,
-                    seen_hash=seen,
-                    seen_revision=1,
-                    reason="x",
-                )
-            outcome.append("approved")
+                second()
+            outcome.append("done")
+        except decisions.Refused as exc:
+            outcome.append(exc.reason.value)
         except Exception as exc:  # noqa: BLE001
             outcome.append(type(exc).__name__)
         finally:
             connection.close()
 
+    thread = threading.Thread(target=run)
     with tenant_context(tenant), transaction.atomic():
-        revise_proposal(order.pk, actor=buyer, quantities={a: D(36)}, remove=[], seen_hash=seen)
-        thread = threading.Thread(target=approve)
+        first()
         thread.start()
         thread.join(1)
         assert thread.is_alive()
     thread.join(20)
-    assert outcome == ["ProposalChanged"]
+    (result,) = outcome
+    return result
+
+
+def race_steps(race: Race) -> tuple[Callable[[], object], Callable[[], object]]:
+    """An edit and an approval by two people who read the same contents."""
+    tenant, buyer, approver, order = race
+    with tenant_context(tenant):
+        line, seen = order.lines.get().pk, content_hash(order.pk)
+
+    def revise() -> None:
+        revise_proposal(order.pk, actor=buyer, quantities={line: D(36)}, remove=[], seen_hash=seen)
+
+    def approve() -> None:
+        approve_proposal(
+            order.pk,
+            actor=approver,
+            check_mfa=lambda: None,
+            seen_hash=seen,
+            seen_revision=1,
+            reason="x",
+        )
+
+    return revise, approve
+
+
+@POSTGRES
+def test_an_approval_waits_for_an_edit_and_then_refuses(race: Race) -> None:
+    """The approval never covers contents that the approver did not see."""
+    revise, approve = race_steps(race)
+    assert while_waiting(race[0], revise, approve) == "ProposalChanged"
+
+
+@POSTGRES
+def test_an_edit_waits_for_an_approval_and_leaves_it_alone(race: Race) -> None:
+    tenant, _buyer, _approver, order = race
+    revise, approve = race_steps(race)
+    assert while_waiting(tenant, approve, revise) == "proposal_not_waiting"
+    with tenant_context(tenant):
+        assert Proposal.objects.get(pk=order.pk).state == State.APPROVED
+        assert Approval.objects.get().voided_at is None
+        assert not ProposalEdit.objects.exists()
+
+
+@POSTGRES
+@pytest.mark.parametrize("other", ["generation", "expiry"])
+def test_an_edit_waits_for_what_ends_the_proposal(
+    race: Race, other: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant, buyer, _approver, order = race
+    revise, _approve = race_steps(race)
+    if other == "expiry":
+        at(monkeypatch, order.expires_at)
+    else:
+        with tenant_context(tenant):
+            forecast_run(buyer)
+
+    def end() -> None:
+        if other == "expiry":
+            assert expire_overdue() == 1
+        else:
+            services.generate(buyer)
+
+    code = "proposal_not_waiting" if other == "generation" else "proposal_expired"
+    assert while_waiting(tenant, end, revise) == code
+    with tenant_context(tenant):
+        assert not ProposalEdit.objects.exists()

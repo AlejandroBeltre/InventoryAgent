@@ -290,13 +290,20 @@ class LineQuantitySerializer(serializers.Serializer[Any]):
     quantity = StrictQuantityField(help_text="The new quantity, in stock units.")
 
 
+# Far more than an order has, and few enough to check and answer at once.
+MAX_EDITED_LINES = 5000
+
+
 class EditSerializer(serializers.Serializer[Any]):
     """Name only what changes. A line is changed or removed, not both."""
 
-    lines = LineQuantitySerializer(many=True, required=False)
+    lines = LineQuantitySerializer(  # type: ignore[call-arg]  # max_length is for the list
+        many=True, required=False, max_length=MAX_EDITED_LINES
+    )
     remove = serializers.ListField(
         child=StrictIntegerField(min_value=1),
         required=False,
+        max_length=MAX_EDITED_LINES,
         help_text="Ids of the lines to remove. At least one line has to stay.",
     )
     content_hash = StrictCharField(

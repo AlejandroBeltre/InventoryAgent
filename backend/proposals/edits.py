@@ -35,6 +35,7 @@ from .risk import check_edited_proposal
 from .states import change_state
 
 LINES_PER_EVENT = 40  # their old and new values fit in one audit event
+LARGEST = Decimal("99999999999.999")  # that the column of a quantity holds
 # What LineEdit does not set, so that only its numbers are validated.
 _NOT_EDITED = {
     "tenant",
@@ -106,7 +107,7 @@ def quantity_problem(line: ProposalLine, quantity: Decimal) -> QuantityProblem |
     below = _whole_packs(quantity, pack, ROUND_FLOOR)
     if below == quantity:
         return None
-    nearest = tuple(near for near in (below, below + pack) if near >= least)
+    nearest = tuple(near for near in (below, below + pack) if least <= near <= LARGEST)
     return QuantityProblem(QuantityRule.NOT_WHOLE_PACKS, nearest)
 
 
@@ -201,7 +202,10 @@ def edit_proposal(
             events.append({"id": line_id, **{k: [old[line_id][k], v] for k, v in values.items()}})
             ProposalLine.objects.checked_write(line_id, **values)
         for line_id in sorted(remove):
-            events.append({"id": line_id, "removed": True})
+            line = rows[line_id]
+            events.append(
+                {"id": line_id, "removed": True, "item": line.item_id, "quantity": line.quantity}
+            )
             ProposalLine.objects.checked_write(line_id, removed_at=now)
         ProposalEdit.objects.create(
             proposal=proposal, revision=proposal.revision, edited_by=actor, edited_at=now
