@@ -36,6 +36,9 @@ interface DataTableProps<Row> {
   busy: boolean;
 }
 
+/** A table with more columns than this gets tighter cells, so that it fits a 1280 px screen (S2-43). */
+const MANY_COLUMNS = 6;
+
 /** Server-sorted table (components.md: data table). */
 export function DataTable<Row>(props: DataTableProps<Row>): React.JSX.Element {
   const { caption, columns, rows, rowKey, sort, onSort, actions, rowClass, busy } = props;
@@ -68,7 +71,7 @@ export function DataTable<Row>(props: DataTableProps<Row>): React.JSX.Element {
 
   return (
     <div className="tablewrap" tabIndex={0} role="region" aria-label={caption} aria-busy={busy ? true : undefined}>
-      <table>
+      <table className={columns.length > MANY_COLUMNS ? "many" : undefined}>
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr>

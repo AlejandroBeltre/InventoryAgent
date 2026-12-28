@@ -246,8 +246,8 @@ def test_an_outcome_that_contradicts_itself_is_refused(
     kept: list[ForecastOutcome] = []
     real = batches.BatchForecaster.outcomes
 
-    def outcomes_of(self: Any, records: Any) -> Any:
-        found = real(self, records)
+    def outcomes_of(self: Any, *args: Any) -> Any:
+        found = real(self, *args)
         kept.extend(o for o in found if isinstance(o, ForecastOutcome))
         return found
 

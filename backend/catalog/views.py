@@ -1,4 +1,4 @@
-"""REST endpoints for items, suppliers, supplier parts and locations (FR-B1, FR-B5, FR-G1).
+"""REST endpoints for categories, items, suppliers, supplier parts and locations (FR-B1, FR-G1).
 
 Rules every view here follows:
 
@@ -6,8 +6,9 @@ Rules every view here follows:
   Querysets use the tenant-scoped default manager only.
 * Reads need Action.VIEW, writes need Action.EDIT_DATA (admin and buyer), through
   `accounts.permissions.require`.
-* Items, suppliers and supplier parts are never deleted by users (owner policy 2026-12-21): they
-  are deactivated by an update (`is_active`), so DELETE is 405. A record support has marked
+* Categories, items, suppliers and supplier parts are never deleted by users (owner policy
+  2026-12-21): they are deactivated by an update (`is_active`), so DELETE is 405. A record support
+  has marked
   deleted (support/services.py) is hidden by the default manager, so it is a 404 here.
   Purchases keep referring to a deactivated part.
 * Every successful mutation records ONE audit event in the same transaction. A refusal (a
@@ -53,9 +54,10 @@ from .filters import (
     parse_id_param,
     parse_unit_param,
 )
-from .models import Item, Location, Supplier, SupplierPart
+from .models import Category, Item, Location, Supplier, SupplierPart
 from .pagination import CatalogPagination
 from .serializers import (
+    CategorySerializer,
     ItemRowSerializer,
     ItemSerializer,
     LocationSerializer,
@@ -205,6 +207,19 @@ class UpdateMixin(CatalogViewSet):
         return self.update(request, *args, **kwargs)
 
 
+class CategoryViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin):
+    """Item categories. No delete: deactivate with PATCH {"is_active": false}."""
+
+    serializer_class = CategorySerializer
+    search_fields = ["name"]
+    ordering_map = {"id": "id", "name": "name", "is_active": "is_active"}
+    default_ordering = ["name"]
+    query_filters = {"is_active": QueryFilter("is_active", parse_bool_param)}
+
+    def get_queryset(self) -> Any:
+        return Category.objects.all()
+
+
 class ItemViewSet(
     ListMixin,
     RetrieveMixin,
@@ -226,10 +241,11 @@ class ItemViewSet(
     query_filters = {
         "is_active": QueryFilter("is_active", parse_bool_param),
         "stock_unit": QueryFilter("stock_unit", parse_unit_param),
+        "category": QueryFilter("category_id", parse_id_param),
     }
 
     def get_queryset(self) -> Any:
-        return Item.objects.all()
+        return Item.objects.select_related("category")
 
     def get_serializer_class(self) -> Any:
         return ItemRowSerializer if self.action == "list" else ItemSerializer

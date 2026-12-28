@@ -318,6 +318,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/categories/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Item categories. No delete: deactivate with PATCH {"is_active": false}. */
+        get: operations["categories_list"];
+        put?: never;
+        /** @description Item categories. No delete: deactivate with PATCH {"is_active": false}. */
+        post: operations["categories_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/categories/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Item categories. No delete: deactivate with PATCH {"is_active": false}. */
+        get: operations["categories_retrieve"];
+        /** @description Item categories. No delete: deactivate with PATCH {"is_active": false}. */
+        put: operations["categories_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Item categories. No delete: deactivate with PATCH {"is_active": false}. */
+        patch: operations["categories_partial_update"];
+        trace?: never;
+    };
     "/api/forecast-runs/": {
         parameters: {
             query?: never;
@@ -672,6 +709,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/policy-settings/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        get: operations["policy_settings_list"];
+        put?: never;
+        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        post: operations["policy_settings_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/policy-settings/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        get: operations["policy_settings_retrieve"];
+        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        put: operations["policy_settings_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        patch: operations["policy_settings_partial_update"];
+        trace?: never;
+    };
     "/api/purchases/": {
         parameters: {
             query?: never;
@@ -1020,6 +1094,15 @@ export interface components {
         AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial";
         /** @enum {unknown} */
         BlankEnum: "";
+        Category: {
+            readonly id: number;
+            name: string;
+            is_active?: boolean;
+        };
+        CategoryRequest: {
+            name: string;
+            is_active?: boolean;
+        };
         /**
          * @description * `DOP` - DOP
          *     * `USD` - USD
@@ -1061,6 +1144,29 @@ export interface components {
          * @enum {string}
          */
         DenialReasonEnum: "user_inactive" | "no_membership" | "membership_inactive" | "tenant_inactive";
+        EffectiveBudgetCap: {
+            /**
+             * Format: decimal
+             * @description Null: no cap.
+             */
+            value: string | null;
+            source: components["schemas"]["PolicySourceEnum"];
+        };
+        /** @description The values that apply, and where each one comes from. */
+        EffectivePolicy: {
+            service_level: components["schemas"]["EffectiveServiceLevel"];
+            monthly_budget_cap: components["schemas"]["EffectiveBudgetCap"];
+            review_period_days: components["schemas"]["EffectiveReviewPeriod"];
+        };
+        EffectiveReviewPeriod: {
+            value: number;
+            source: components["schemas"]["PolicySourceEnum"];
+        };
+        EffectiveServiceLevel: {
+            /** Format: decimal */
+            value: string;
+            source: components["schemas"]["PolicySourceEnum"];
+        };
         /**
          * @description * `items` - items
          *     * `suppliers` - suppliers
@@ -1450,6 +1556,8 @@ export interface components {
             readonly id: number;
             sku: string;
             name: string;
+            category?: number | null;
+            readonly category_name: string | null;
             stock_unit: components["schemas"]["StockUnitEnum"];
             /** Format: decimal */
             net_content_quantity?: string | null;
@@ -1475,6 +1583,7 @@ export interface components {
         ItemRequest: {
             sku: string;
             name: string;
+            category?: number | null;
             stock_unit: components["schemas"]["StockUnitEnum"];
             /** Format: decimal */
             net_content_quantity?: string | null;
@@ -1486,6 +1595,8 @@ export interface components {
             readonly id: number;
             sku: string;
             name: string;
+            category?: number | null;
+            readonly category_name: string | null;
             stock_unit: components["schemas"]["StockUnitEnum"];
             /** Format: decimal */
             net_content_quantity?: string | null;
@@ -1686,6 +1797,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Alert"][];
         };
+        PaginatedCategoryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Category"][];
+        };
         PaginatedForecastList: {
             /** @example 123 */
             count: number;
@@ -1790,6 +1916,21 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Member"][];
+        };
+        PaginatedPolicySettingsList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["PolicySettings"][];
         };
         PaginatedPurchaseList: {
             /** @example 123 */
@@ -1943,14 +2084,35 @@ export interface components {
         PasswordResetRequestRequest: {
             email: string;
         };
+        PatchedCategoryRequest: {
+            name?: string;
+            is_active?: boolean;
+        };
         PatchedItemRequest: {
             sku?: string;
             name?: string;
+            category?: number | null;
             stock_unit?: components["schemas"]["StockUnitEnum"];
             /** Format: decimal */
             net_content_quantity?: string | null;
             net_content_unit?: components["schemas"]["NetContentUnitEnum"] | null;
             is_active?: boolean;
+        };
+        /** @description Null: not set here, so inherited. `effective` has the values that apply. */
+        PatchedPolicySettingsRequest: {
+            /** @description Null: the settings of the whole organisation, which always exist. */
+            category?: number | null;
+            /**
+             * Format: decimal
+             * @description A fraction: "0.950" is 95%.
+             */
+            service_level?: string | null;
+            /**
+             * Format: decimal
+             * @description For one calendar month, in the currency of the organisation.
+             */
+            monthly_budget_cap?: string | null;
+            review_period_days?: number | null;
         };
         PatchedPurchaseRequest: {
             supplier?: number;
@@ -2044,6 +2206,48 @@ export interface components {
             name?: string;
             is_active?: boolean;
         };
+        /** @description Null: not set here, so inherited. `effective` has the values that apply. */
+        PolicySettings: {
+            readonly id: number;
+            /** @description Null: the settings of the whole organisation, which always exist. */
+            category: number | null;
+            readonly category_name: string | null;
+            /**
+             * Format: decimal
+             * @description A fraction: "0.950" is 95%.
+             */
+            service_level?: string | null;
+            /**
+             * Format: decimal
+             * @description For one calendar month, in the currency of the organisation.
+             */
+            monthly_budget_cap?: string | null;
+            review_period_days?: number | null;
+            readonly effective: components["schemas"]["EffectivePolicy"];
+        };
+        /** @description Null: not set here, so inherited. `effective` has the values that apply. */
+        PolicySettingsRequest: {
+            /** @description Null: the settings of the whole organisation, which always exist. */
+            category: number | null;
+            /**
+             * Format: decimal
+             * @description A fraction: "0.950" is 95%.
+             */
+            service_level?: string | null;
+            /**
+             * Format: decimal
+             * @description For one calendar month, in the currency of the organisation.
+             */
+            monthly_budget_cap?: string | null;
+            review_period_days?: number | null;
+        };
+        /**
+         * @description * `category` - category
+         *     * `tenant` - tenant
+         *     * `default` - default
+         * @enum {string}
+         */
+        PolicySourceEnum: "category" | "tenant" | "default";
         Purchase: {
             readonly id: number;
             supplier: number;
@@ -3282,6 +3486,149 @@ export interface operations {
             };
         };
     };
+    categories_list: {
+        parameters: {
+            query?: {
+                is_active?: boolean;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: name. The id is always the last key. */
+                ordering?: ("id" | "is_active" | "name" | "-id" | "-is_active" | "-name")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description Search terms (at most 5) over: name */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCategoryList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    categories_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    categories_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    categories_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CategoryRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    categories_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedCategoryRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Category"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     forecast_runs_list: {
         parameters: {
             query?: {
@@ -3838,6 +4185,7 @@ export interface operations {
     items_list: {
         parameters: {
             query?: {
+                category?: number;
                 is_active?: boolean;
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: sku. The id is always the last key. */
                 ordering?: ("id" | "is_active" | "name" | "sku" | "stock_unit" | "-id" | "-is_active" | "-name" | "-sku" | "-stock_unit")[];
@@ -4185,6 +4533,149 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    policy_settings_list: {
+        parameters: {
+            query?: {
+                category?: number;
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: id. The id is always the last key. */
+                ordering?: ("category_name" | "id" | "-category_name" | "-id")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description Search terms (at most 5) over: category__name */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedPolicySettingsList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    policy_settings_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicySettingsRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    policy_settings_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    policy_settings_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicySettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    policy_settings_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedPolicySettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     purchases_list: {

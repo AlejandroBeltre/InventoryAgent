@@ -1,4 +1,4 @@
-"""Serializers for items, suppliers, supplier parts and locations (FR-B1, FR-B5).
+"""Serializers for categories, items, suppliers, supplier parts and locations (FR-B1, FR-B5).
 
 Units come from the controlled list in units.py (codes, case-sensitive). Rules are the model
 rules (pack size and MOQ above zero with at most 3 decimals, lead time >= 0, unit cost a
@@ -27,13 +27,14 @@ from tenants.models import TenantOwnedModel
 from .models import (
     NET_CONTENT_DECIMAL_PLACES,
     NET_CONTENT_MAX_DIGITS,
+    Category,
     Item,
     Location,
     Supplier,
     SupplierPart,
 )
 from .quantities import QUANTITY_DECIMAL_PLACES, QUANTITY_MAX_DIGITS, QUANTITY_STEP
-from .services import check_part_parents_active
+from .services import check_category_active, check_part_parents_active
 from .units import (
     ALL_CODES,
     NET_CONTENT_CODES,
@@ -244,12 +245,37 @@ class StrictFieldsSerializer(serializers.ModelSerializer):  # type: ignore[type-
         return super().to_internal_value(data)
 
 
+# ---- category --------------------------------------------------------------------------------
+
+
+class CategorySerializer(StrictFieldsSerializer):
+    name = StrictCharField(max_length=200)
+    is_active = StrictBooleanField(required=False)
+
+    class Meta:
+        model = Category
+        fields = ["id", "name", "is_active"]
+        read_only_fields = ["id"]
+
+    def validate_name(self, value: str) -> str:
+        taken = Category.objects.filter(name=value)
+        if self.instance is not None:
+            taken = taken.exclude(pk=self.instance.pk)
+        if taken.exists():
+            raise serializers.ValidationError(
+                _("A category with this name already exists."), "unique"
+            )
+        return value
+
+
 # ---- item ------------------------------------------------------------------------------------
 
 
 class ItemSerializer(StrictFieldsSerializer):
     sku = StrictCharField(max_length=100)
     name = StrictCharField(max_length=200)
+    category = TenantRelatedField(model=Category, required=False, allow_null=True)
+    category_name = serializers.CharField(source="category.name", read_only=True, allow_null=True)
     stock_unit = UnitCodeField(codes=ALL_CODES)
     net_content_quantity = StrictDecimalField(
         max_digits=NET_CONTENT_MAX_DIGITS,
@@ -268,6 +294,8 @@ class ItemSerializer(StrictFieldsSerializer):
             "id",
             "sku",
             "name",
+            "category",
+            "category_name",
             "stock_unit",
             "net_content_quantity",
             "net_content_unit",
@@ -275,6 +303,27 @@ class ItemSerializer(StrictFieldsSerializer):
             "is_active",
         ]
         read_only_fields = ["id"]
+
+    def create(self, validated_data: dict[str, Any]) -> Item:
+        self._check_category(validated_data.get("category"))
+        item: Item = super().create(validated_data)
+        return item
+
+    def update(self, instance: Item, validated_data: dict[str, Any]) -> Item:
+        category = validated_data.get("category")
+        if category is not None and category.pk != instance.category_id:
+            self._check_category(category)
+        item: Item = super().update(instance, validated_data)
+        return item
+
+    @staticmethod
+    def _check_category(category: Category | None) -> None:
+        if category is None:
+            return
+        try:
+            check_category_active(category.pk)
+        except DjangoValidationError as exc:
+            raise serializers.ValidationError(serializers.as_serializer_error(exc)) from None
 
     def get_net_content_label(self, obj: Item) -> str | None:
         if obj.net_content_quantity is None or obj.net_content_unit is None:

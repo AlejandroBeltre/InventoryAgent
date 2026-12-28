@@ -50,5 +50,5 @@ export function TotalCell({ quantity, unitCost }: { quantity: string; unitCost: 
 
 export function DateCell({ value }: { value: string | null }): React.JSX.Element {
   const { language } = useLanguage();
-  return <>{value === null ? NOTHING : formatDate(value, language)}</>;
+  return <span className="nowrap">{value === null ? NOTHING : formatDate(value, language)}</span>;
 }

@@ -6,7 +6,7 @@ from django.utils.translation import gettext_lazy as _
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
-from .models import Item, Location, Supplier, SupplierPart
+from .models import Category, Item, Location, Supplier, SupplierPart
 
 DEFAULT_LOCATION_CODE = "MAIN"
 DEFAULT_LOCATION_NAME = "Main"
@@ -67,6 +67,26 @@ def check_part_parents_active(item_id: int, supplier_id: int, *, reactivating: b
         )
     if errors:
         raise ValidationError(errors)
+
+
+def check_category_active(category_id: int) -> None:
+    """An item may be put in a category only while the category is active.
+
+    Locks the category, after the item when that exists already (accounts/locking.py). Raises django
+    ValidationError, code `category_inactive`.
+    """
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("check_category_active needs an open transaction")
+    category = Category.objects.select_for_update(no_key=True).filter(pk=category_id).first()
+    if category is not None and not category.is_active:
+        raise ValidationError(
+            {
+                "category": ValidationError(
+                    _("This category is inactive: items cannot be added to it."),
+                    code="category_inactive",
+                )
+            }
+        )
 
 
 class InactiveReference(ValidationError):
