@@ -1102,6 +1102,27 @@ export interface components {
             readonly last_data_date: string | null;
             /** @description Empty when no model ran. */
             model_name: string;
+            /**
+             * @description Why this model was used. Empty when no model was chosen.
+             *
+             *     * `TIER_DEFAULT` - TIER_DEFAULT
+             *     * `BACKTEST_NOT_POSSIBLE` - BACKTEST_NOT_POSSIBLE
+             *     * `BEST_BACKTEST` - BEST_BACKTEST
+             *     * `BASELINE_NOT_BEATEN` - BASELINE_NOT_BEATEN
+             */
+            model_choice: components["schemas"]["ModelChoiceEnum"] | components["schemas"]["BlankEnum"];
+            /** @description True when no backtest supports the model, as always at tier 1. Null when no model was chosen. */
+            low_confidence: boolean | null;
+            /**
+             * Format: decimal
+             * @description Mean pinball loss of the model in the backtest, in stock units; lower is better. Null without a backtest.
+             */
+            model_error: string | null;
+            /**
+             * Format: decimal
+             * @description The same for the naive baseline, on the same past weeks.
+             */
+            baseline_error: string | null;
             readonly horizon_weeks: number | null;
             /** Format: double */
             readonly low_level: number | null;
@@ -1482,6 +1503,14 @@ export interface components {
             challenge: string;
             code: string;
         };
+        /**
+         * @description * `TIER_DEFAULT` - TIER_DEFAULT
+         *     * `BACKTEST_NOT_POSSIBLE` - BACKTEST_NOT_POSSIBLE
+         *     * `BEST_BACKTEST` - BEST_BACKTEST
+         *     * `BASELINE_NOT_BEATEN` - BASELINE_NOT_BEATEN
+         * @enum {string}
+         */
+        ModelChoiceEnum: "TIER_DEFAULT" | "BACKTEST_NOT_POSSIBLE" | "BEST_BACKTEST" | "BASELINE_NOT_BEATEN";
         NeedCount: {
             code: components["schemas"]["TierNeedCodeEnum"];
             label: string;
