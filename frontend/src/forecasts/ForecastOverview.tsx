@@ -226,6 +226,7 @@ function ForecastList({ run, runs, onStarted }: { run: ForecastRun; runs: Runs; 
 
   const age = Math.floor((runs.askedAt - Date.parse(run.created_at)) / DAY_MS);
   const stale = counts.data?.stale ?? 0;
+  const missing = run.missing_sales;
   return (
     <>
       <div className="runline">
@@ -235,6 +236,11 @@ function ForecastList({ run, runs, onStarted }: { run: ForecastRun; runs: Runs; 
       </div>
       {problem}
       {download.failure.error === null ? null : <ErrorBanner error={download.failure.error} />}
+      {missing === null ? null : (
+        <Banner kind="warning" title={t("forecast.missing_title", { count: missing.weeks })}>
+          <p>{t("forecast.missing_body", { first: formatDate(missing.first_day, language), last: formatDate(missing.last_day, language) })}</p>
+        </Banner>
+      )}
       {working || age <= run.review_period_days ? null : (
         <Banner kind="warning" title={t("forecast.old_title", { count: age })}>
           {button === null ? null : <p>{t("forecast.old_body")}</p>}

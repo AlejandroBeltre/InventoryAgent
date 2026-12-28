@@ -625,7 +625,7 @@
   "forecast.status_failed": "El pronóstico falló",
   "forecast.title": "Pronóstico",
   "forecast.chart_title": "Ventas por semana, en {unit}",
-  "forecast.chart_summary": "Gráfico de líneas. Ventas semanales desde {from} hasta {to} y luego el pronóstico de {weeks, plural, one {la próxima semana} other {las próximas # semanas}}. Los mismos números están en las tablas de abajo.",
+  "forecast.chart_summary": "Gráfico de líneas. Ventas semanales desde {from} hasta {to} y luego el pronóstico de {weeks, plural, one {# semana} other {# semanas}}. Los mismos números están en las tablas de abajo.",
   "forecast.history_shown": "Historial mostrado",
   "forecast.history_26": "Últimos 6 meses",
   "forecast.history_52": "Últimos 12 meses",
@@ -656,6 +656,8 @@
   "forecast.last_data": "Última venta o registro de inventario",
   "forecast.made_on": "Pronóstico hecho el",
   "forecast.week_column": "Pronóstico",
+  "forecast.missing_title": "Faltan las ventas de {count, plural, one {la última semana} other {las últimas # semanas}}",
+  "forecast.missing_body": "No hay ventas registradas del {first} al {last}. El pronóstico no cuenta estas semanas como ventas de cero. Importe las ventas que faltan y ejecútelo de nuevo.",
   "forecast.old_title": "Este pronóstico tiene {count, plural, one {# día} other {# días}}",
   "forecast.old_body": "Genérelo de nuevo para incluir las ventas y el inventario más recientes."
 }

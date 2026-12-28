@@ -116,6 +116,26 @@ describe("forecast overview", () => {
     expect(screen.queryByText(/days old/)).toBeNull();
   });
 
+  test.each<[Language, number, string, string, string]>([
+    ["en", 2, "2026-12-14", "Sales are missing for the last 2 weeks", "No sales are recorded from Dec 14, 2026 to Dec 27, 2026."],
+    ["en", 1, "2026-12-21", "Sales are missing for the last week", "No sales are recorded from Dec 21, 2026 to Dec 27, 2026."],
+    ["es", 2, "2026-12-14", "Faltan las ventas de las últimas 2 semanas", "No hay ventas registradas del 14 dic 2026 al 27 dic 2026."],
+    ["es", 1, "2026-12-21", "Faltan las ventas de la última semana", "No hay ventas registradas del 21 dic 2026 al 27 dic 2026."],
+  ])("weeks without imported sales are named (%s, %i)", async (language, weeks, first_day, title, body) => {
+    const run: ForecastRun = { ...RUN, missing_sales: { first_day, last_day: "2026-12-27", weeks, message: "" } };
+    api({ [RUNS]: runs(run, run) });
+    await open("/stock", language);
+    const heading = await screen.findByText(title);
+    expect(heading.closest("[role=status]")).toHaveTextContent(body);
+  });
+
+  test("with every week imported nothing is said to be missing", async () => {
+    api();
+    await open("/stock");
+    await row(RICE.sku);
+    expect(screen.queryByText(/Sales are missing/)).toBeNull();
+  });
+
   test("the last run failed: its reason and code, and whose numbers are below", async () => {
     api({ [RUNS]: runs(FAILED) });
     await open("/stock");
@@ -239,7 +259,7 @@ describe("forecast of one item", () => {
     await open("/stock/forecasts/81");
     expect(await screen.findByRole("heading", { level: 1, name: RICE.name })).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "Sales per week, in bags" })).toBeInTheDocument();
-    expect(chart()).toHaveAccessibleName(/from Dec 7, 2026 to Dec 21, 2026, then the forecast for the next 2 weeks/);
+    expect(chart()).toHaveAccessibleName(/from Dec 7, 2026 to Dec 21, 2026, then the forecast for 2 weeks/);
     expect(chart().querySelectorAll("rect.out")).toHaveLength(1);
     const weeks = screen.getByRole("table", { name: copy("en", "forecast.weeks_title") });
     expect(within(weeks).getAllByRole("row").map((line) => line.textContent)).toEqual(["Week ofLowMiddleHigh", "Dec 28, 202640.161.889", "Jan 4, 202739190"]);
