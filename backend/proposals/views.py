@@ -123,10 +123,10 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     """Draft purchase orders, one per supplier and run. Nothing is sent to a supplier."""
 
     serializer_class = ProposalSerializer
-    search_fields = ["supplier__name"]
+    search_fields = ["supplier_name"]
     ordering_map = {
         "id": "id",
-        "supplier_name": "supplier__name",
+        "supplier_name": "supplier_name",
         "total": "total",
         "created_at": "created_at",
     }
@@ -143,7 +143,7 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         current = Q(lines__removed_at__isnull=True)
         return (
             with_risk(Proposal.objects.all())
-            .select_related("supplier")
+            .select_related("created_by")
             .annotate(
                 line_count=Count("lines", filter=current),
                 total=Sum(amount, filter=current),
@@ -166,8 +166,8 @@ class ProposalLineViewSet(ListMixin):
     """The lines of the proposals. Filter by `proposal`."""
 
     serializer_class = ProposalLineSerializer
-    search_fields = ["item__sku", "item__name"]
-    ordering_map = {"id": "id", "item_sku": "item__sku", "quantity": "quantity"}
+    search_fields = ["item_sku", "item_name"]
+    ordering_map = {"id": "id", "item_sku": "item_sku", "quantity": "quantity"}
     default_ordering = ["id"]
     query_filters = {
         "proposal": QueryFilter("proposal_id", parse_id_param),
@@ -176,7 +176,7 @@ class ProposalLineViewSet(ListMixin):
 
     def get_queryset(self) -> Any:
         return ProposalLine.objects.filter(removed_at__isnull=True).select_related(
-            "proposal", "item", "plan__item"
+            "proposal", "plan__item"
         )
 
 
@@ -215,6 +215,4 @@ class RiskCheckViewSet(ListMixin):
     }
 
     def get_queryset(self) -> Any:
-        return RiskCheck.objects.filter(revision=F("proposal__revision")).select_related(
-            "line__item"
-        )
+        return RiskCheck.objects.filter(revision=F("proposal__revision")).select_related("line")

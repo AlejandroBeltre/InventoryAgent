@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from accounts.models import User
 from audit.models import AuditEvent
-from catalog.models import Supplier, SupplierPart
+from catalog.models import Item, Supplier, SupplierPart
 from catalog.services import InactiveReference
 from django.core.exceptions import ValidationError
 from django.db import DatabaseError, IntegrityError, connection, transaction
@@ -53,7 +53,7 @@ def order(world: World, tenant: Tenant) -> Proposal:
     """24 of A and 24 of B from Main at 2.50. Other sells both too, dearer."""
     with tenant_context(tenant):
         for sku in ("A", "B"):
-            part(make_item(sku), "Other", unit_cost="3.0000")
+            part(make_item(sku), "Other", unit_cost="3.0000", pack_size=6)
         assert generate(world).status_code == 201
         proposal: Proposal = Proposal.objects.get()
         return proposal
@@ -80,13 +80,14 @@ def test_the_canonical_form_is_exact(tenant: Tenant, order: Proposal) -> None:
     with tenant_context(tenant):
         a, b = line_of(order, "A"), line_of(order, "B")
         lines = ",".join(
-            f'{{"id":{line.pk},"item":{line.item_id},"quantity":"24.000",'
+            f'{{"id":{line.pk},"item":{line.item_id},"name":"name {sku}","pack_size":"12.000",'
+            f'"pack_unit":"box","quantity":"24.000","sku":"{sku}","stock_unit":"bag",'
             f'"supplier_part":{line.supplier_part_id},"unit_cost":"2.5000"}}'
-            for line in (a, b)
+            for sku, line in (("A", a), ("B", b))
         )
         expected = (
             f'{{"currency":null,"format":"1","lines":[{lines}],"proposal":{order.pk},'
-            f'"supplier":{order.supplier_id},"tenant":{tenant.pk}}}'
+            f'"supplier":{order.supplier_id},"supplier_name":"Main","tenant":{tenant.pk}}}'
         )
         assert canonical_contents(order.pk) == expected
         digest = hashlib.sha256(expected.encode()).hexdigest()
@@ -100,6 +101,25 @@ def test_only_the_contents_change_the_hash(world: World, tenant: Tenant, order: 
         assert content_hash(order.pk) == before
         change_state(order.pk, State.ORDERED, actor=world.a.users["buyer"])
         assert content_hash(order.pk) == before
+
+
+def test_a_change_in_the_catalog_does_not_change_an_approved_order(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    """What was approved is what the order shows, whatever its item and supplier are called now."""
+    with tenant_context(tenant):
+        approval = approve_now(order, world.a.users["approver"])
+        Item.objects.filter(sku="A").update(sku="X", name="x", stock_unit="kg")
+        SupplierPart.objects.update(pack_size=7, pack_unit="can", unit_cost=9)
+        Supplier.objects.filter(name="Main").update(name="Else")
+        assert content_hash(order.pk) == approval.content_hash
+    body = detail(world, order)
+    assert (body["state"], body["supplier_name"]) == ("approved", "Main")
+    line = get(world, "proposalline", proposal=order.pk, search="name A")[0]
+    assert (line["item_sku"], line["item_name"], line["stock_unit"]) == ("A", "name A", "bag")
+    assert (line["pack_size"], line["pack_unit"], line["unit_cost"]) == ("12.000", "box", "2.5000")
+    with tenant_context(tenant):
+        change_state(order.pk, State.ORDERED, actor=world.a.users["buyer"])
 
 
 def test_there_is_no_hash_of_another_tenants_proposal(world: World, order: Proposal) -> None:
@@ -216,9 +236,11 @@ def edit_price(order: Proposal, actor: Any) -> None:
 def edit_supplier(order: Proposal, actor: Any) -> None:
     other = Supplier.objects.get(name="Other")
     edit_proposal(order.pk, actor=actor, supplier_id=other.pk)
-    assert Proposal.objects.get().supplier_id == other.pk
+    saved = Proposal.objects.get()
+    assert (saved.supplier_id, saved.supplier_name) == (other.pk, "Other")
     for line in order.lines.select_related("supplier_part"):
         assert (line.supplier_part.supplier_id, line.unit_cost) == (other.pk, Decimal(3))
+        assert (line.pack_size, line.pack_unit) == (Decimal(6), "box")
 
 
 def remove_line(order: Proposal, actor: Any) -> None:
@@ -325,6 +347,9 @@ def test_an_edit_that_does_not_fit_changes_nothing(
             refused(ValidationError, lines={a.pk: LineEdit(quantity=Decimal(bad))})
         for bad in ("-0.01", "1.00001"):
             refused(ValidationError, lines={a.pk: LineEdit(unit_cost=Decimal(bad))})
+        Item.objects.filter(pk=b.item_id).update(stock_unit="kg")
+        refused(InvalidEdit, supplier_id=other.pk)
+        Item.objects.filter(pk=b.item_id).update(stock_unit="bag")
         Supplier.objects.filter(pk=other.pk).update(is_active=False)
         refused(InactiveReference, supplier_id=other.pk)
         SupplierPart.objects.filter(supplier=other, item=a.item).update(is_active=False)
@@ -361,6 +386,7 @@ def test_an_edit_runs_the_risk_checks_again(world: World, tenant: Tenant, order:
     shown = get(world, "riskcheck", proposal=order.pk)
     assert {row["id"] for row in shown}.isdisjoint(first)
     assert {row["line"] for row in shown} == {None, a.pk}
+    assert {row["revision"] for row in shown} == {2}
     quantity = next(row for row in shown if row["kind"] == "QUANTITY")
     assert (quantity["severity"], quantity["numbers"]["quantity"]) == ("HIGH", "5000.000")
     body = detail(world, order)
@@ -410,6 +436,11 @@ def test_the_models_refuse_every_direct_write(
             plan=line.plan,
             item=line.item,
             supplier_part=line.supplier_part,
+            item_sku="A",
+            item_name="A",
+            stock_unit="bag",
+            pack_size=1,
+            pack_unit="box",
             quantity=999,
             unit_cost=1,
             explanation={},
@@ -439,12 +470,15 @@ def test_the_database_freezes_the_contents(
             ("UPDATE proposals_proposalline SET removed_at = %s", timezone.now()),
             (
                 "INSERT INTO proposals_proposalline (tenant_id, proposal_id, plan_id, item_id, "
-                "supplier_part_id, quantity, unit_cost, explanation) SELECT tenant_id, "
-                "proposal_id, plan_id, item_id, supplier_part_id, 1, 1, explanation "
+                "supplier_part_id, item_sku, item_name, stock_unit, pack_size, pack_unit, "
+                "quantity, unit_cost, explanation) SELECT tenant_id, proposal_id, plan_id, item_id, "
+                "supplier_part_id, 'A', 'A', 'bag', 1, 'box', 1, 1, explanation "
                 "FROM proposals_proposalline WHERE id = %s",
                 line.pk,
             ),
             ("UPDATE proposals_proposal SET supplier_id = %s", other.pk),
+            ("UPDATE proposals_proposalline SET stock_unit = %s", "kg"),
+            ("UPDATE proposals_proposal SET supplier_name = %s", "x"),
             ("UPDATE proposals_proposal SET currency_code = %s", "USD"),
             ("UPDATE proposals_proposal SET revision = %s", 7),
         ):
@@ -462,6 +496,23 @@ def test_the_database_refuses_new_contents_together_with_a_new_state(
         other = Supplier.objects.get(name="Other")
         with pytest.raises(IntegrityError, match=FROZEN):
             raw("UPDATE proposals_proposal SET state = 'rejected', supplier_id = %s", other.pk)
+
+
+@POSTGRES
+def test_the_database_wants_the_approval_void_before_the_contents_change(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    """Otherwise one transaction could take the approval off, edit, and put it on again."""
+    with tenant_context(tenant):
+        approve_now(order, world.a.users["approver"])
+        for sql in (
+            "UPDATE proposals_proposalline SET quantity = 999",
+            "UPDATE proposals_proposal SET supplier_name = 'x'",
+        ):
+            with pytest.raises(IntegrityError, match="only after its approval is void"):
+                with transaction.atomic():
+                    raw("UPDATE proposals_proposal SET state = 'proposed', approved_at = NULL")
+                    raw(sql)
 
 
 def test_a_removed_line_and_the_origin_of_a_line_never_change(

@@ -2582,7 +2582,7 @@ paths:
         schema:
           type: string
           maxLength: 100
-        description: 'Search terms (at most 5) over: item__sku, item__name'
+        description: 'Search terms (at most 5) over: item_sku, item_name'
       tags:
       - proposal-lines
       security:
@@ -2768,7 +2768,7 @@ paths:
         schema:
           type: string
           maxLength: 100
-        description: 'Search terms (at most 5) over: supplier__name'
+        description: 'Search terms (at most 5) over: supplier_name'
       - in: query
         name: state
         schema:
@@ -7629,6 +7629,7 @@ components:
           type: integer
         supplier_name:
           type: string
+          description: As it was when the order was made.
         state:
           $ref: '#/components/schemas/ProposalStateEnum'
         currency_code:
@@ -7706,6 +7707,7 @@ components:
           type: integer
         supplier_name:
           type: string
+          description: As it was when the order was made.
         state:
           $ref: '#/components/schemas/ProposalStateEnum'
         currency_code:
@@ -7815,8 +7817,10 @@ components:
           type: integer
         item_sku:
           type: string
+          description: As it was when the order was made.
         item_name:
           type: string
+          description: As it was when the order was made.
         supplier_part:
           type: integer
         quantity:
@@ -7824,6 +7828,16 @@ components:
           format: decimal
           pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
           readOnly: true
+        stock_unit:
+          type: string
+          description: The unit of the quantity.
+        pack_size:
+          type: string
+          format: decimal
+          pattern: ^-?\d{0,11}(?:\.\d{0,3})?$
+          readOnly: true
+        pack_unit:
+          type: string
         unit_cost:
           type: string
           format: decimal
@@ -7848,10 +7862,13 @@ components:
       - item
       - item_name
       - item_sku
+      - pack_size
+      - pack_unit
       - plan
       - proposal
       - proposal_revision
       - quantity
+      - stock_unit
       - supplier_part
       - unit_cost
     ProposalRun:
@@ -8048,6 +8065,9 @@ components:
           readOnly: true
         proposal:
           type: integer
+        revision:
+          type: integer
+          description: The revision of the proposal that was checked.
         line:
           type: integer
           nullable: true
@@ -8102,6 +8122,7 @@ components:
       - numbers
       - proposal
       - reason
+      - revision
       - rules_version
       - severity
       - status

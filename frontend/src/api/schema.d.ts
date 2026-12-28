@@ -2666,6 +2666,7 @@ export interface components {
             readonly id: number;
             run: number;
             supplier: number;
+            /** @description As it was when the order was made. */
             supplier_name: string;
             state: components["schemas"]["ProposalStateEnum"];
             /**
@@ -2704,6 +2705,7 @@ export interface components {
             readonly id: number;
             run: number;
             supplier: number;
+            /** @description As it was when the order was made. */
             supplier_name: string;
             state: components["schemas"]["ProposalStateEnum"];
             /**
@@ -2753,11 +2755,18 @@ export interface components {
             /** @description The revision of the proposal that the line is from. */
             proposal_revision: number;
             item: number;
+            /** @description As it was when the order was made. */
             item_sku: string;
+            /** @description As it was when the order was made. */
             item_name: string;
             supplier_part: number;
             /** Format: decimal */
             readonly quantity: string;
+            /** @description The unit of the quantity. */
+            stock_unit: string;
+            /** Format: decimal */
+            readonly pack_size: string;
+            pack_unit: string;
             /** Format: decimal */
             readonly unit_cost: string;
             /** Format: decimal */
@@ -2859,6 +2868,8 @@ export interface components {
         RiskCheck: {
             readonly id: number;
             proposal: number;
+            /** @description The revision of the proposal that was checked. */
+            revision: number;
             /** @description Null for a check of the whole order. */
             line: number | null;
             readonly item_sku: string | null;
@@ -5375,7 +5386,7 @@ export interface operations {
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
                 proposal?: number;
-                /** @description Search terms (at most 5) over: item__sku, item__name */
+                /** @description Search terms (at most 5) over: item_sku, item_name */
                 search?: string;
             };
             header?: never;
@@ -5493,7 +5504,7 @@ export interface operations {
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
                 run?: number;
-                /** @description Search terms (at most 5) over: supplier__name */
+                /** @description Search terms (at most 5) over: supplier_name */
                 search?: string;
                 state?: "proposed" | "approved" | "rejected" | "expired" | "cancelled" | "ordered";
                 supplier?: number;

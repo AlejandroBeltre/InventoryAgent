@@ -8,7 +8,8 @@ No endpoint uses it yet. The caller checks that the actor may create purchase or
 
 The plan and the explanation of a line stay as they were: they say what the system proposed. So the
 quantity check still compares with the need until the lead time of the planned supplier, also after
-the supplier was changed.
+the supplier was changed. The quantity is not compared with the minimum order and the pack size of a
+supplier: whatever offers an edit to people has to do that first.
 """
 
 from __future__ import annotations
@@ -29,9 +30,22 @@ from .models import Proposal, ProposalEdit, ProposalLine, State
 from .risk import check_edited_proposal
 from .states import change_state
 
-LINES_PER_EVENT = 50  # their old and new values fit in one audit event
+LINES_PER_EVENT = 40  # their old and new values fit in one audit event
 # What LineEdit does not set, so that only its numbers are validated.
-_NOT_EDITED = {"tenant", "proposal", "plan", "item", "supplier_part", "explanation", "removed_at"}
+_NOT_EDITED = {
+    "tenant",
+    "proposal",
+    "plan",
+    "item",
+    "supplier_part",
+    "item_sku",
+    "item_name",
+    "stock_unit",
+    "pack_size",
+    "pack_unit",
+    "explanation",
+    "removed_at",
+}
 
 
 class NotEditable(Exception):
@@ -88,8 +102,14 @@ def edit_proposal(
         old_supplier = proposal.supplier_id
         if supplier_id is not None and supplier_id != old_supplier:
             for line_id, part in _parts_of(proposal, supplier_id, kept).items():
-                new[line_id].update(supplier_part=part.pk, unit_cost=part.unit_cost)
-            proposal.supplier_id = supplier_id
+                new[line_id].update(
+                    supplier_part=part.pk,
+                    pack_size=part.pack_size,
+                    pack_unit=part.pack_unit,
+                    unit_cost=part.unit_cost,
+                )
+        else:
+            supplier_id = old_supplier
         for line_id, change in changes.items():
             line = rows[line_id]
             if change.quantity is not None:
@@ -102,18 +122,22 @@ def edit_proposal(
             for pk, values in new.items()
             if values != old[pk]
         }
-        if not changed and not remove and proposal.supplier_id == old_supplier:
+        if not changed and not remove and supplier_id == old_supplier:
             return proposal
 
         before = content_hash(proposal_id)
         if proposal.state == State.APPROVED:
-            supplier = proposal.supplier_id
             proposal = change_state(proposal_id, State.PROPOSED, actor=actor)
-            proposal.supplier_id = supplier
         now = timezone.now()
+        if supplier_id != old_supplier:
+            proposal.supplier_id = supplier_id
+            proposal.supplier_name = Supplier.objects.get(pk=supplier_id).name
         proposal.revision += 1
         Proposal.objects.checked_write(
-            proposal_id, supplier=proposal.supplier_id, revision=proposal.revision
+            proposal_id,
+            supplier=proposal.supplier_id,
+            supplier_name=proposal.supplier_name,
+            revision=proposal.revision,
         )
         events: list[dict[str, Any]] = []
         for line_id, values in changed.items():
@@ -133,6 +157,8 @@ def edit_proposal(
 def _values(line: ProposalLine) -> dict[str, Any]:
     return {
         "supplier_part": line.supplier_part_id,
+        "pack_size": line.pack_size,
+        "pack_unit": line.pack_unit,
         "quantity": line.quantity,
         "unit_cost": line.unit_cost,
     }
@@ -159,6 +185,10 @@ def _parts_of(
     lock_active_rows(SupplierPart, set(found.values()))
     lock_active_rows(Item, set(found))
     lock_active_rows(Supplier, {supplier_id})
+    units = dict(Item.objects.filter(pk__in=found).values_list("pk", "stock_unit"))
+    if other := [line.pk for line in lines if units[line.item_id] != line.stock_unit]:
+        # The cost of the part is for the new unit, and the quantity is in the old one.
+        raise InvalidEdit(f"the stock unit of the items of lines {other} changed since")
     parts = SupplierPart.objects.in_bulk(found.values())  # again: the cost under the lock
     return {line.pk: parts[found[line.item_id]] for line in lines}
 

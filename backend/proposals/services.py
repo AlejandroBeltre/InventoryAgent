@@ -192,9 +192,14 @@ def _save_proposals(
     by_supplier: defaultdict[int, list[ItemPlan]] = defaultdict(list)
     for plan in orders:
         by_supplier[plan.inputs["supplier"]].append(plan)
+    suppliers = Supplier.objects.in_bulk(by_supplier)
     for supplier_id, plans in sorted(by_supplier.items()):
         proposal: Proposal = Proposal.objects.create(
-            run=run, supplier_id=supplier_id, currency_code=currency_code, created_by=user
+            run=run,
+            supplier_id=supplier_id,
+            supplier_name=suppliers[supplier_id].name,
+            currency_code=currency_code,
+            created_by=user,
         )
         lines = ProposalLine.objects.bulk_create(_line(proposal, plan) for plan in plans)
         record_event(
@@ -235,6 +240,12 @@ def _line(proposal: Proposal, plan: ItemPlan) -> ProposalLine:
         plan=plan,
         item_id=plan.item_id,
         supplier_part_id=plan.supplier_part_id,
+        item_sku=plan.item.sku,
+        item_name=plan.item.name,
+        # From the plan: the unit and the pack that the quantity was computed with.
+        stock_unit=plan.inputs["stock_unit"],
+        pack_size=Decimal(plan.inputs["pack_size"]),
+        pack_unit=plan.inputs["pack_unit"],
         quantity=Decimal(plan.numbers["quantity"]),
         unit_cost=Decimal(plan.inputs["unit_cost"]),
         explanation=explain(plan.source, plan.inputs, plan.numbers),

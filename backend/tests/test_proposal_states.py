@@ -179,6 +179,7 @@ def test_a_proposal_starts_as_proposed_and_has_a_date_only_with_an_approval(
                         Proposal(
                             run=proposal.run,
                             supplier=Supplier.objects.create(name=f"new {state}"),
+                            supplier_name=f"new {state}",
                             created_by=proposal.created_by,
                             state=state,
                             approved_at=approved_at,
@@ -226,6 +227,7 @@ def test_the_model_refuses_every_other_write_of_the_state(world: World, tenant: 
             pk=proposal.pk,
             run=proposal.run,
             supplier=proposal.supplier,
+            supplier_name=proposal.supplier_name,
             created_by=proposal.created_by,
         )
         with pytest.raises(IntegrityError), transaction.atomic():
@@ -288,7 +290,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     writers: set[tuple[str, str]] = set()
     raw: set[str] = set()
     named: set[str] = set()  # also finds an alias or a partial
-    approving: set[str] = set()
+    approving: set[str] = set()  # the modules that import approvals.py, in whatever way
     editing: set[str] = set()
     for path in BACKEND.rglob("*.py"):
         name = path.relative_to(BACKEND).as_posix()
@@ -299,13 +301,17 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
         assert not re.search(r"\._update\(", text), name
         if "checked_write" in text:
             raw.add(name)
-        if re.search(r"^(from|import) .*approvals|def approve\(", text, re.MULTILINE):
-            approving.add(name)
-        if re.search(r"^(from|import) .*\bedits|def edit_proposal\(", text, re.MULTILINE):
-            editing.add(name)
         if "change_state" in text:
             named.add(name)
         for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                parts = {part for alias in node.names for part in alias.name.split(".")}
+                if isinstance(node, ast.ImportFrom):
+                    parts |= set((node.module or "").split("."))
+                if "approvals" in parts:
+                    approving.add(name)
+                if "edits" in parts:
+                    editing.add(name)
             if not isinstance(node, ast.Call):
                 continue
             called = getattr(node.func, "id", getattr(node.func, "attr", ""))
@@ -322,8 +328,8 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     comments = {"accounts/locking.py", "proposals/models.py", "proposals/contents.py"}
     assert named == comments | {name for name, _state in writers} | {"proposals/states.py"}
     # No endpoint approves or edits yet. S5-03 adds the first, with its rules.
-    assert approving == {"proposals/approvals.py"}
-    assert editing == {"proposals/edits.py"}
+    assert approving == set()
+    assert editing == set()
 
 
 # ---- a new generation replaces the earlier proposals (owner decision 2026-12-28) ----------------
