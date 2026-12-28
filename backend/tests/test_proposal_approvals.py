@@ -59,6 +59,13 @@ def order(world: World, tenant: Tenant) -> Proposal:
         return proposal
 
 
+def bring_to(world: World, order: Proposal, state: State) -> None:
+    with pytest.MonkeyPatch.context() as patch:
+        if state is State.EXPIRED:  # only after its time has passed
+            patch.setattr(timezone, "now", lambda: order.expires_at)
+        move(world, order, state)
+
+
 def line_of(proposal: Proposal, sku: str) -> ProposalLine:
     line: ProposalLine = proposal.lines.get(item__sku=sku)
     return line
@@ -185,7 +192,7 @@ def test_only_a_proposed_one_can_be_approved(
     world: World, tenant: Tenant, order: Proposal, state: State
 ) -> None:
     with tenant_context(tenant):
-        move(world, order, state)
+        bring_to(world, order, state)
         known = Approval.objects.count()
         with pytest.raises(IllegalTransition):
             approve_now(order, world.a.users["approver"])
@@ -300,7 +307,7 @@ def test_a_final_proposal_cannot_be_edited(
     state: str,
 ) -> None:
     with tenant_context(tenant):
-        move(world, order, State(state))
+        bring_to(world, order, State(state))
         before = content_hash(order.pk)
         with pytest.raises(NotEditable):
             edit(order, world.a.users["buyer"])
@@ -461,7 +468,7 @@ def test_the_database_freezes_the_contents(
 ) -> None:
     """Raw SQL, which passes by every check in Python."""
     with tenant_context(tenant):
-        move(world, order, state)
+        bring_to(world, order, state)
         line, other = line_of(order, "A"), Supplier.objects.get(name="Other")
         before = canonical_contents(order.pk)
         for sql, *params in (
@@ -471,8 +478,8 @@ def test_the_database_freezes_the_contents(
             (
                 "INSERT INTO proposals_proposalline (tenant_id, proposal_id, plan_id, item_id, "
                 "supplier_part_id, item_sku, item_name, stock_unit, pack_size, pack_unit, "
-                "quantity, unit_cost, explanation) SELECT tenant_id, proposal_id, plan_id, item_id, "
-                "supplier_part_id, 'A', 'A', 'bag', 1, 'box', 1, 1, explanation "
+                "quantity, unit_cost, explanation) SELECT tenant_id, proposal_id, plan_id, "
+                "item_id, supplier_part_id, 'A', 'A', 'bag', 1, 'box', 1, 1, explanation "
                 "FROM proposals_proposalline WHERE id = %s",
                 line.pk,
             ),

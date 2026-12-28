@@ -28,6 +28,7 @@ from django.db.backends.base.schema import BaseDatabaseSchemaEditor
 from forecasts.migrations._never_changes import never_changes_trigger
 
 states: Any = import_module("proposals.migrations.0003_states")
+expiry: Any = import_module("proposals.migrations.0005_expiry")
 
 PROPOSAL = "proposals_proposal"
 LINE = "proposals_proposalline"
@@ -169,6 +170,7 @@ POSTGRES_DROP = [
     ),
 ]
 
+# Without expires_at, which has a trigger of its own (0005).
 _ORDER = "tenant_id, run_id, created_by_id, created_at, currency_code"
 _PARENT = f"(SELECT state FROM {PROPOSAL} WHERE id = NEW.proposal_id)"  # noqa: S608
 
@@ -283,6 +285,7 @@ def rebuilt_on_sqlite(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> Non
         f"{PROPOSAL}_live_supplier_id_insert": states.parents_on_sqlite,
         f"{LINE}_live_item_id_insert": LINE_PARENTS.code,
         f"{states.TRIGGER}_insert": states.create_trigger,
+        f"{expiry.TRIGGER}_fixed": expiry.create_trigger,
         "proposals_riskcheck_no_change": never_changes_trigger("proposals_riskcheck").code,
     }.items():
         if name not in existing:
@@ -291,7 +294,7 @@ def rebuilt_on_sqlite(apps: Any, schema_editor: BaseDatabaseSchemaEditor) -> Non
 
 class Migration(migrations.Migration):
     dependencies = [
-        ("proposals", "0004_risk_check"),
+        ("proposals", "0005_expiry"),
         ("tenants", "0006_exchange_rate"),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]

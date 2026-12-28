@@ -129,6 +129,7 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
         "supplier_name": "supplier_name",
         "total": "total",
         "created_at": "created_at",
+        "expires_at": "expires_at",
     }
     default_ordering = ["-id"]
     query_filters = {

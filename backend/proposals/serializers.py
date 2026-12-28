@@ -76,6 +76,9 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     high_risk_checks = serializers.IntegerField(help_text="Risk checks with the severity HIGH.")
     medium_risk_checks = serializers.IntegerField(help_text="With the severity MEDIUM.")
 
+    expires_at = serializers.DateTimeField(
+        help_text="From this moment nobody can approve it, also while its state is still proposed."
+    )
     state_changed_at = serializers.DateTimeField(
         allow_null=True, help_text="Null while its state never changed."
     )
@@ -96,6 +99,7 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
             "risk_checked",
             "high_risk_checks",
             "medium_risk_checks",
+            "expires_at",
             "created_at",
             "state_changed_at",
             "revision",

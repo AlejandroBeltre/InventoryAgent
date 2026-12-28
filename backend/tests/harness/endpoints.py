@@ -1091,6 +1091,7 @@ def _seed_line(tenant: Tenant) -> ProposalLine:
             supplier=part.supplier,
             supplier_name=part.supplier.name,
             created_by=run.created_by,
+            expires_at=timezone.now() + timedelta(days=7),
         ),
         plan=plan,
         item=part.item,

@@ -733,10 +733,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        /**
+         * @description Service level, monthly budget cap and review period, by organisation and by category, and
+         *     the days a proposal can be approved, for the organisation.
+         */
         get: operations["policy_settings_list"];
         put?: never;
-        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        /**
+         * @description Service level, monthly budget cap and review period, by organisation and by category, and
+         *     the days a proposal can be approved, for the organisation.
+         */
         post: operations["policy_settings_create"];
         delete?: never;
         options?: never;
@@ -751,15 +757,24 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        /**
+         * @description Service level, monthly budget cap and review period, by organisation and by category, and
+         *     the days a proposal can be approved, for the organisation.
+         */
         get: operations["policy_settings_retrieve"];
-        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        /**
+         * @description Service level, monthly budget cap and review period, by organisation and by category, and
+         *     the days a proposal can be approved, for the organisation.
+         */
         put: operations["policy_settings_update"];
         post?: never;
         delete?: never;
         options?: never;
         head?: never;
-        /** @description Service level, monthly budget cap and review period, by organisation and by category. */
+        /**
+         * @description Service level, monthly budget cap and review period, by organisation and by category, and
+         *     the days a proposal can be approved, for the organisation.
+         */
         patch: operations["policy_settings_partial_update"];
         trace?: never;
     };
@@ -1295,6 +1310,11 @@ export interface components {
             service_level: components["schemas"]["EffectiveServiceLevel"];
             monthly_budget_cap: components["schemas"]["EffectiveBudgetCap"];
             review_period_days: components["schemas"]["EffectiveReviewPeriod"];
+            proposal_expiry_days: components["schemas"]["EffectiveProposalExpiry"];
+        };
+        EffectiveProposalExpiry: {
+            value: number;
+            source: components["schemas"]["PolicySourceEnum"];
         };
         EffectiveReviewPeriod: {
             value: number;
@@ -2435,6 +2455,8 @@ export interface components {
              */
             monthly_budget_cap?: string | null;
             review_period_days?: number | null;
+            /** @description Days in which a new proposal can be approved. Always null for a category. A change does not move the date of the proposals that exist. */
+            proposal_expiry_days?: number | null;
         };
         PatchedPurchaseRequest: {
             supplier?: number;
@@ -2637,6 +2659,8 @@ export interface components {
              */
             monthly_budget_cap?: string | null;
             review_period_days?: number | null;
+            /** @description Days in which a new proposal can be approved. Always null for a category. A change does not move the date of the proposals that exist. */
+            proposal_expiry_days?: number | null;
             readonly effective: components["schemas"]["EffectivePolicy"];
         };
         /** @description Null: not set here, so inherited. `effective` has the values that apply. */
@@ -2654,6 +2678,8 @@ export interface components {
              */
             monthly_budget_cap?: string | null;
             review_period_days?: number | null;
+            /** @description Days in which a new proposal can be approved. Always null for a category. A change does not move the date of the proposals that exist. */
+            proposal_expiry_days?: number | null;
         };
         /**
          * @description * `category` - category
@@ -2691,6 +2717,11 @@ export interface components {
             high_risk_checks: number;
             /** @description With the severity MEDIUM. */
             medium_risk_checks: number;
+            /**
+             * Format: date-time
+             * @description From this moment nobody can approve it, also while its state is still proposed.
+             */
+            expires_at: string;
             /** Format: date-time */
             readonly created_at: string;
             /**
@@ -2730,6 +2761,11 @@ export interface components {
             high_risk_checks: number;
             /** @description With the severity MEDIUM. */
             medium_risk_checks: number;
+            /**
+             * Format: date-time
+             * @description From this moment nobody can approve it, also while its state is still proposed.
+             */
+            expires_at: string;
             /** Format: date-time */
             readonly created_at: string;
             /**
@@ -5498,7 +5534,7 @@ export interface operations {
         parameters: {
             query?: {
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: -id. The id is always the last key. */
-                ordering?: ("created_at" | "id" | "supplier_name" | "total" | "-created_at" | "-id" | "-supplier_name" | "-total")[];
+                ordering?: ("created_at" | "expires_at" | "id" | "supplier_name" | "total" | "-created_at" | "-expires_at" | "-id" | "-supplier_name" | "-total")[];
                 /** @description Page number (1 or more). A page past the end is a 400. */
                 page?: number;
                 /** @description Rows per page (default 25, at most 100). */
