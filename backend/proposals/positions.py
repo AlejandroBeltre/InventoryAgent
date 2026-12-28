@@ -45,6 +45,13 @@ def read_positions(
     item_ids: Collection[int], *, location_id: int, as_of: date
 ) -> dict[int, StockPosition]:
     """The position of each of these items, by item id."""
+    # Before the stock: a purchase that is marked received between the two reads is then counted
+    # twice, and the next run corrects that. The other way round it would be in neither.
+    orders: dict[int, tuple[Decimal, date]] = {}
+    for item_id, ordered, quantity in _open_orders(item_ids, location_id, as_of):
+        total, oldest = orders.get(item_id, (_ZERO, ordered))
+        orders[item_id] = (total + quantity, min(oldest, ordered))
+
     counts = _last_counts(item_ids, location_id, as_of)
     on_hand = {item_id: level for item_id, (_day, level) in counts.items()}
     # Items with a similar count date go together, so that a query reads few rows that it then
@@ -55,11 +62,6 @@ def read_positions(
         since = {item_id: counts[item_id][0] for item_id in chunk}
         for item_id, change in _changes(since, location_id, as_of):
             on_hand[item_id] += change
-
-    orders: dict[int, tuple[Decimal, date]] = {}
-    for item_id, ordered, quantity in _open_orders(item_ids, location_id, as_of):
-        total, oldest = orders.get(item_id, (_ZERO, ordered))
-        orders[item_id] = (total + quantity, min(oldest, ordered))
     return {
         item_id: StockPosition(
             on_hand.get(item_id),
@@ -79,7 +81,9 @@ def _open_orders(
     Proposals have no location: they are all for the default one, the only one that is planned.
     """
     lines = (
-        ProposalLine.objects.filter(item_id__in=item_ids, proposal__state__in=WITH_APPROVAL)
+        ProposalLine.objects.filter(
+            item_id__in=item_ids, proposal__state__in=WITH_APPROVAL, removed_at__isnull=True
+        )
         .order_by("proposal__approved_at", "pk")
         .values_list("item_id", "proposal__supplier_id", "proposal__approved_at", "quantity")
     )

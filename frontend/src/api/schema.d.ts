@@ -912,7 +912,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The outcome of every risk check. Filter by `proposal`. A flag is one with a severity. */
+        /**
+         * @description The outcome of every risk check of the current contents. Filter by `proposal`. A flag is one
+         *     with a severity.
+         */
         get: operations["risk_checks_list"];
         put?: never;
         post?: never;
@@ -1234,6 +1237,20 @@ export interface components {
          * @enum {string}
          */
         AlertCodeEnum: "forecast_run_failed" | "forecast_run_partial" | "proposal_run_partial" | "risk_check_failed" | "forecast_run_without_rates";
+        Approval: {
+            readonly id: number;
+            approved_by: components["schemas"]["Person"];
+            /** Format: date-time */
+            readonly approved_at: string;
+            readonly reason: string;
+            readonly content_hash: string;
+            /**
+             * Format: date-time
+             * @description When it stopped to count. Null while it is valid.
+             */
+            voided_at: string | null;
+            voided_by: components["schemas"]["Person"] | null;
+        };
         /** @enum {unknown} */
         BlankEnum: "";
         Category: {
@@ -2533,6 +2550,11 @@ export interface components {
             name?: string;
             is_active?: boolean;
         };
+        Person: {
+            id: number;
+            /** Format: email */
+            email: string;
+        };
         /** @description What the plan was computed from. Quantities are in stock units. */
         PlanInputs: {
             stock_unit: string;
@@ -2670,6 +2692,7 @@ export interface components {
             readonly id: number;
             run: number;
             supplier: number;
+            /** @description As it was when the order was made. */
             supplier_name: string;
             state: components["schemas"]["ProposalStateEnum"];
             /**
@@ -2701,16 +2724,85 @@ export interface components {
             expires_at: string;
             /** Format: date-time */
             readonly created_at: string;
+            /**
+             * Format: date-time
+             * @description Null while its state never changed.
+             */
+            state_changed_at: string | null;
+            /** @description 1, and one more with every edit. */
+            revision: number;
+        };
+        ProposalDetail: {
+            readonly id: number;
+            run: number;
+            supplier: number;
+            /** @description As it was when the order was made. */
+            supplier_name: string;
+            state: components["schemas"]["ProposalStateEnum"];
+            /**
+             * @description Null when the organisation had not chosen its currency.
+             *
+             *     * `DOP` - DOP
+             *     * `USD` - USD
+             *     * `EUR` - EUR
+             */
+            currency_code: (components["schemas"]["CurrencyCodeEnum"] | components["schemas"]["NullEnum"]) | null;
+            line_count: number;
+            /**
+             * Format: decimal
+             * @description The sum of the amounts of the lines.
+             */
+            total: string;
+            /** @description The highest severity of its risk checks, and HIGH when one is missing. Null only when all of them passed. */
+            readonly risk_severity: (components["schemas"]["RiskSeverityEnum"] | components["schemas"]["NullEnum"]) | null;
+            /** @description Whether it has every risk check. */
+            risk_checked: boolean;
+            /** @description Risk checks with the severity HIGH. */
+            high_risk_checks: number;
+            /** @description With the severity MEDIUM. */
+            medium_risk_checks: number;
+            /**
+             * Format: date-time
+             * @description From this moment nobody can approve it, also while its state is still proposed.
+             */
+            expires_at: string;
+            /** Format: date-time */
+            readonly created_at: string;
+            /**
+             * Format: date-time
+             * @description Null while its state never changed.
+             */
+            state_changed_at: string | null;
+            /** @description 1, and one more with every edit. */
+            revision: number;
+            created_by: components["schemas"]["Person"];
+            /** @description Everyone who edited it. None of them may approve it. */
+            readonly editors: components["schemas"]["Person"][];
+            /** @description The proposal run that cancelled it. Null when none did. */
+            replaced_by_run: number | null;
+            /** @description Of the contents of the order. A decision must name the hash of what was shown: read the lines after it, or check that their proposal_revision is its revision. */
+            content_hash: string;
+            /** @description The latest approval, void or not. Null when nobody approved it. */
+            readonly approval: components["schemas"]["Approval"] | null;
         };
         ProposalLine: {
             readonly id: number;
             proposal: number;
+            /** @description The revision of the proposal that the line is from. */
+            proposal_revision: number;
             item: number;
+            /** @description As it was when the order was made. */
             item_sku: string;
+            /** @description As it was when the order was made. */
             item_name: string;
             supplier_part: number;
             /** Format: decimal */
             readonly quantity: string;
+            /** @description The unit of the quantity. */
+            stock_unit: string;
+            /** Format: decimal */
+            readonly pack_size: string;
+            pack_unit: string;
             /** Format: decimal */
             readonly unit_cost: string;
             /** Format: decimal */
@@ -2812,6 +2904,8 @@ export interface components {
         RiskCheck: {
             readonly id: number;
             proposal: number;
+            /** @description The revision of the proposal that was checked. */
+            revision: number;
             /** @description Null for a check of the whole order. */
             line: number | null;
             readonly item_sku: string | null;
@@ -5328,7 +5422,7 @@ export interface operations {
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
                 proposal?: number;
-                /** @description Search terms (at most 5) over: item__sku, item__name */
+                /** @description Search terms (at most 5) over: item_sku, item_name */
                 search?: string;
             };
             header?: never;
@@ -5446,7 +5540,7 @@ export interface operations {
                 /** @description Rows per page (default 25, at most 100). */
                 page_size?: number;
                 run?: number;
-                /** @description Search terms (at most 5) over: supplier__name */
+                /** @description Search terms (at most 5) over: supplier_name */
                 search?: string;
                 state?: "proposed" | "approved" | "rejected" | "expired" | "cancelled" | "ordered";
                 supplier?: number;
@@ -5487,7 +5581,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Proposal"];
+                    "application/json": components["schemas"]["ProposalDetail"];
                 };
             };
             401: components["responses"]["Unauthorized"];

@@ -790,15 +790,17 @@ def test_a_plan_never_changes(world: World, tenant: Tenant) -> None:
 
 
 @pytest.mark.skipif(connection.vendor != "postgresql", reason="needs the PostgreSQL trigger")
-def test_a_line_cannot_point_at_a_deleted_item(world: World, tenant: Tenant) -> None:
+def test_a_line_cannot_point_at_a_deleted_part(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
         make_item("A")
         generate(world)
-        gone = Item.objects.create(sku="GONE", name="x", stock_unit="unit")
+        gone = part(Item.objects.create(sku="GONE", name="x", stock_unit="unit"))
         with connection.cursor() as cursor:
-            cursor.execute("UPDATE catalog_item SET deleted_at = now() WHERE id = %s", [gone.pk])
+            cursor.execute(
+                "UPDATE catalog_supplierpart SET deleted_at = now() WHERE id = %s", [gone.pk]
+            )
             with pytest.raises(IntegrityError, match="deleted or missing"), transaction.atomic():
-                cursor.execute("UPDATE proposals_proposalline SET item_id = %s", [gone.pk])
+                cursor.execute("UPDATE proposals_proposalline SET supplier_part_id = %s", [gone.pk])
 
 
 def test_the_responses_have_no_float(world: World, tenant: Tenant) -> None:

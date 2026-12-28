@@ -4,6 +4,7 @@ and the stock on order make of them."""
 from __future__ import annotations
 
 import ast
+import re
 import threading
 from datetime import timedelta
 from decimal import Decimal
@@ -20,7 +21,9 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from forecasts.models import ForecastRun
 from proposals import services, states
-from proposals.models import Proposal, State, StateWriteForbidden
+from proposals.approvals import approve
+from proposals.contents import content_hash
+from proposals.models import Approval, DirectWriteForbidden, Proposal, State
 from proposals.positions import StockPosition, read_positions
 from proposals.states import TRANSITIONS, IllegalTransition, change_state
 from tenants.context import tenant_context
@@ -71,11 +74,15 @@ def a_proposal(
     return move(world, proposal, state)
 
 
+def approve_now(proposal: Proposal, actor: Any) -> Approval:
+    return approve(proposal.pk, actor=actor, seen_hash=content_hash(proposal.pk), **REASON)
+
+
 def move(world: World, proposal: Proposal, state: State) -> Proposal:
     actor = world.a.users["approver"]
-    if state is State.ORDERED:
-        change_state(proposal.pk, State.APPROVED, actor=actor)
-    if state is not State.PROPOSED:
+    if state in (State.APPROVED, State.ORDERED):
+        approve_now(proposal, actor)
+    if state not in (State.PROPOSED, State.APPROVED):
         change_state(proposal.pk, state, actor=actor, details=REASON)
     proposal.refresh_from_db()
     return proposal
@@ -105,15 +112,25 @@ def test_every_pair_of_states(world: World, tenant: Tenant, old: State, new: Sta
         known = set(events.values_list("pk", flat=True))
         user = world.a.users["admin"]
         if (old, new) in ALLOWED:
-            change_state(proposal.pk, new, actor=user, details=REASON)
+            expected: dict[str, Any] = {**REASON, "from": old, "to": new}
+            if new is State.APPROVED:
+                approve_now(proposal, user)
+            else:
+                change_state(proposal.pk, new, actor=user, details=REASON)
+            if approval := Approval.objects.first():
+                expected["approval"] = approval.pk
+                if new in ("approved", "ordered"):
+                    expected["content_hash"] = content_hash(proposal.pk)
+                assert (approval.voided_at is None) == (new in ("approved", "ordered"))
             event = events.exclude(pk__in=known).get()
-            assert event.payload == {**REASON, "from": old, "to": new}
+            assert event.payload == expected
             assert event.actor_id == user.pk
             name = "approval_voided" if new is State.PROPOSED else new
             assert event.event_type == f"proposal.{name}"
             proposal.refresh_from_db()
             assert proposal.state == new
             assert (proposal.approved_at is not None) == (new in ("approved", "ordered"))
+            assert proposal.state_changed_at is not None
         else:
             with pytest.raises(IllegalTransition) as refused:
                 change_state(proposal.pk, new, actor=user, details=REASON)
@@ -143,7 +160,9 @@ def test_the_database_has_the_same_table(world: World, tenant: Tenant, old: Stat
     with tenant_context(tenant):
         proposal = a_proposal(world, old)
         for new in State:
-            if new == old or (old, new) in ALLOWED:
+            if new == old:
+                continue
+            if (old, new) in ALLOWED:
                 with transaction.atomic():
                     raw_state(proposal, new)
                     transaction.set_rollback(True)
@@ -167,6 +186,7 @@ def test_a_proposal_starts_as_proposed_and_has_a_date_only_with_an_approval(
                         Proposal(
                             run=proposal.run,
                             supplier=Supplier.objects.create(name=f"new {state}"),
+                            supplier_name=f"new {state}",
                             created_by=proposal.created_by,
                             expires_at=proposal.expires_at,
                             state=state,
@@ -194,6 +214,8 @@ def test_the_model_refuses_every_other_write_of_the_state(world: World, tenant: 
             lambda: Proposal.objects.all_tenants().update(state="approved"),
             lambda: Proposal.objects.bulk_update([proposal], ["state"]),
             lambda: proposal.run.proposals.update(state="approved"),
+            lambda: Proposal.objects.filter(pk=proposal.pk).delete(),
+            lambda: proposal.delete(),
             lambda: proposal.save(),
             lambda: proposal.save(update_fields=["state"]),
             # A new instance with the id of a stored one, which Django would save with an UPDATE.
@@ -206,31 +228,20 @@ def test_the_model_refuses_every_other_write_of_the_state(world: World, tenant: 
                 approved_at=now,
             ).save(),
         ):
-            with pytest.raises(StateWriteForbidden):
+            with pytest.raises(DirectWriteForbidden):
                 write()
-        change_state(proposal.pk, State.APPROVED, actor=world.a.users["approver"])
+        approve_now(proposal, world.a.users["approver"])
         copy = Proposal(
             pk=proposal.pk,
             run=proposal.run,
             supplier=proposal.supplier,
+            supplier_name=proposal.supplier_name,
             created_by=proposal.created_by,
         )
         with pytest.raises(IntegrityError), transaction.atomic():
             copy.save()
         proposal.refresh_from_db()
         assert proposal.state == "approved"
-
-
-def test_saving_an_old_copy_does_not_bring_its_state_back(world: World, tenant: Tenant) -> None:
-    with tenant_context(tenant):
-        old_copy = a_proposal(world)
-        move(world, Proposal.objects.get(), State.REJECTED)
-        with pytest.raises(StateWriteForbidden):
-            old_copy.save()
-        old_copy.currency_code = "USD"
-        old_copy.save(update_fields=["currency_code"])
-        saved = Proposal.objects.get()
-        assert (saved.state, saved.currency_code) == ("rejected", "USD")
 
 
 def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
@@ -241,7 +252,7 @@ def test_only_an_expiry_has_no_person_and_a_cancelled_approval_has_a_reason(
         for state in set(State) - {State.EXPIRED}:
             with pytest.raises(ValueError, match="a person must"):
                 change_state(proposal.pk, state, actor=None)
-        change_state(proposal.pk, State.APPROVED, actor=world.a.users["approver"])
+        approve_now(proposal, world.a.users["approver"])
         for details in (None, {}, {"reason": None}, {"reason": "  "}):
             with pytest.raises(ValueError, match="needs a reason"):
                 change_state(
@@ -287,16 +298,28 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     writers: set[tuple[str, str]] = set()
     raw: set[str] = set()
     named: set[str] = set()  # also finds an alias or a partial
+    approving: set[str] = set()  # the modules that import approvals.py, in whatever way
+    editing: set[str] = set()
     for path in BACKEND.rglob("*.py"):
         name = path.relative_to(BACKEND).as_posix()
         if name.startswith("tests/") or "/migrations/" in name:
             continue
         text = path.read_text(encoding="utf-8")
-        if "write_state" in text:
+        # Django's own write, which the model cannot refuse.
+        assert not re.search(r"\._update\(", text), name
+        if "checked_write" in text:
             raw.add(name)
         if "change_state" in text:
             named.add(name)
         for node in ast.walk(ast.parse(text)):
+            if isinstance(node, ast.Import | ast.ImportFrom):
+                parts = {part for alias in node.names for part in alias.name.split(".")}
+                if isinstance(node, ast.ImportFrom):
+                    parts |= set((node.module or "").split("."))
+                if "approvals" in parts:
+                    approving.add(name)
+                if "edits" in parts:
+                    editing.add(name)
             if not isinstance(node, ast.Call):
                 continue
             called = getattr(node.func, "id", getattr(node.func, "attr", ""))
@@ -306,13 +329,16 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     assert writers == {
         ("proposals/services.py", "State.CANCELLED"),
         ("proposals/expiry.py", "State.EXPIRED"),
+        ("proposals/approvals.py", "State.APPROVED"),
+        ("proposals/edits.py", "State.PROPOSED"),
     }
-    assert raw == {"proposals/models.py", "proposals/states.py"}
-    assert named == raw | {
-        "proposals/services.py",
-        "proposals/expiry.py",
-        "accounts/locking.py",  # a comment
-    }
+    assert raw == {"proposals/models.py", "proposals/states.py", "proposals/edits.py"}
+    # The other three only mention it in a comment.
+    comments = {"accounts/locking.py", "proposals/models.py", "proposals/contents.py"}
+    assert named == comments | {name for name, _state in writers} | {"proposals/states.py"}
+    # No endpoint approves or edits yet. S5-03 adds the first, with its rules.
+    assert approving == set()
+    assert editing == set()
 
 
 # ---- a new generation replaces the earlier proposals (owner decision 2026-12-28) ----------------
@@ -327,6 +353,7 @@ def test_a_new_generation_cancels_what_nobody_approved(world: World, tenant: Ten
         # The new run has no forecast of the item, so it proposes nothing. The old one still ends.
         first.refresh_from_db()
         assert (first.state, Proposal.objects.count()) == ("cancelled", 1)
+        assert first.replaced_by_id == run["id"]
         assert first.lines.count() == 1  # stays in the record
         event = AuditEvent.objects.get(event_type="proposal.cancelled")
         assert (event.target_id, event.actor_id) == (str(first.pk), admin.pk)
@@ -407,7 +434,7 @@ def test_a_state_that_changes_during_a_generation_is_seen_by_it(
         services.generate(buyer)
         first = Proposal.objects.get()
         if before is State.APPROVED:
-            change_state(first.pk, before, actor=buyer)
+            approve_now(first, buyer)
         forecast_run(buyer)
     waiting = threading.Event()
     real = states.lock_proposed
@@ -431,7 +458,10 @@ def test_a_state_that_changes_during_a_generation_is_seen_by_it(
     thread = threading.Thread(target=request)
     with tenant_context(tenant):
         with transaction.atomic():
-            change_state(first.pk, during, actor=buyer)
+            if during is State.APPROVED:
+                approve_now(first, buyer)
+            else:
+                change_state(first.pk, during, actor=buyer)
             thread.start()
             assert waiting.wait(20)
             thread.join(0.5)
@@ -486,6 +516,17 @@ def test_the_purchases_are_read_once(world: World, tenant: Tenant) -> None:
             assert on_order(Item.objects.get(sku="A"))[0] == 24
     read = [q["sql"] for q in queries if "history_purchase" in q["sql"]]
     assert sum("ordered_date" in sql for sql in read) == 1
+
+
+def test_the_open_orders_are_read_before_the_stock(world: World, tenant: Tenant) -> None:
+    """A purchase that is received between the two reads must not be missing from both."""
+    with tenant_context(tenant):
+        a_proposal(world, State.APPROVED)
+        with CaptureQueriesContext(connection) as queries:
+            on_order(Item.objects.get(sku="A"))
+    tables = ("proposals_proposalline", "history_purchase", "history_stockrecord")
+    first = [next(i for i, q in enumerate(queries) if f'FROM "{t}"' in q["sql"]) for t in tables]
+    assert first == sorted(first)
 
 
 def test_a_purchase_from_another_supplier_settles_nothing(world: World, tenant: Tenant) -> None:

@@ -13,21 +13,24 @@ A `ProposalRun` turns one completed forecast run into proposals, once. It leaves
 
 Every proposal has its risk checks (FR-E1) in `RiskCheck`, written with it by `risk.py`.
 
-`Proposal.state` changes only through `states.change_state` (FR-F1). Every other write of it is
-refused here, and the database refuses a move that is not in the table of states.py.
+A stored proposal and its lines change in two ways only, and every other write is refused here:
+
+* `states.change_state` changes the state (FR-F1). The database refuses a move that is not in the
+  table of states.py.
+* `edits.edit_proposal` changes the contents. It voids an approval first (FR-F3), and the database
+  refuses other contents in any state but `proposed`.
 
 Lines and proposals are not deletable, by support either: they are the record of what was proposed.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Any
+from typing import Any, TypeVar
 
 from catalog.models import Item, Supplier, SupplierPart
 from catalog.quantities import positive_quantity, positive_quantity_check
+from catalog.units import ALL_CODES, PACKAGING_CODES, choices_of
 from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
@@ -49,6 +52,7 @@ from engine.policy import PolicyReason, PolicyStatus
 from engine.risk import STATUS_OF_REASON, RiskKind, RiskReason, RiskSeverity, RiskStatus
 
 CENT = Decimal("0.01")
+REASON_LENGTH = 1000  # of an approval
 
 
 class Source(models.TextChoices):
@@ -183,61 +187,85 @@ class State(models.TextChoices):
 
 # Somebody approved it and that still counts.
 WITH_APPROVAL = [State.APPROVED.value, State.ORDERED.value]
-_STATE_FIELDS = frozenset({"state", "approved_at"})
 
 
-class StateWriteForbidden(Exception):
-    """The state of a proposal changes only through proposals.states.change_state."""
+class DirectWriteForbidden(Exception):
+    """Rows of an order are changed only by the module that checks and audits the change."""
 
 
-def _refuse_state(names: Iterable[str]) -> None:
-    if _STATE_FIELDS & set(names):
-        raise StateWriteForbidden("use proposals.states.change_state")
+_REFUSAL = "use proposals.states.change_state, proposals.edits or proposals.approvals"
+_M = TypeVar("_M", bound=TenantOwnedModel)
 
 
-class _StateReadOnly:
+class _ReadOnly:
     def update(self, **kwargs: Any) -> int:
-        _refuse_state(kwargs)
-        result: int = super().update(**kwargs)  # type: ignore[misc]
-        return result
+        raise DirectWriteForbidden(_REFUSAL)
 
-    def bulk_update(self, objs: Iterable[Any], fields: Iterable[str], *a: Any, **k: Any) -> int:
-        names = list(fields)
-        _refuse_state(names)
-        result: int = super().bulk_update(objs, names, *a, **k)  # type: ignore[misc]
-        return result
+    def bulk_update(self, *args: Any, **kwargs: Any) -> int:
+        raise DirectWriteForbidden(_REFUSAL)
+
+    def delete(self) -> tuple[int, dict[str, int]]:
+        raise DirectWriteForbidden("the rows of an order are never deleted")
 
 
-class ProposalQuerySet(_StateReadOnly, TenantQuerySet["Proposal"]):
-    """Proposals of the current tenant."""
+class OrderQuerySet(_ReadOnly, TenantQuerySet[_M]):
+    """Rows of the current tenant."""
 
 
-class UnscopedProposalQuerySet(_StateReadOnly, UnscopedTenantQuerySet["Proposal"]):
-    """Proposals of every tenant. See TenantManager.all_tenants()."""
+class UnscopedOrderQuerySet(_ReadOnly, UnscopedTenantQuerySet[_M]):
+    """Rows of every tenant. See TenantManager.all_tenants()."""
 
 
-class ProposalManager(TenantManager["Proposal"]):
-    def get_queryset(self) -> ProposalQuerySet:
+class OrderManager(TenantManager[_M]):
+    def get_queryset(self) -> OrderQuerySet[_M]:
         tenant = get_current_tenant()
-        return ProposalQuerySet(self.model, using=self._db).filter(tenant_id=tenant.pk)
+        return OrderQuerySet(self.model, using=self._db).filter(tenant_id=tenant.pk)
 
-    def all_tenants(self) -> UnscopedProposalQuerySet:
+    def all_tenants(self) -> UnscopedOrderQuerySet[_M]:
         if hasattr(self, "instance"):
             raise TenantScopingError("all_tenants() on a related manager would ignore the relation")
-        return UnscopedProposalQuerySet(self.model, using=self._db)
+        return UnscopedOrderQuerySet(self.model, using=self._db)
 
-    def write_state(self, proposal_id: int, state: State, approved_at: datetime | None) -> None:
-        """For states.change_state only: it checks the move and audits it."""
-        row = self.get_queryset().filter(pk=proposal_id)
-        TenantQuerySet.update(row, state=state, approved_at=approved_at)
+    def checked_write(self, pk: int, **values: Any) -> None:
+        """For states.py and edits.py only, which lock, check and audit.
+        tests/test_proposal_states.py lists the modules that name it."""
+        TenantQuerySet.update(self.get_queryset().filter(pk=pk), **values)
 
 
-class Proposal(TenantOwnedModel):
+class OrderRecord(TenantOwnedModel):
+    """Part of an order. It is inserted once, and then neither saved nor deleted directly."""
+
+    objects: OrderManager[Any] = OrderManager()  # as in TenantOwnedModel
+
+    class Meta(TenantOwnedModel.Meta):
+        abstract = True
+
+    def save(self, *args: Any, **kwargs: Any) -> None:
+        if not self._state.adding:
+            raise DirectWriteForbidden(_REFUSAL)
+        # Never an UPDATE, which Django tries first for an instance made with an existing id.
+        kwargs["force_insert"] = True
+        super().save(*args, **kwargs)
+
+    def delete(self, *args: Any, **kwargs: Any) -> tuple[int, dict[str, int]]:
+        raise DirectWriteForbidden("the rows of an order are never deleted")
+
+
+class Proposal(OrderRecord):
     run = models.ForeignKey(ProposalRun, on_delete=models.PROTECT, related_name="proposals")
     supplier = models.ForeignKey(Supplier, on_delete=models.PROTECT, related_name="proposals")
+    # As it was when the order was made. Show and print this one, never the name in the catalog.
+    supplier_name = models.CharField(max_length=200)
     state = models.CharField(max_length=20, choices=State.choices, default=State.PROPOSED)
     # Null unless the proposal is approved or ordered. A voided or cancelled one has no date.
     approved_at = models.DateTimeField(null=True, editable=False)
+    state_changed_at = models.DateTimeField(null=True, editable=False)  # null: never changed
+    # The generation that cancelled it, if one did.
+    replaced_by = models.ForeignKey(
+        ProposalRun, null=True, editable=False, on_delete=models.PROTECT, related_name="replaced"
+    )
+    # Goes up with every edit (edits.py). The risk checks of an earlier revision no longer count.
+    revision = models.PositiveIntegerField(default=1, editable=False)
     # The currency of the tenant at that moment. Null when the tenant had chosen none.
     currency_code = models.CharField(  # noqa: DJ001
         max_length=3, choices=Currency.choices, null=True
@@ -250,9 +278,7 @@ class Proposal(TenantOwnedModel):
     )
     created_at = models.DateTimeField(auto_now_add=True)
 
-    objects: ProposalManager = ProposalManager()
-
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(OrderRecord.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "run", "supplier"], name="uniq_proposal_run_supplier"
@@ -265,6 +291,7 @@ class Proposal(TenantOwnedModel):
                 | (~Q(state__in=WITH_APPROVAL) & Q(approved_at__isnull=True)),
                 name="proposal_approved_at_with_approval",
             ),
+            models.CheckConstraint(condition=~Q(supplier_name=""), name="proposal_supplier_named"),
         ]
         indexes = [models.Index(fields=["tenant", "state", "-id"], name="proposal_state_idx")]
         ordering = ["-id"]
@@ -277,36 +304,36 @@ class Proposal(TenantOwnedModel):
         return self.expires_at <= timezone.now()
 
     def save(self, *args: Any, **kwargs: Any) -> None:
-        """A stored proposal is saved with `update_fields`, so that an old copy cannot bring back a
-        state that changed meanwhile."""
-        if self._state.adding:
-            if self.state != State.PROPOSED or self.approved_at is not None:
-                raise StateWriteForbidden("a proposal starts as proposed")
-            # Never an UPDATE, which Django tries first for an instance made with an existing id.
-            kwargs["force_insert"] = True
-        else:
-            fields = kwargs.get("update_fields")
-            if fields is None:
-                raise StateWriteForbidden("name the fields to save in update_fields")
-            fields = kwargs["update_fields"] = list(fields)
-            _refuse_state(fields)
+        if self._state.adding and (self.state != State.PROPOSED or self.approved_at is not None):
+            raise DirectWriteForbidden("a proposal starts as proposed")
         super().save(*args, **kwargs)
 
 
-class ProposalLine(TenantOwnedModel):
+class ProposalLine(OrderRecord):
     proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="lines")
     plan = models.ForeignKey(ItemPlan, on_delete=models.PROTECT, related_name="plan_lines")
     item = models.ForeignKey(Item, on_delete=models.PROTECT, related_name="proposal_lines")
     supplier_part = models.ForeignKey(
         SupplierPart, on_delete=models.PROTECT, related_name="proposal_lines"
     )
+    # What the item and the pack were when the line was written. The catalog may change them later,
+    # and the order must not change with it: show and print these.
+    item_sku = models.CharField(max_length=100)
+    item_name = models.CharField(max_length=200)
+    stock_unit = models.CharField(max_length=20, choices=choices_of(ALL_CODES))
+    pack_size = positive_quantity()
+    pack_unit = models.CharField(max_length=20, choices=choices_of(PACKAGING_CODES))
+
     quantity = positive_quantity()  # in stock units
     unit_cost = models.DecimalField(  # per stock unit
         max_digits=14, decimal_places=4, validators=[MinValueValidator(Decimal("0"))]
     )
-    explanation = models.JSONField()  # {language: text}, from explanations.py
+    # {language: text}, from explanations.py. Of the planned quantity, also after an edit.
+    explanation = models.JSONField()
+    # An edit took it out of the order. It stays as a record and is not part of the contents.
+    removed_at = models.DateTimeField(null=True, editable=False)
 
-    class Meta(TenantOwnedModel.Meta):
+    class Meta(OrderRecord.Meta):
         constraints = [
             models.UniqueConstraint(
                 fields=["tenant", "proposal", "item"], name="uniq_proposalline_item"
@@ -319,6 +346,14 @@ class ProposalLine(TenantOwnedModel):
             models.CheckConstraint(
                 condition=Q(unit_cost__gte=0), name="proposalline_unit_cost_gte_0"
             ),
+            models.CheckConstraint(
+                condition=positive_quantity_check("pack_size"),
+                name="proposalline_pack_size_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(stock_unit__in=ALL_CODES, pack_unit__in=PACKAGING_CODES),
+                name="proposalline_units_known",
+            ),
         ]
         ordering = ["id"]
 
@@ -329,6 +364,74 @@ class ProposalLine(TenantOwnedModel):
     def amount(self) -> Decimal:
         """Rounded to cents, half up. A proposal's total is the sum of these."""
         return (self.quantity * self.unit_cost).quantize(CENT, ROUND_HALF_UP)
+
+
+class ProposalEdit(OrderRecord):
+    """Who made which revision of a proposal. An editor may not approve it (FR-F2)."""
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="edits")
+    revision = models.PositiveIntegerField()  # the one that the edit made
+    edited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    edited_at = models.DateTimeField()
+
+    class Meta(OrderRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "proposal", "revision"], name="uniq_proposaledit_revision"
+            ),
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"revision {self.revision} of proposal {self.proposal_id}"
+
+
+class Approval(OrderRecord):
+    """One approval of one exact version of a proposal (FR-F3). See approvals.py.
+
+    `content_hash` is of the contents that the approver saw. The row never changes, except that it
+    is marked void once. A proposal is approved or ordered exactly while it has an approval that is
+    not void: a database trigger checks that at the end of every transaction.
+    """
+
+    proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="approvals")
+    content_hash = models.CharField(max_length=80)
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="+"
+    )
+    approved_at = models.DateTimeField()
+    reason = models.TextField(max_length=REASON_LENGTH)
+    voided_at = models.DateTimeField(null=True, editable=False)
+    voided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        editable=False,
+        on_delete=models.PROTECT,
+        related_name="+",
+    )
+
+    class Meta(OrderRecord.Meta):
+        constraints = [
+            models.UniqueConstraint(
+                fields=["tenant", "proposal"],
+                condition=Q(voided_at__isnull=True),
+                name="uniq_approval_not_void",
+            ),
+            models.CheckConstraint(
+                condition=Q(voided_at__isnull=True, voided_by__isnull=True)
+                | Q(voided_at__isnull=False, voided_by__isnull=False),
+                name="approval_voided_by_someone",
+            ),
+            models.CheckConstraint(
+                condition=~Q(content_hash="") & ~Q(reason=""), name="approval_hash_and_reason"
+            ),
+        ]
+        ordering = ["id"]
+
+    def __str__(self) -> str:
+        return f"approval {self.pk} of proposal {self.proposal_id}"
 
 
 RISK_KINDS = [kind.value for kind in RiskKind]
@@ -352,14 +455,17 @@ class RiskCheck(TenantOwnedModel):
     """The outcome of one risk check of a proposal, or of one of its lines (FR-E1, FR-E2).
 
     A check that passed has a row too, so a missing check cannot look like a passed one. `severity`
-    is null only then. A row never changes: a database trigger refuses it. The application's
-    database role cannot delete one either (.github/scripts/db-grants.sql).
+    is null only then. Only the rows of the current revision of the proposal count: an edit runs the
+    checks again (edits.py) and the earlier outcomes stay. A row never changes: a database trigger
+    refuses it. The application's database role cannot delete one either
+    (.github/scripts/db-grants.sql).
     """
 
     proposal = models.ForeignKey(Proposal, on_delete=models.PROTECT, related_name="risk_checks")
     line = models.ForeignKey(
         ProposalLine, null=True, on_delete=models.PROTECT, related_name="risk_checks"
     )
+    revision = models.PositiveIntegerField(default=1)  # of the proposal that was checked
     kind = models.CharField(max_length=30, choices=[(k, k) for k in RISK_KINDS])
     status = models.CharField(max_length=30, choices=[(s, s) for s in RISK_STATUSES])
     severity = models.CharField(  # noqa: DJ001
@@ -374,12 +480,12 @@ class RiskCheck(TenantOwnedModel):
     class Meta(TenantOwnedModel.Meta):
         constraints = [
             models.UniqueConstraint(
-                fields=["tenant", "line", "kind"],
+                fields=["tenant", "line", "revision", "kind"],
                 condition=Q(line__isnull=False),
                 name="uniq_riskcheck_line_kind",
             ),
             models.UniqueConstraint(
-                fields=["tenant", "proposal", "kind"],
+                fields=["tenant", "proposal", "revision", "kind"],
                 condition=Q(line__isnull=True),
                 name="uniq_riskcheck_proposal_kind",
             ),

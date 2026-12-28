@@ -16,6 +16,7 @@ from .models import (
     RISK_SEVERITIES,
     RISK_STATUSES,
     STATUSES,
+    Approval,
     ItemPlan,
     Proposal,
     ProposalLine,
@@ -56,7 +57,7 @@ class ProposalRunSerializer(serializers.ModelSerializer[ProposalRun]):
 class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     run = serializers.IntegerField(source="run_id")
     supplier = serializers.IntegerField(source="supplier_id")
-    supplier_name = serializers.CharField(source="supplier.name")
+    supplier_name = serializers.CharField(help_text="As it was when the order was made.")
     state = serializers.ChoiceField(choices=State.values)
     currency_code = serializers.ChoiceField(
         choices=Currency.values,
@@ -78,6 +79,10 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     expires_at = serializers.DateTimeField(
         help_text="From this moment nobody can approve it, also while its state is still proposed."
     )
+    state_changed_at = serializers.DateTimeField(
+        allow_null=True, help_text="Null while its state never changed."
+    )
+    revision = serializers.IntegerField(help_text="1, and one more with every edit.")
 
     class Meta:
         model = Proposal
@@ -96,6 +101,8 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
             "medium_risk_checks",
             "expires_at",
             "created_at",
+            "state_changed_at",
+            "revision",
         ]
         read_only_fields = fields
 
@@ -103,6 +110,73 @@ class ProposalSerializer(serializers.ModelSerializer[Proposal]):
     def get_risk_severity(self, proposal: Any) -> str | None:
         severity = risk_severity(proposal)
         return severity.value if severity else None
+
+
+class PersonSerializer(serializers.Serializer[Any]):
+    id = serializers.IntegerField()
+    email = serializers.EmailField()
+
+
+class ApprovalSerializer(serializers.ModelSerializer[Approval]):
+    approved_by = PersonSerializer()
+    voided_by = PersonSerializer(allow_null=True)
+    voided_at = serializers.DateTimeField(
+        allow_null=True, help_text="When it stopped to count. Null while it is valid."
+    )
+
+    class Meta:
+        model = Approval
+        fields = [
+            "id",
+            "approved_by",
+            "approved_at",
+            "reason",
+            "content_hash",
+            "voided_at",
+            "voided_by",
+        ]
+        read_only_fields = fields
+
+
+class ProposalDetailSerializer(ProposalSerializer):
+    created_by = PersonSerializer()
+    editors = serializers.SerializerMethodField(
+        help_text="Everyone who edited it. None of them may approve it."
+    )
+    replaced_by_run = serializers.IntegerField(
+        source="replaced_by_id",
+        allow_null=True,
+        help_text="The proposal run that cancelled it. Null when none did.",
+    )
+    content_hash = serializers.CharField(
+        help_text="Of the contents of the order. A decision must name the hash of what was shown: "
+        "read the lines after it, or check that their proposal_revision is its revision."
+    )
+    approval = serializers.SerializerMethodField(
+        help_text="The latest approval, void or not. Null when nobody approved it."
+    )
+
+    class Meta(ProposalSerializer.Meta):
+        fields = [
+            *ProposalSerializer.Meta.fields,
+            "created_by",
+            "editors",
+            "replaced_by_run",
+            "content_hash",
+            "approval",
+        ]
+        read_only_fields = fields
+
+    @extend_schema_field(PersonSerializer(many=True))
+    def get_editors(self, proposal: Proposal) -> Any:
+        edits = proposal.edits.select_related("edited_by")
+        people = {edit.edited_by_id: edit.edited_by for edit in edits}
+        return PersonSerializer(list(people.values()), many=True).data
+
+    @extend_schema_field(ApprovalSerializer(allow_null=True))
+    def get_approval(self, proposal: Proposal) -> Any:
+        latest = proposal.approvals.select_related("approved_by", "voided_by").last()
+        return ApprovalSerializer(latest).data if latest else None
 
 
 class PlanInputsSerializer(serializers.Serializer[Any]):
@@ -217,8 +291,13 @@ class ItemPlanSerializer(serializers.ModelSerializer[ItemPlan]):
 class ProposalLineSerializer(serializers.ModelSerializer[ProposalLine]):
     proposal = serializers.IntegerField(source="proposal_id")
     item = serializers.IntegerField(source="item_id")
-    item_sku = serializers.CharField(source="item.sku")
-    item_name = serializers.CharField(source="item.name")
+    item_sku = serializers.CharField(help_text="As it was when the order was made.")
+    item_name = serializers.CharField(help_text="As it was when the order was made.")
+    stock_unit = serializers.CharField(help_text="The unit of the quantity.")
+    pack_unit = serializers.CharField()
+    proposal_revision = serializers.IntegerField(
+        source="proposal.revision", help_text="The revision of the proposal that the line is from."
+    )
     supplier_part = serializers.IntegerField(source="supplier_part_id")
     amount = serializers.DecimalField(max_digits=30, decimal_places=2)
     explanation = serializers.SerializerMethodField(help_text="In the caller's language.")
@@ -229,11 +308,15 @@ class ProposalLineSerializer(serializers.ModelSerializer[ProposalLine]):
         fields = [
             "id",
             "proposal",
+            "proposal_revision",
             "item",
             "item_sku",
             "item_name",
             "supplier_part",
             "quantity",
+            "stock_unit",
+            "pack_size",
+            "pack_unit",
             "unit_cost",
             "amount",
             "explanation",
@@ -289,6 +372,7 @@ class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
     line = serializers.IntegerField(
         source="line_id", allow_null=True, help_text="Null for a check of the whole order."
     )
+    revision = serializers.IntegerField(help_text="The revision of the proposal that was checked.")
     item_sku = serializers.SerializerMethodField()
     item_name = serializers.SerializerMethodField()
     kind = serializers.ChoiceField(choices=RISK_KINDS)
@@ -305,6 +389,7 @@ class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
         fields = [
             "id",
             "proposal",
+            "revision",
             "line",
             "item_sku",
             "item_name",
@@ -320,10 +405,10 @@ class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
         read_only_fields = fields
 
     def get_item_sku(self, check: RiskCheck) -> str | None:
-        return check.line.item.sku if check.line else None
+        return check.line.item_sku if check.line else None
 
     def get_item_name(self, check: RiskCheck) -> str | None:
-        return check.line.item.name if check.line else None
+        return check.line.item_name if check.line else None
 
     def get_message(self, check: RiskCheck) -> str:
         return risk_message(check.reason, check.numbers)

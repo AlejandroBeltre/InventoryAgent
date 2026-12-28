@@ -25,7 +25,7 @@ from tenants.models import Tenant
 
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
-from tests.test_proposal_states import a_proposal, raw_state
+from tests.test_proposal_states import a_proposal, approve_now, raw_state
 from tests.test_proposals import forecast_run, generate, get, make_item, tenant
 
 __all__ = ["tenant"]  # the fixture
@@ -72,11 +72,8 @@ def test_the_time_cannot_change(world: World, tenant: Tenant) -> None:
         later = proposal.expires_at + timedelta(days=1)
         with pytest.raises(IntegrityError, match="expiry of a proposal cannot"):
             with transaction.atomic():
-                Proposal.objects.update(expires_at=later)
-        proposal.expires_at = later
-        with pytest.raises(IntegrityError, match="expiry of a proposal cannot"):
-            with transaction.atomic():
-                proposal.save(update_fields=["expires_at"])
+                with connection.cursor() as cursor:
+                    cursor.execute("UPDATE proposals_proposal SET expires_at = %s", [later])
 
 
 def test_a_proposal_that_existed_before_gets_seven_days(world: World, tenant: Tenant) -> None:
@@ -84,7 +81,9 @@ def test_a_proposal_that_existed_before_gets_seven_days(world: World, tenant: Te
     old_apps = MigrationLoader(connection).project_state(("proposals", "0005_expiry")).apps
     with tenant_context(tenant):
         proposal = a_proposal(world, overdue=True)
+        later = import_module("proposals.migrations.0006_approval")
         with connection.schema_editor(atomic=False) as editor:
+            later.drop_triggers(old_apps, editor)
             migration.drop_trigger(old_apps, editor)
             migration.backfill(old_apps, editor)
         proposal.refresh_from_db()
@@ -102,7 +101,7 @@ def test_an_expired_proposal_cannot_be_approved_when_the_job_is_late(
         proposal = a_proposal(world)
         at(monkeypatch, proposal.expires_at)
         with pytest.raises(ProposalExpired) as refused:
-            change_state(proposal.pk, State.APPROVED, actor=approver)
+            approve_now(proposal, approver)
         assert refused.value.expires_at == proposal.expires_at
         proposal.refresh_from_db()
         assert (proposal.state, proposal.approved_at) == ("proposed", None)
@@ -121,7 +120,7 @@ def test_it_can_be_approved_until_that_moment(
     with tenant_context(tenant):
         proposal = a_proposal(world)
         at(monkeypatch, proposal.expires_at - timedelta(microseconds=1))
-        change_state(proposal.pk, State.APPROVED, actor=world.a.users["approver"])
+        approve_now(proposal, world.a.users["approver"])
         at(monkeypatch, proposal.expires_at + MINUTE)
         # An approval in time stays, also when the order is placed later.
         assert tasks.expire_proposals() == 0
@@ -149,7 +148,7 @@ def test_a_voided_approval_keeps_its_time(
         at(monkeypatch, proposal.expires_at + MINUTE)
         change_state(proposal.pk, State.PROPOSED, actor=world.a.users["buyer"])
         with pytest.raises(ProposalExpired):
-            change_state(proposal.pk, State.APPROVED, actor=approver)
+            approve_now(proposal, approver)
         assert expiry.expire_overdue() == 1
 
 
@@ -170,7 +169,7 @@ def test_the_time_is_checked_after_the_wait_for_the_row(
     def approve() -> None:
         try:
             with tenant_context(tenant):
-                results.append(change_state(proposal.pk, State.APPROVED, actor=buyer))
+                results.append(approve_now(proposal, buyer))
         except BaseException as exc:  # noqa: BLE001 (shown by the assertion below)
             results.append(exc)
         finally:
@@ -273,6 +272,7 @@ def test_the_job_goes_on_after_a_proposal_that_fails(
         good = Proposal.objects.create(
             run=broken.run,
             supplier=Supplier.objects.create(name="Second"),
+            supplier_name="Second",
             expires_at=broken.expires_at,
             created_by=broken.created_by,
         )

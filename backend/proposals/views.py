@@ -21,7 +21,7 @@ from catalog.api_errors import api_error
 from catalog.filters import QueryFilter, parse_id_param
 from catalog.services import InactiveReference
 from catalog.views import CAN_VIEW, ListMixin, RetrieveMixin
-from django.db.models import Count, F, Sum
+from django.db.models import Count, F, Q, Sum
 from django.db.models.functions import Round
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import OpenApiResponse, extend_schema
@@ -33,6 +33,7 @@ from rest_framework.request import Request
 from rest_framework.response import Response
 
 from . import services
+from .contents import content_hash
 from .models import (
     RISK_KINDS,
     RISK_SEVERITIES,
@@ -50,6 +51,7 @@ from .models import (
 from .risk import with_risk
 from .serializers import (
     ItemPlanSerializer,
+    ProposalDetailSerializer,
     ProposalLineSerializer,
     ProposalRunSerializer,
     ProposalSerializer,
@@ -121,10 +123,10 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     """Draft purchase orders, one per supplier and run. Nothing is sent to a supplier."""
 
     serializer_class = ProposalSerializer
-    search_fields = ["supplier__name"]
+    search_fields = ["supplier_name"]
     ordering_map = {
         "id": "id",
-        "supplier_name": "supplier__name",
+        "supplier_name": "supplier_name",
         "total": "total",
         "created_at": "created_at",
         "expires_at": "expires_at",
@@ -139,22 +141,34 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
     def get_queryset(self) -> Any:
         # PostgreSQL rounds a half away from zero, as ProposalLine.amount does.
         amount = Round(F("lines__quantity") * F("lines__unit_cost"), 2)
+        current = Q(lines__removed_at__isnull=True)
         return (
             with_risk(Proposal.objects.all())
-            .select_related("supplier")
+            .select_related("created_by")
             .annotate(
-                line_count=Count("lines"),
-                total=Sum(amount),
+                line_count=Count("lines", filter=current),
+                total=Sum(amount, filter=current),
             )
         )
+
+    def get_serializer_class(self) -> Any:
+        return ProposalDetailSerializer if self.action == "retrieve" else ProposalSerializer
+
+    def retrieve(self, request: Request, *args: Any, **kwargs: Any) -> Response:
+        # The hash is read before what is shown with it. After an edit in between, the approval of
+        # that hash is refused. The other way round it would approve contents that were never shown.
+        seen = content_hash(self.get_object().pk)
+        proposal = self.get_object()
+        proposal.content_hash = seen
+        return Response(self.get_serializer(proposal).data)
 
 
 class ProposalLineViewSet(ListMixin):
     """The lines of the proposals. Filter by `proposal`."""
 
     serializer_class = ProposalLineSerializer
-    search_fields = ["item__sku", "item__name"]
-    ordering_map = {"id": "id", "item_sku": "item__sku", "quantity": "quantity"}
+    search_fields = ["item_sku", "item_name"]
+    ordering_map = {"id": "id", "item_sku": "item_sku", "quantity": "quantity"}
     default_ordering = ["id"]
     query_filters = {
         "proposal": QueryFilter("proposal_id", parse_id_param),
@@ -162,7 +176,9 @@ class ProposalLineViewSet(ListMixin):
     }
 
     def get_queryset(self) -> Any:
-        return ProposalLine.objects.select_related("item", "plan__item")
+        return ProposalLine.objects.filter(removed_at__isnull=True).select_related(
+            "proposal", "plan__item"
+        )
 
 
 class ItemPlanViewSet(ListMixin):
@@ -185,7 +201,8 @@ class ItemPlanViewSet(ListMixin):
 
 
 class RiskCheckViewSet(ListMixin):
-    """The outcome of every risk check. Filter by `proposal`. A flag is one with a severity."""
+    """The outcome of every risk check of the current contents. Filter by `proposal`. A flag is one
+    with a severity."""
 
     serializer_class = RiskCheckSerializer
     ordering_map = {"id": "id", "kind": "kind"}
@@ -199,4 +216,4 @@ class RiskCheckViewSet(ListMixin):
     }
 
     def get_queryset(self) -> Any:
-        return RiskCheck.objects.select_related("line__item")
+        return RiskCheck.objects.filter(revision=F("proposal__revision")).select_related("line")
