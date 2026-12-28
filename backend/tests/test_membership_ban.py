@@ -76,7 +76,12 @@ BANNED_STRINGS = {
     "_base_manager",
 }
 # Whole modules any app may import from, and the service functions it may import.
-ALLOWED_MODULES = {"accounts.roles", "accounts.permissions", "accounts.exceptions"}
+ALLOWED_MODULES = {
+    "accounts.roles",
+    "accounts.permissions",
+    "accounts.exceptions",
+    "accounts.step_up",  # S5-03: made for the approval endpoints; it only checks, never writes
+}
 ALLOWED_SERVICE_NAMES = {
     "create_membership",
     "change_role",

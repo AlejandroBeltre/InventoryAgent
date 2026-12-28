@@ -3,7 +3,7 @@
 `approve_proposal` and `reject_proposal` are what the endpoints call, and nothing else approves or
 rejects. Each does everything in one transaction, under these locks (order: accounts/locking.py):
 
-    membership of the person, tenant (to approve only), proposal
+    role of the person, tenant (to approve only), proposal
 
 and then checks, in this order:
 
@@ -30,13 +30,14 @@ from contextlib import contextmanager
 from enum import StrEnum
 from typing import Any
 
-from accounts.models import Membership
-from accounts.roles import Action, Role, role_allows
-from django.db import OperationalError, connection, transaction
+from accounts.permissions import lock_allowed_actions
+from accounts.roles import Action
+from django.db import OperationalError, transaction
 from django.utils import timezone
 from tenants.context import get_current_tenant
 from tenants.models import Tenant
 
+from core.lock_timeout import is_lock_timeout, set_lock_timeout
 from engine.risk import RiskSeverity
 
 from .approvals import ProposalChanged, approve
@@ -45,8 +46,7 @@ from .models import REASON_LENGTH, Proposal, ProposalEdit, Rejection, State
 from .risk import recheck_proposal, risk_severity, with_risk
 from .states import IllegalTransition, ProposalExpired, change_state
 
-LOCK_TIMEOUT = "5s"  # a generation holds the tenant for as long as it takes
-_LOCK_NOT_AVAILABLE = "55P03"
+LOCK_TIMEOUT = 5000  # milliseconds: a generation holds the tenant for as long as it takes
 
 
 class Refusal(StrEnum):
@@ -78,9 +78,13 @@ class Busy(Exception):
 
 
 def refusal(
-    proposal: Proposal, membership: Membership | None, *, severity: RiskSeverity | None = None
+    proposal: Proposal,
+    user_id: int,
+    actions: frozenset[Action],
+    *,
+    severity: RiskSeverity | None = None,
 ) -> Refusal | None:
-    """The first reason why this person cannot decide on the proposal, or None.
+    """The first reason why a person who may do these actions cannot decide on it, or None.
 
     `severity` is that of the proposal when the decision is to approve, and None to reject.
     """
@@ -90,12 +94,11 @@ def refusal(
         return Refusal.DECIDED
     if proposal.is_overdue():
         return Refusal.EXPIRED
-    if membership is not None:
-        if proposal.created_by_id == membership.user_id:
-            return Refusal.CREATOR
-        if ProposalEdit.objects.filter(proposal=proposal, edited_by=membership.user_id).exists():
-            return Refusal.EDITOR
-    if membership is None or not role_allows(Role(membership.role), Action.APPROVE_PO):
+    if proposal.created_by_id == user_id:
+        return Refusal.CREATOR
+    if ProposalEdit.objects.filter(proposal=proposal, edited_by=user_id).exists():
+        return Refusal.EDITOR
+    if Action.APPROVE_PO not in actions:
         return Refusal.ROLE
     return Refusal.HIGH_RISK if severity is RiskSeverity.HIGH else None
 
@@ -115,13 +118,14 @@ def approve_proposal(
     RiskChanged, Busy, Proposal.DoesNotExist, or ValueError for a bad reason.
     """
     with _decision():
-        membership = _lock_person(actor, check_mfa)
+        actions = lock_allowed_actions(actor)
+        check_mfa()
         Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
-        proposal = _lock_proposal(proposal_id, membership, seen_hash)
+        proposal = _lock_proposal(proposal_id, actor, actions, seen_hash)
         risk_changed = proposal.revision != seen_revision or recheck_proposal(proposal, actor)
         if not risk_changed:
             severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
-            if reason_against := refusal(proposal, membership, severity=severity):
+            if reason_against := refusal(proposal, actor.pk, actions, severity=severity):
                 raise Refused(reason_against)
             approve(
                 proposal_id,
@@ -146,8 +150,9 @@ def reject_proposal(
     if not 0 < len(reason) <= REASON_LENGTH:
         raise ValueError(f"a rejection needs a reason of at most {REASON_LENGTH} characters")
     with _decision():
-        membership = _lock_person(actor, check_mfa)
-        proposal = _lock_proposal(proposal_id, membership, seen_hash)
+        actions = lock_allowed_actions(actor)
+        check_mfa()
+        proposal = _lock_proposal(proposal_id, actor, actions, seen_hash)
         rejection = Rejection.objects.create(
             proposal=proposal,
             content_hash=seen_hash,
@@ -168,12 +173,10 @@ def _decision() -> Iterator[None]:
     """One transaction that does not wait for ever, with the refusals of the states in ours."""
     try:
         with transaction.atomic():
-            if connection.vendor == "postgresql":
-                with connection.cursor() as cursor:
-                    cursor.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
+            set_lock_timeout(LOCK_TIMEOUT)
             yield
     except OperationalError as exc:
-        if getattr(exc.__cause__, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+        if not is_lock_timeout(exc):
             raise
         raise Busy("the proposals of the tenant are locked") from exc
     except ProposalExpired as exc:  # its time passed after our own check
@@ -183,19 +186,11 @@ def _decision() -> Iterator[None]:
         raise Refused(Refusal.EXPIRED if expired else Refusal.DECIDED) from exc
 
 
-def _lock_person(actor: Any, check_mfa: Callable[[], None]) -> Membership | None:
-    membership = (
-        Membership.objects.select_for_update(no_key=True)
-        .filter(user_id=actor.pk, tenant=get_current_tenant(), is_active=True)
-        .first()
-    )
-    check_mfa()
-    return membership
-
-
-def _lock_proposal(proposal_id: int, membership: Membership | None, seen_hash: str) -> Proposal:
+def _lock_proposal(
+    proposal_id: int, actor: Any, actions: frozenset[Action], seen_hash: str
+) -> Proposal:
     proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
-    if reason_against := refusal(proposal, membership):
+    if reason_against := refusal(proposal, actor.pk, actions):
         raise Refused(reason_against)
     if seen_hash != content_hash(proposal_id):
         raise ProposalChanged(f"proposal {proposal_id} changed after it was read")

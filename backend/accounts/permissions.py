@@ -14,7 +14,7 @@ from typing import Any
 from django.utils.translation import gettext_lazy as _
 from rest_framework.permissions import BasePermission
 from rest_framework.request import Request
-from tenants.context import get_current_tenant_or_none
+from tenants.context import get_current_tenant, get_current_tenant_or_none
 
 from .models import Membership, User
 from .roles import Action, Role, role_allows
@@ -30,6 +30,33 @@ def active_membership_for(request: Request) -> Membership | None:
     if membership is None or current is None or membership.tenant_id != current.pk:
         return None
     return membership
+
+
+def _actions_of(membership: Membership | None) -> frozenset[Action]:
+    if membership is None:
+        return frozenset()
+    role, elevated = Role(membership.role), membership.can_approve_risky
+    return frozenset(action for action in Action if role_allows(role, action, elevated=elevated))
+
+
+def allowed_actions(request: Request) -> frozenset[Action]:
+    """What the requester may do in the current tenant. Empty without an active membership."""
+    return _actions_of(active_membership_for(request))
+
+
+def lock_allowed_actions(user: User) -> frozenset[Action]:
+    """The same, read again from the database, and kept as it is until the transaction ends: the
+    membership row is locked. Take this lock before those of the tenant and of any
+    other row (accounts/locking.py)."""
+    current = get_current_tenant()
+    if not User.objects.filter(pk=user.pk, is_active=True).exists():
+        return frozenset()
+    membership = (
+        Membership.objects.select_for_update(no_key=True)
+        .filter(user_id=user.pk, tenant=current, is_active=True)
+        .first()
+    )
+    return _actions_of(membership)
 
 
 class TenantRequired(BasePermission):

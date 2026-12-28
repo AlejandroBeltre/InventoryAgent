@@ -161,6 +161,7 @@ def test_all_tenants_cannot_reassign_tenant(tenant_a: Tenant, tenant_b: Tenant) 
 # justification in the PR that adds it.
 UNSCOPED_ALLOWLIST: set[str] = {
     "core/health.py",  # connection.cursor() runs SELECT 1; touches no tenant data
+    "core/lock_timeout.py",  # only sets the lock timeout of the transaction
     # NFR-4 guard: read-only catalog queries (has_table_privilege, pg_trigger, SHOW); it
     # reads no tenant rows and runs only under `check --deploy`.
     "audit/checks.py",

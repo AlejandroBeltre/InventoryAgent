@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from accounts.permissions import active_membership_for
+from accounts.permissions import allowed_actions
 from catalog.serializers import StrictCharField, StrictIntegerField
 from django.utils.translation import get_language
 from drf_spectacular.utils import extend_schema_field
@@ -254,8 +254,8 @@ class ProposalDetailSerializer(ProposalSerializer):
         return self._refusal(proposal, None)
 
     def _refusal(self, proposal: Proposal, severity: RiskSeverity | None) -> str | None:
-        membership = active_membership_for(self.context["request"])
-        reason = refusal(proposal, membership, severity=severity)
+        request = self.context["request"]
+        reason = refusal(proposal, request.user.pk, allowed_actions(request), severity=severity)
         return reason.value if reason else None
 
 

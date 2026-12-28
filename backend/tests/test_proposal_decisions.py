@@ -605,7 +605,7 @@ def test_two_people_at_once_and_a_tenant_that_stays_locked(
 
     # A generation or another approval holds the tenant for too long.
     with monkeypatch.context() as patch, tenant_context(tenant), transaction.atomic():
-        patch.setattr(decisions, "LOCK_TIMEOUT", "200ms")
+        patch.setattr(decisions, "LOCK_TIMEOUT", 200)
         Tenant.objects.select_for_update(no_key=True).get(pk=tenant.pk)
         thread = threading.Thread(target=run, args=("approve", people[1]))
         thread.start()

@@ -260,7 +260,9 @@ class ProposalViewSet(ListMixin, RetrieveMixin):
             status_code, message = _DECISION_REFUSALS[exc.reason]
             raise api_error(exc.reason.value, message, status_code=status_code) from None
         except tuple(_DECISION_CONFLICTS) as exc:
-            code, message = _DECISION_CONFLICTS[type(exc)]
+            code, message = next(
+                text for kind, text in _DECISION_CONFLICTS.items() if isinstance(exc, kind)
+            )
             raise api_error(code, message, status_code=status.HTTP_409_CONFLICT) from None
         return self.retrieve(request)
 
