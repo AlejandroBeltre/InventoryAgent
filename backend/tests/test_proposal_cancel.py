@@ -104,7 +104,7 @@ def test_a_buyer_or_an_admin_cancels_with_a_reason(
     assert (body["state"], body["replaced_by_run"]) == ("cancelled", None)
     assert body["cancel_refusal"] == "proposal_not_approved"
     assert body["cancellation"] == {
-        "cancelled_by": user.pk,  # no email: who may see those is not decided
+        "cancelled_by": user.pk,  # an id, as for a rejection
         "cancelled_at": body["cancellation"]["cancelled_at"],
         "cancelled_from": state,
         "reason": "Never\ndelivered",
