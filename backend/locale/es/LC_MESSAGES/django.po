@@ -783,3 +783,15 @@ msgstr "El pronóstico de este artículo falló con un error."
 
 msgid "A forecast run is already in progress. Wait until it ends."
 msgstr "Ya hay un cálculo de pronósticos en curso. Espera a que termine."
+
+msgid "A category with this name already exists."
+msgstr "Ya existe una categoría con este nombre."
+
+msgid "This category is inactive: items cannot be added to it."
+msgstr "Esta categoría está inactiva: no se le pueden agregar artículos."
+
+msgid "This category already has settings."
+msgstr "Esta categoría ya tiene configuración."
+
+msgid "The organisation already has settings."
+msgstr "La organización ya tiene configuración."

@@ -726,6 +726,14 @@ def assert_foreign_fk_refused_on_update(
         )
 
 
+def assert_role_cannot_write(
+    endpoint: Endpoint, client: APIClient, method: str, own_obj: Any, who: str
+) -> None:
+    """A role outside `writer_roles` gets 403 for a valid write in its own tenant."""
+    got = send(client, method, url_for(endpoint, own_obj), endpoint.own_body(own_obj)).status_code
+    assert got == 403, f"{who}: not in writer_roles, so {method} must be 403, got {got}"
+
+
 def assert_refused_outsider(
     endpoint: Endpoint,
     client: APIClient,
@@ -797,8 +805,11 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
             assert_cannot_write(endpoint, client, other, who)
             assert_cannot_delete(endpoint, client, other, who)
             assert_no_existence_oracle(endpoint, client, other, who)
-            if role in (Role.ADMIN, Role.BUYER) and endpoint.writable:
-                assert_foreign_fk_refused_on_update(endpoint, client, own, other, who)
+            if endpoint.writable:
+                if role in endpoint.writer_roles:
+                    assert_foreign_fk_refused_on_update(endpoint, client, own, other, who)
+                else:
+                    assert_role_cannot_write(endpoint, client, "PATCH", own, who)
         else:
             list_url = url_for(endpoint, other)
             may_read = role in endpoint.reader_roles
@@ -822,8 +833,10 @@ def run_member_scenarios(endpoint: Endpoint, world: World, actor: Side, victim: 
                 assert_cannot_create_in_other_tenant(
                     endpoint, client, other, actor.tenant, list_url, who
                 )
-                if role in (Role.ADMIN, Role.BUYER):
+                if role in endpoint.writer_roles:
                     assert_foreign_fk_refused(endpoint, client, other, actor.tenant, list_url, who)
+                else:
+                    assert_role_cannot_write(endpoint, client, "POST", own, who)
             for method in ("PUT", "PATCH", "DELETE"):
                 _attempt(
                     endpoint,

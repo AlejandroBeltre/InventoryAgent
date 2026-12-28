@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from audit.models import AuditEvent
-from catalog.models import Item, Location, Supplier, SupplierPart
+from catalog.models import Category, Item, Location, Supplier, SupplierPart
 from catalog.views import CatalogViewSet
 from django.apps import apps
 from django.core.exceptions import ValidationError
@@ -207,8 +207,9 @@ def test_every_client_record_model_is_covered() -> None:
         for app in ("catalog", "history", "forecasts")
         for m in apps.get_app_config(app).get_models()
     }
-    # Every tenant needs its default location, and a forecast run is a job, not a client record.
-    assert data - soft == {Location, ForecastRun}
+    # Every tenant needs its default location, a category is renamed or deactivated instead, and a
+    # forecast run is a job, not a client record.
+    assert data - soft == {Location, Category, ForecastRun}
 
 
 def test_nothing_outside_support_can_erase_or_mark_a_record(world: World) -> None:

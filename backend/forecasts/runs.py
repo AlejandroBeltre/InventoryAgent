@@ -31,6 +31,7 @@ from django.contrib.auth.base_user import AbstractBaseUser
 from django.db import transaction
 from django.utils import timezone
 from history.services import DefaultLocationMissing, get_default_location
+from policies.services import Policies, Source, load_policies
 from tenants.context import get_current_tenant
 from tenants.forecasters import create_forecaster
 from tenants.models import Tenant
@@ -85,7 +86,7 @@ def create_run(user: Any) -> ForecastRun:
         now = timezone.now()
         run: ForecastRun = ForecastRun.objects.create(
             data_cutoff=now.date() - timedelta(days=1),
-            review_period_days=settings.FORECAST_REVIEW_PERIOD_DAYS,
+            review_period_days=load_policies().for_category(None).review_period_days.value,
             created_by=user,
             created_at=now,
             heartbeat_at=now,
@@ -126,13 +127,18 @@ def _forecast_all(run: ForecastRun) -> None:
     if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, total_items=items.count()):
         raise RunGone
     counts = dict.fromkeys(ForecastStatus, 0)
+    policies = load_policies()  # once, so that one run follows one set of settings
     last = 0
-    while ids := list(items.filter(pk__gt=last).values_list("pk", flat=True)[:BATCH]):
+    while categories := dict(items.filter(pk__gt=last).values_list("pk", "category_id")[:BATCH]):
+        ids = list(categories)
         if time.monotonic() > deadline:
             fail(run, RunError.TIMED_OUT)
             return
         records = read_records(ids, location_id=location.pk, cutoff=run.data_cutoff)
-        outcomes = [_forecast_item(run, records[item_id]) for item_id in ids]
+        outcomes = [
+            _forecast_item(run, records[item_id], _review_period(run, policies, category_id))
+            for item_id, category_id in categories.items()
+        ]
         with transaction.atomic():
             rows = save_forecasts(outcomes, actor=run.created_by, run=run)
             for row in rows:
@@ -157,13 +163,21 @@ def _count_fields(counts: dict[ForecastStatus, int]) -> dict[str, int]:
     }
 
 
-def _forecast_item(run: ForecastRun, records: ItemRecords) -> ForecastOutcome | UntieredFailure:
+def _review_period(run: ForecastRun, policies: Policies, category_id: int | None) -> int:
+    """The category's own review period, else the one the run was started with."""
+    period = policies.for_category(category_id).review_period_days
+    return period.value if period.source is Source.CATEGORY else run.review_period_days
+
+
+def _forecast_item(
+    run: ForecastRun, records: ItemRecords, review_period_days: int
+) -> ForecastOutcome | UntieredFailure:
     """The outcome of one item. Whatever its data or its model raises becomes a FAILED outcome."""
     key, cutoff = records.history.key, run.data_cutoff
     horizon = (
         None
         if records.lead_time_days is None
-        else PlanningHorizon(records.lead_time_days, run.review_period_days)
+        else PlanningHorizon(records.lead_time_days, review_period_days)
     )
     try:
         series = build_weekly_series(records.history, as_of=cutoff)
