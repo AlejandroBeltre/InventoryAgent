@@ -629,6 +629,40 @@ def test_an_order_that_is_not_high_risk_takes_a_reason_only(
     assert response.json()["approval"]["justification"] == ""
 
 
+def test_the_longest_justification_fits_in_the_audit_log(risky: Proposal, elevated: User) -> None:
+    assert justify(risky, elevated, "\U0001f4e6" * 1000).status_code == 200
+
+
+def test_the_answers_about_the_justification_are_in_both_languages(
+    risky: Proposal, elevated: User
+) -> None:
+    body = body_for("approve", detail(risky, elevated))
+    texts = [
+        post("approve", risky.pk, elevated, body, language).json()["errors"]["justification"][0]
+        for language in ("en", "es")
+    ]
+    assert [text["message"] for text in texts] == [
+        "This order is high risk. To approve it you must write a justification.",
+        "Este pedido es de alto riesgo. Para aprobarlo debe escribir una justificación.",
+    ]
+
+
+def test_an_edit_voids_a_justified_approval_and_the_next_one_needs_its_own(
+    world: World, tenant: Tenant, risky: Proposal, elevated: User
+) -> None:
+    assert justify(risky, elevated).status_code == 200
+    with tenant_context(tenant):
+        line = risky.lines.get()
+        edit_proposal(
+            risky.pk, actor=world.a.users["admin"], lines={line.pk: LineEdit(quantity=Decimal(36))}
+        )
+    shown = detail(risky, elevated)
+    assert (shown["state"], shown["approval"]["justification"]) == ("proposed", "The feast week")
+    assert shown["approval"]["voided_at"] is not None
+    assert answer(decide("approve", risky, elevated)) == (400, "invalid_request")
+    assert justify(risky, elevated, "More guests").json()["approval"]["revision"] == 2
+
+
 def test_the_permission_does_not_replace_the_other_rules(
     world: World, tenant: Tenant, risky: Proposal, elevated: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -151,6 +151,13 @@ def test_duplicate(earlier: list[EarlierOrder], expected: Any, other: str | None
     assert finding.numbers["other_quantity"] == (None if other is None else D(other))
 
 
+def test_the_order_of_two_equally_similar_orders_does_not_matter() -> None:
+    first, second = order(1, "95"), order(1, "105")
+    findings = [check_duplicate(D(100), rows, TODAY) for rows in ([first, second], [second, first])]
+    assert findings[0] == findings[1]
+    assert findings[0].numbers["other_quantity"] == D(95)
+
+
 def test_other_limits_are_used_and_recorded() -> None:
     limits = RiskThresholds(price_above_medium=D(50), price_above_high=D(60), duplicate_days=30)
     price = check_unit_price(D(14), [D(10)] * 3, limits)

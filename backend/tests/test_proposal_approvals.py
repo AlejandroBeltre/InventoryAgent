@@ -145,9 +145,7 @@ def test_an_approval_keeps_the_hash_the_person_and_the_reason(
     approver = world.a.users["approver"]
     with tenant_context(tenant):
         seen = content_hash(order.pk)
-        approval = approve(
-            order.pk, actor=approver, reason=" needed ", seen_hash=seen, severity=None
-        )
+        approval = approve(order.pk, actor=approver, reason=" needed ", seen_hash=seen)
         order.refresh_from_db()
         assert (order.state, order.approved_at) == ("approved", approval.approved_at)
         stored = Approval.objects.get()
@@ -172,7 +170,7 @@ def test_contents_that_changed_since_they_were_seen_are_not_approved(
         )
         for wrong in (seen, "", "1:"):
             with pytest.raises(ProposalChanged):
-                approve(order.pk, actor=approver, reason="x", seen_hash=wrong, severity=None)
+                approve(order.pk, actor=approver, reason="x", seen_hash=wrong)
         order.refresh_from_db()
         assert order.state == "proposed"
         assert not Approval.objects.exists()
@@ -190,7 +188,6 @@ def test_an_approval_needs_a_reason(
             actor=world.a.users["approver"],
             reason=reason,
             seen_hash=content_hash(order.pk),
-            severity=None,
         )
 
 
@@ -282,9 +279,7 @@ def test_an_edit_after_the_approval_voids_it(
         assert on_order(line_of(order, "B").item)[0] == 0
         assert ProposalEdit.objects.get().edited_by_id == buyer.pk
         with pytest.raises(ProposalChanged):
-            approve(
-                order.pk, actor=approver, reason="x", seen_hash=void.content_hash, severity=None
-            )
+            approve(order.pk, actor=approver, reason="x", seen_hash=void.content_hash)
         events = AuditEvent.objects.filter(target_id=str(order.pk), actor=buyer)
         voided = events.get(event_type="proposal.approval_voided")
         assert voided.payload == {"from": "approved", "to": "proposed", "approval": void.pk}
@@ -707,7 +702,7 @@ def test_a_change_waits_for_an_approval_that_is_under_way(
 
     monkeypatch.setattr("proposals.approvals.change_state", change_state_later)
     with tenant_context(tenant):
-        approve(order.pk, actor=approver, reason="x", seen_hash=seen, severity=None)
+        approve(order.pk, actor=approver, reason="x", seen_hash=seen)
         thread.join(30)
         assert not thread.is_alive()
         order.refresh_from_db()

@@ -19,6 +19,7 @@ from engine.risk import RiskSeverity
 
 from .contents import content_hash
 from .models import REASON_LENGTH, Approval, Proposal, State
+from .risk import risk_severity, with_risk
 from .states import TRANSITIONS, IllegalTransition, change_state
 
 
@@ -40,32 +41,32 @@ def approve(
     *,
     actor: Any,
     seen_hash: str,
-    severity: RiskSeverity | None,
     reason: str = "",
     justification: str = "",
 ) -> Approval:
-    """Approve the contents whose hash is `seen_hash`, or nothing. `severity` is that of the risk
-    checks of the current revision.
+    """Approve the contents whose hash is `seen_hash`, or nothing. Which text it takes depends on
+    the stored risk checks of the current revision, which decisions.py has just run again.
 
     Raises IllegalTransition, ProposalChanged, states.ProposalExpired or Proposal.DoesNotExist,
     WrongText, or ValueError for a text that is too long.
     """
     texts = {"reason": reason.strip(), "justification": justification.strip()}
-    needed, other = "reason", "justification"
-    if severity is RiskSeverity.HIGH:
-        needed, other = other, needed
-    if not texts[needed]:
-        raise WrongText(needed, missing=True)
-    if texts[other]:
-        raise WrongText(other, missing=False)
-    if len(texts[needed]) > REASON_LENGTH:
-        raise ValueError(f"the {needed} of an approval has at most {REASON_LENGTH} characters")
     with transaction.atomic():
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
         if State.APPROVED not in TRANSITIONS[State(proposal.state)]:
             raise IllegalTransition(proposal_id, State(proposal.state), State.APPROVED)
         if seen_hash != content_hash(proposal_id):
             raise ProposalChanged(f"proposal {proposal_id} changed after it was read")
+        severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal_id))
+        needed, other = "reason", "justification"
+        if severity is RiskSeverity.HIGH:
+            needed, other = other, needed
+        if not texts[needed]:
+            raise WrongText(needed, missing=True)
+        if texts[other]:
+            raise WrongText(other, missing=False)
+        if len(texts[needed]) > REASON_LENGTH:
+            raise ValueError(f"the {needed} of an approval has at most {REASON_LENGTH} characters")
         approval: Approval = Approval.objects.create(
             proposal=proposal,
             content_hash=seen_hash,

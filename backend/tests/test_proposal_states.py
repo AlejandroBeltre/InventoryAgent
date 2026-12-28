@@ -81,7 +81,7 @@ def approve_now(proposal: Proposal, actor: Any) -> Approval:
     severity = risk_severity(with_risk(Proposal.objects.all()).get(pk=proposal.pk))
     text = {"justification" if severity is RiskSeverity.HIGH else "reason": REASON["reason"]}
     seen = content_hash(proposal.pk)
-    return approve(proposal.pk, actor=actor, seen_hash=seen, severity=severity, **text)
+    return approve(proposal.pk, actor=actor, seen_hash=seen, **text)
 
 
 def an_approver(tenant: Tenant) -> User:

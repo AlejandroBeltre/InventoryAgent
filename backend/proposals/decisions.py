@@ -151,7 +151,6 @@ def approve_proposal(
                 proposal_id,
                 actor=actor,
                 seen_hash=seen_hash,
-                severity=severity,
                 reason=reason,
                 justification=justification,
             )
