@@ -1,26 +1,36 @@
 """The policy settings and rules that apply to an item (FR-D2, FR-C5).
 
-A setting comes from the category, else from the tenant, else it is the default. The manual min/max
-rule belongs to one item and is never inherited.
+A setting comes from the category, else from the tenant, else it is the default. A limit of the risk
+checks (FR-E2) comes from the tenant, else it is the default. The manual min/max rule belongs to one
+item and is never inherited.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import StrEnum
 
 from catalog.models import Item
+from tenants.models import Currency
 
 from engine.min_max import MinMaxRule
+from engine.risk import RiskThresholds
 
-from .models import PolicySettings
+from .models import RISK_LIMITS, PolicySettings, RiskSettings
 
 # Proposed defaults, not confirmed by the owner. There is no default budget cap: null is no cap.
 DEFAULT_SERVICE_LEVEL = Decimal("0.950")
 DEFAULT_REVIEW_PERIOD_DAYS = 7
 _NOTHING_SET = PolicySettings()
+# How much the orders to one supplier may reach together in a few days: about the same value in each
+# currency. The other default limits are those of RiskThresholds.
+DEFAULT_SPLIT_AMOUNTS: Mapping[str, Decimal] = {
+    Currency.DOP: Decimal("600000.00"),
+    Currency.USD: Decimal("10000.00"),
+    Currency.EUR: Decimal("10000.00"),
+}
 
 
 class Source(StrEnum):
@@ -62,6 +72,14 @@ class Policies:
             ),
         )
 
+    def budget_caps(self) -> dict[int | None, Decimal]:
+        """Every cap that is set, by category. None: the tenant's, which covers everything."""
+        return {
+            category_id: row.monthly_budget_cap
+            for category_id, row in self._rows.items()
+            if row.monthly_budget_cap is not None
+        }
+
 
 def _first[T](own: T | None, of_tenant: T | None, default: T) -> Setting[T]:
     if own is not None:
@@ -81,3 +99,21 @@ def min_max_rule(item: Item) -> MinMaxRule | None:
 def load_policies() -> Policies:
     """All settings of the current tenant, in one query."""
     return Policies(PolicySettings.objects.all())
+
+
+def risk_thresholds(row: RiskSettings, currency_code: str | None) -> RiskThresholds:
+    """The limits that apply with these settings.
+
+    The amount of split orders has a default for each currency. A tenant without a currency has none
+    until somebody sets it. Raises ValueError for a medium limit above its high one: the API refuses
+    it, but a later change of a default could bring one about.
+    """
+    own = {name: getattr(row, name) for name in RISK_LIMITS if getattr(row, name) is not None}
+    if currency_code is not None:
+        own.setdefault("split_amount", DEFAULT_SPLIT_AMOUNTS[currency_code])
+    return RiskThresholds(**own)
+
+
+def load_risk_thresholds(currency_code: str | None) -> RiskThresholds:
+    """The limits of the current tenant. `currency_code`: that of the amounts to check."""
+    return risk_thresholds(RiskSettings.objects.get(), currency_code)

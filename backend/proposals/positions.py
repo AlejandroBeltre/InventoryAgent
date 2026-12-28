@@ -30,7 +30,7 @@ from .models import WITH_APPROVAL, ProposalLine
 CHUNK = 500
 _ZERO = Decimal(0)
 # The approval has a UTC time and the purchase a local date, which can be one day earlier.
-_TIME_ZONES = timedelta(days=1)
+TIME_ZONES = timedelta(days=1)
 
 
 @dataclass(frozen=True)
@@ -90,7 +90,7 @@ def _open_orders(
     approved = [(item, supplier, at.date(), quantity) for item, supplier, at, quantity in lines]
     wanted = Q(received_date__isnull=True) | Q(received_date__gt=as_of)
     if approved:
-        wanted |= Q(ordered_date__gte=approved[0][2] - _TIME_ZONES)
+        wanted |= Q(ordered_date__gte=approved[0][2] - TIME_ZONES)
     # One query for both uses: a purchase recorded between two of them would settle a line without
     # being on order itself.
     purchases = Purchase.objects.filter(
@@ -105,7 +105,7 @@ def _open_orders(
             yield item, ordered, quantity
     for item, supplier, approval, quantity in approved:
         days = recorded[item, supplier]
-        while days and days[0] < approval - _TIME_ZONES:
+        while days and days[0] < approval - TIME_ZONES:
             days.popleft()
         if days:
             days.popleft()

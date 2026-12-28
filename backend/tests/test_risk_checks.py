@@ -23,7 +23,7 @@ from proposals.states import change_state
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
-from engine.risk import RiskReason
+from engine.risk import DEFAULT_THRESHOLDS, RiskReason
 from tests.harness.world import World
 from tests.test_proposal_states import approve_now
 from tests.test_proposals import (
@@ -72,7 +72,7 @@ def outcomes(world: World, language: str = "en", **params: Any) -> dict[str, dic
     return by_kind
 
 
-def test_an_ordinary_order_passes_all_four_checks(world: World, tenant: Tenant) -> None:
+def test_an_ordinary_order_passes_every_check(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
         item = make_item("A")
         bought(item, times=3)
@@ -84,10 +84,12 @@ def test_an_ordinary_order_passes_all_four_checks(world: World, tenant: Tenant) 
         "UNIT_PRICE": ("PASSED", "PRICE_IN_RANGE"),
         "QUANTITY": ("PASSED", "QUANTITY_IN_RANGE"),
         "DUPLICATE": ("PASSED", "NO_DUPLICATE"),
+        "SPLIT_ORDER": ("PASSED", "NO_OTHER_ORDERS"),
+        "BUDGET_CAP": ("PASSED", "NO_BUDGET_CAP"),
     }
     assert {row["severity"] for row in checks.values()} == {None}
     assert risk_of(proposal) == (None, 0, 0)
-    assert {row["rules_version"] for row in checks.values()} == {"risk-1"}
+    assert {row["rules_version"] for row in checks.values()} == {"risk-2"}
     assert (checks["NEW_SUPPLIER"]["line"], checks["NEW_SUPPLIER"]["item_sku"]) == (None, None)
     assert (checks["QUANTITY"]["line"], checks["QUANTITY"]["item_sku"]) == (line["id"], "A")
     # 5 in stock and 24 ordered, for a need of 20.
@@ -122,8 +124,10 @@ def test_a_suspicious_order_is_flagged_with_its_numbers_in_words(
         "UNIT_PRICE": ("PRICE_ABOVE_HISTORY", "HIGH"),
         "QUANTITY": ("QUANTITY_ABOVE_FORECAST", "HIGH"),
         "DUPLICATE": ("ITEM_ORDERED_RECENTLY", "MEDIUM"),
+        # The tenant has no currency, so there is no default limit.
+        "SPLIT_ORDER": ("ORDER_LIMIT_UNKNOWN", "MEDIUM"),
+        "BUDGET_CAP": ("NO_BUDGET_CAP", None),
     }
-    assert {row["status"] for row in checks.values()} == {"FLAGGED"}
     assert checks["UNIT_PRICE"]["message"] == (
         "The unit cost of 2.5 is 150% above the typical 1 (purchases in the last 365 days: 3)."
     )
@@ -135,7 +139,7 @@ def test_a_suspicious_order_is_flagged_with_its_numbers_in_words(
     assert spanish["UNIT_PRICE"]["message"].startswith("El costo unitario de 2.5 está un 150%")
     assert spanish["NEW_SUPPLIER"]["message"].startswith("Este es el primer pedido")
     assert set(outcomes(world, severity="HIGH")) == {"NEW_SUPPLIER", "UNIT_PRICE", "QUANTITY"}
-    assert risk_of(get(world, "proposal")[0]) == ("HIGH", 3, 1)
+    assert risk_of(get(world, "proposal")[0]) == ("HIGH", 3, 2)
 
 
 def risk_of(proposal: dict[str, Any]) -> tuple[str | None, int, int]:
@@ -242,7 +246,7 @@ def test_an_approved_order_stays_a_fact_until_it_is_ordered(world: World, tenant
         second = Proposal(pk=first.pk + 1)
 
         def orders() -> list[Any]:
-            return risk._item_facts(second, [item.pk], later)[item.pk].orders
+            return risk._item_facts(second, [item.pk], later, DEFAULT_THRESHOLDS)[item.pk].orders
 
         approver = world.a.users["approver"]
         assert orders() == []
@@ -278,9 +282,9 @@ def test_a_forecast_plan_without_its_need_is_a_failed_check(
     """Only a manual rule has no forecast."""
     checks_of_line = risk._checks_of_line
 
-    def without_need(proposal: Any, line: ProposalLine, facts: Any, as_of: date) -> Any:
+    def without_need(proposal: Any, line: ProposalLine, *facts: Any) -> Any:
         del line.plan.numbers["reorder_point"]
-        return checks_of_line(proposal, line, facts, as_of)
+        return checks_of_line(proposal, line, *facts)
 
     monkeypatch.setattr(risk, "_checks_of_line", without_need)
     with tenant_context(tenant):
@@ -330,7 +334,7 @@ def test_a_check_that_crashes_is_high_risk_and_alerted(
     assert {row["status"] for row in checks.values()} == {"PASSED"}
     with tenant_context(tenant):
         alert = Alert.objects.get(code="risk_check_failed")
-        assert alert.params == {"run": run["id"], "failed": 1, "total": 4}
+        assert alert.params == {"run": run["id"], "failed": 1, "total": 6}
     assert "ZeroDivisionError" in caplog.text and PRIVATE not in caplog.text
 
 
@@ -353,7 +357,7 @@ def test_every_proposal_and_line_is_checked_and_audited(
                 RiskCheck.objects.filter(proposal=proposal).values_list("line_id", "kind")
             )
             assert sorted(stored, key=str) == sorted(
-                [(None, "NEW_SUPPLIER")]
+                [(None, kind) for kind in ("NEW_SUPPLIER", "SPLIT_ORDER", "BUDGET_CAP")]
                 + [(pk, kind) for pk in lines for kind in ("UNIT_PRICE", "QUANTITY", "DUPLICATE")],
                 key=str,
             )

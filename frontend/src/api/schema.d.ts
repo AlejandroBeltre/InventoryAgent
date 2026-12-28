@@ -910,6 +910,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/risk-settings/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The limits of the risk checks. A change counts for proposals that are checked afterwards. */
+        get: operations["risk_settings_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/risk-settings/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The limits of the risk checks. A change counts for proposals that are checked afterwards. */
+        get: operations["risk_settings_retrieve"];
+        /** @description The limits of the risk checks. A change counts for proposals that are checked afterwards. */
+        put: operations["risk_settings_update"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description The limits of the risk checks. A change counts for proposals that are checked afterwards. */
+        patch: operations["risk_settings_partial_update"];
+        trace?: never;
+    };
     "/api/sales/": {
         parameters: {
             query?: never;
@@ -1299,6 +1335,27 @@ export interface components {
         EffectiveReviewPeriod: {
             value: number;
             source: components["schemas"]["PolicySourceEnum"];
+        };
+        /** @description The limits that apply. `split_amount` is null while the organisation has no currency. */
+        EffectiveRiskLimits: {
+            readonly price_history_days: number;
+            readonly price_min_purchases: number;
+            /** Format: decimal */
+            readonly price_above_medium: string;
+            /** Format: decimal */
+            readonly price_above_high: string;
+            /** Format: decimal */
+            readonly price_below_medium: string;
+            /** Format: decimal */
+            readonly quantity_medium: string;
+            /** Format: decimal */
+            readonly quantity_high: string;
+            readonly duplicate_days: number;
+            /** Format: decimal */
+            readonly duplicate_tolerance: string;
+            readonly split_days: number;
+            /** Format: decimal */
+            readonly split_amount: string | null;
         };
         EffectiveServiceLevel: {
             /** Format: decimal */
@@ -2259,6 +2316,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["RiskCheck"][];
         };
+        PaginatedRiskSettingsList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["RiskSettings"][];
+        };
         PaginatedSaleList: {
             /** @example 123 */
             count: number;
@@ -2453,6 +2525,52 @@ export interface components {
             quantity?: string;
             /** Format: decimal */
             unit_cost?: string;
+        };
+        /** @description Null: the default. `effective` has the limits that apply. */
+        PatchedRiskSettingsRequest: {
+            /** @description Purchases of an item in so many days are its price history. */
+            price_history_days?: number | null;
+            /** @description With fewer purchases a price counts as not checked. */
+            price_min_purchases?: number | null;
+            /**
+             * Format: decimal
+             * @description Percent above the typical price for a medium flag.
+             */
+            price_above_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description Percent above the typical price for a high flag.
+             */
+            price_above_high?: string | null;
+            /**
+             * Format: decimal
+             * @description Percent below the typical price for a medium flag.
+             */
+            price_below_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description The stock after the order, as a multiple of the need, for a medium flag.
+             */
+            quantity_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description The same for a high flag.
+             */
+            quantity_high?: string | null;
+            /** @description Orders of an item in fewer days than this are compared. */
+            duplicate_days?: number | null;
+            /**
+             * Format: decimal
+             * @description Percent between two quantities that count as the same order.
+             */
+            duplicate_tolerance?: string | null;
+            /** @description Orders to a supplier in fewer days than this are added up. */
+            split_days?: number | null;
+            /**
+             * Format: decimal
+             * @description What they may reach together, in the currency of the organisation.
+             */
+            split_amount?: string | null;
         };
         PatchedSaleRequest: {
             /** Format: date */
@@ -2856,6 +2974,20 @@ export interface components {
          * @enum {string}
          */
         RequiredReasonEnum: "role_approver" | "role_admin" | "tenant_setting" | "admin_reset";
+        /** @description One cap that covers a part of the order. The amounts are those that it covers. */
+        RiskBudget: {
+            /** @description Its name. Null: the cap of the organisation, for everything. */
+            category: string | null;
+            cap: string;
+            /** @description Of this order. */
+            order: string;
+            /** @description Bought or approved in the month. */
+            committed: string;
+            /** @description Of the other orders that wait for a decision. */
+            waiting: string;
+            /** @description The sum of the three. */
+            total: string;
+        };
         RiskCheck: {
             readonly id: number;
             proposal: number;
@@ -2885,9 +3017,11 @@ export interface components {
          *     * `QUANTITY` - QUANTITY
          *     * `NEW_SUPPLIER` - NEW_SUPPLIER
          *     * `DUPLICATE` - DUPLICATE
+         *     * `SPLIT_ORDER` - SPLIT_ORDER
+         *     * `BUDGET_CAP` - BUDGET_CAP
          * @enum {string}
          */
-        RiskKindEnum: "UNIT_PRICE" | "QUANTITY" | "NEW_SUPPLIER" | "DUPLICATE";
+        RiskKindEnum: "UNIT_PRICE" | "QUANTITY" | "NEW_SUPPLIER" | "DUPLICATE" | "SPLIT_ORDER" | "BUDGET_CAP";
         /** @description What the check compared. A number that its kind of check does not have is null. */
         RiskNumbers: {
             unit_cost: string | null;
@@ -2920,6 +3054,20 @@ export interface components {
             other_quantity: string | null;
             /** Format: date */
             other_date: string | null;
+            /** @description What the orders to the supplier may reach together. */
+            limit: string | null;
+            order_total: string | null;
+            /** @description Other orders to the supplier. Purchases of one day are one. */
+            other_orders: number | null;
+            /** @description This order and the others. */
+            total: string | null;
+            /**
+             * Format: date
+             * @description Its first day.
+             */
+            month: string | null;
+            /** @description Every cap that covers a part of the order. */
+            budgets: components["schemas"]["RiskBudget"][] | null;
         };
         /**
          * @description * `PRICE_IN_RANGE` - PRICE_IN_RANGE
@@ -2936,10 +3084,111 @@ export interface components {
          *     * `NO_DUPLICATE` - NO_DUPLICATE
          *     * `SAME_ORDER_AGAIN` - SAME_ORDER_AGAIN
          *     * `ITEM_ORDERED_RECENTLY` - ITEM_ORDERED_RECENTLY
+         *     * `NO_OTHER_ORDERS` - NO_OTHER_ORDERS
+         *     * `ORDERS_WITHIN_LIMIT` - ORDERS_WITHIN_LIMIT
+         *     * `ORDERS_ABOVE_LIMIT` - ORDERS_ABOVE_LIMIT
+         *     * `ORDER_LIMIT_UNKNOWN` - ORDER_LIMIT_UNKNOWN
+         *     * `NO_BUDGET_CAP` - NO_BUDGET_CAP
+         *     * `WITHIN_BUDGET` - WITHIN_BUDGET
+         *     * `BUDGET_EXCEEDED` - BUDGET_EXCEEDED
          *     * `CHECK_FAILED` - CHECK_FAILED
          * @enum {string}
          */
-        RiskReasonEnum: "PRICE_IN_RANGE" | "PRICE_ABOVE_HISTORY" | "PRICE_BELOW_HISTORY" | "PRICE_HISTORY_SHORT" | "QUANTITY_IN_RANGE" | "QUANTITY_ABOVE_FORECAST" | "QUANTITY_BELOW_FORECAST" | "NO_FORECAST" | "SUPPLIER_KNOWN" | "SUPPLIER_NEW" | "NO_PURCHASE_HISTORY" | "NO_DUPLICATE" | "SAME_ORDER_AGAIN" | "ITEM_ORDERED_RECENTLY" | "CHECK_FAILED";
+        RiskReasonEnum: "PRICE_IN_RANGE" | "PRICE_ABOVE_HISTORY" | "PRICE_BELOW_HISTORY" | "PRICE_HISTORY_SHORT" | "QUANTITY_IN_RANGE" | "QUANTITY_ABOVE_FORECAST" | "QUANTITY_BELOW_FORECAST" | "NO_FORECAST" | "SUPPLIER_KNOWN" | "SUPPLIER_NEW" | "NO_PURCHASE_HISTORY" | "NO_DUPLICATE" | "SAME_ORDER_AGAIN" | "ITEM_ORDERED_RECENTLY" | "NO_OTHER_ORDERS" | "ORDERS_WITHIN_LIMIT" | "ORDERS_ABOVE_LIMIT" | "ORDER_LIMIT_UNKNOWN" | "NO_BUDGET_CAP" | "WITHIN_BUDGET" | "BUDGET_EXCEEDED" | "CHECK_FAILED";
+        /** @description Null: the default. `effective` has the limits that apply. */
+        RiskSettings: {
+            readonly id: number;
+            /** @description Purchases of an item in so many days are its price history. */
+            price_history_days?: number | null;
+            /** @description With fewer purchases a price counts as not checked. */
+            price_min_purchases?: number | null;
+            /**
+             * Format: decimal
+             * @description Percent above the typical price for a medium flag.
+             */
+            price_above_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description Percent above the typical price for a high flag.
+             */
+            price_above_high?: string | null;
+            /**
+             * Format: decimal
+             * @description Percent below the typical price for a medium flag.
+             */
+            price_below_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description The stock after the order, as a multiple of the need, for a medium flag.
+             */
+            quantity_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description The same for a high flag.
+             */
+            quantity_high?: string | null;
+            /** @description Orders of an item in fewer days than this are compared. */
+            duplicate_days?: number | null;
+            /**
+             * Format: decimal
+             * @description Percent between two quantities that count as the same order.
+             */
+            duplicate_tolerance?: string | null;
+            /** @description Orders to a supplier in fewer days than this are added up. */
+            split_days?: number | null;
+            /**
+             * Format: decimal
+             * @description What they may reach together, in the currency of the organisation.
+             */
+            split_amount?: string | null;
+            readonly effective: components["schemas"]["EffectiveRiskLimits"];
+        };
+        /** @description Null: the default. `effective` has the limits that apply. */
+        RiskSettingsRequest: {
+            /** @description Purchases of an item in so many days are its price history. */
+            price_history_days?: number | null;
+            /** @description With fewer purchases a price counts as not checked. */
+            price_min_purchases?: number | null;
+            /**
+             * Format: decimal
+             * @description Percent above the typical price for a medium flag.
+             */
+            price_above_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description Percent above the typical price for a high flag.
+             */
+            price_above_high?: string | null;
+            /**
+             * Format: decimal
+             * @description Percent below the typical price for a medium flag.
+             */
+            price_below_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description The stock after the order, as a multiple of the need, for a medium flag.
+             */
+            quantity_medium?: string | null;
+            /**
+             * Format: decimal
+             * @description The same for a high flag.
+             */
+            quantity_high?: string | null;
+            /** @description Orders of an item in fewer days than this are compared. */
+            duplicate_days?: number | null;
+            /**
+             * Format: decimal
+             * @description Percent between two quantities that count as the same order.
+             */
+            duplicate_tolerance?: string | null;
+            /** @description Orders to a supplier in fewer days than this are added up. */
+            split_days?: number | null;
+            /**
+             * Format: decimal
+             * @description What they may reach together, in the currency of the organisation.
+             */
+            split_amount?: string | null;
+        };
         /** @enum {string} */
         RiskSeverityEnum: "MEDIUM" | "HIGH";
         /**
@@ -5693,7 +5942,7 @@ export interface operations {
     risk_checks_list: {
         parameters: {
             query?: {
-                kind?: "UNIT_PRICE" | "QUANTITY" | "NEW_SUPPLIER" | "DUPLICATE";
+                kind?: "UNIT_PRICE" | "QUANTITY" | "NEW_SUPPLIER" | "DUPLICATE" | "SPLIT_ORDER" | "BUDGET_CAP";
                 line?: number;
                 /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: id. The id is always the last key. */
                 ordering?: ("id" | "kind" | "-id" | "-kind")[];
@@ -5724,6 +5973,122 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    risk_settings_list: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated sort keys; a leading '-' sorts descending. Default: id. The id is always the last key. */
+                ordering?: ("id" | "-id")[];
+                /** @description Page number (1 or more). A page past the end is a 400. */
+                page?: number;
+                /** @description Rows per page (default 25, at most 100). */
+                page_size?: number;
+                /** @description A search term. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedRiskSettingsList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    risk_settings_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskSettings"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    risk_settings_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RiskSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    risk_settings_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The row id: a positive integer without leading zeros. */
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedRiskSettingsRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskSettings"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     sales_list: {

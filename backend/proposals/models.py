@@ -53,6 +53,11 @@ CENT = Decimal("0.01")
 REASON_LENGTH = 1000  # of an approval
 
 
+def line_amount(quantity: Decimal, unit_cost: Decimal) -> Decimal:
+    """Rounded to cents, half up."""
+    return (quantity * unit_cost).quantize(CENT, ROUND_HALF_UP)
+
+
 class Source(models.TextChoices):
     FORECAST = "forecast", "forecast"
     MANUAL_RULE = "manual_rule", "manual_rule"  # a minimum and maximum set by a person (S4-08)
@@ -334,8 +339,8 @@ class ProposalLine(OrderRecord):
 
     @property
     def amount(self) -> Decimal:
-        """Rounded to cents, half up. A proposal's total is the sum of these."""
-        return (self.quantity * self.unit_cost).quantize(CENT, ROUND_HALF_UP)
+        """A proposal's total is the sum of these."""
+        return line_amount(self.quantity, self.unit_cost)
 
 
 class ProposalEdit(OrderRecord):
@@ -411,7 +416,11 @@ RISK_STATUSES = [status.value for status in RiskStatus]
 RISK_SEVERITIES = [severity.value for severity in RiskSeverity]
 RISK_REASONS = [reason.value for reason in RiskReason]
 # The checks of the whole order. The others check one line.
-ORDER_RISK_KINDS = [RiskKind.NEW_SUPPLIER.value]
+ORDER_RISK_KINDS = [
+    RiskKind.NEW_SUPPLIER.value,
+    RiskKind.SPLIT_ORDER.value,
+    RiskKind.BUDGET_CAP.value,
+]
 LINE_RISK_KINDS = [kind for kind in RISK_KINDS if kind not in ORDER_RISK_KINDS]
 
 

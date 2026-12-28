@@ -6,6 +6,7 @@ Every reason needs a text.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from decimal import Decimal
 from typing import Any
 
 from django.utils.translation import gettext_lazy as _
@@ -123,17 +124,57 @@ RISK_MESSAGES: dict[str, Any] = {
         "This item was already ordered or approved on %(other_date)s, with another quantity or "
         "from another supplier (%(other_quantity)s). This order has %(quantity)s."
     ),
+    RiskReason.NO_OTHER_ORDERS: _(
+        "This supplier has no other order in the last %(days)s days and none that is still open."
+    ),
+    RiskReason.ORDERS_WITHIN_LIMIT: _(
+        "Other recent or open orders to this supplier: %(other_orders)s. Together with this one "
+        "they come to %(total)s, within the limit of %(limit)s for %(days)s days."
+    ),
+    RiskReason.ORDERS_ABOVE_LIMIT: _(
+        "Possible split order: other recent or open orders to this supplier: %(other_orders)s. "
+        "Together with this one of %(order_total)s they come to %(total)s, above the limit of "
+        "%(limit)s for %(days)s days."
+    ),
+    RiskReason.ORDER_LIMIT_UNKNOWN: _(
+        "It could not be checked whether this order was split: there is no limit for the orders to "
+        "one supplier. Together they come to %(total)s. Set the limit or the currency of the "
+        "organisation."
+    ),
+    RiskReason.NO_BUDGET_CAP: _("No budget cap is set for this order."),
+    RiskReason.WITHIN_BUDGET: _(
+        "This order is within the monthly budget (%(budgets)s). The amounts include the other "
+        "orders that wait for a decision."
+    ),
+    RiskReason.BUDGET_EXCEEDED: _(
+        "This order exceeds the monthly budget (%(budgets)s). The amounts include the other orders "
+        "that wait for a decision."
+    ),
     RiskReason.CHECK_FAILED: _("This check failed with an error. Check it by hand."),
 }
-_DATES = ("first_purchase", "other_date")
+_DATES = ("first_purchase", "other_date", "month")
+_BUDGET_OF_ALL = _("whole organisation: %(total)s of %(cap)s")
+_BUDGET_OF_CATEGORY = _("category %(category)s: %(total)s of %(cap)s")
 
 
 def risk_message(reason: str, numbers: Mapping[str, Any]) -> str:
     values = {
         name: date_text(value) if name in _DATES else number_text(value)
         for name, value in numbers.items()
-        if value is not None
+        if value is not None and name != "budgets"
     }
+    values["budgets"] = "; ".join(
+        _budget_text(budget)
+        for budget in numbers.get("budgets", ())
+        # Of a flagged order, only the caps that it exceeds.
+        if reason != RiskReason.BUDGET_EXCEEDED or Decimal(budget["total"]) > Decimal(budget["cap"])
+    )
     # The text says "above" or "below" itself.
     values["change_size"] = values.get("change_percent", "").lstrip("-")
     return str(RISK_MESSAGES[reason]) % values
+
+
+def _budget_text(budget: Mapping[str, Any]) -> str:
+    text = _BUDGET_OF_ALL if budget["category"] is None else _BUDGET_OF_CATEGORY
+    amounts = {name: number_text(budget[name]) for name in ("total", "cap")}
+    return str(text) % {"category": budget["category"], **amounts}
