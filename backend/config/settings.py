@@ -289,7 +289,11 @@ AUTH_THROTTLES = {
     "login_pair": {"limit": 5, "window": 15 * 60},  # N failures, then AUTH_LOCKOUT_SECONDS
     "login_account": {"limit": 20, "window": 15 * 60},  # then AUTH_ACCOUNT_LOCKOUT_SECONDS
     "pwchange_account": {"limit": 5, "window": 15 * 60},
-    "refresh_ip": {"limit": 60, "window": 15 * 60},
+    # S2-42. Counts every session refresh of one client network, so it is sized for an office
+    # behind one address: each page load and each expired access token (JWT_ACCESS_SECONDS) in
+    # each tab is one refresh. 600 is 50 people with 12 refreshes each per window. It only caps
+    # load: what protects the session is the signed, single-use refresh token, not this limit.
+    "refresh_ip": {"limit": 600, "window": 15 * 60},
     "reset_ip": {"limit": 10, "window": 60 * 60},
     "reset_account": {"limit": 3, "window": 60 * 60},
     "confirm_ip": {"limit": 20, "window": 60 * 60},

@@ -6,7 +6,7 @@ import { apiRequest } from "../api/client";
 import { setOnline } from "../api/connectivity";
 import type { Role } from "../api/types";
 import { navItemFor, visibleNav } from "../auth/roles";
-import { apiError, installFetch, json, tokenBody, user, userWithRole } from "../test/fetchMock";
+import { apiError, installFetch, json, tokenBody, user, userWithRole, type Handler } from "../test/fetchMock";
 import { copy, renderApp, type Key } from "../test/render";
 import { anonymousRoutes, signedInRoutes } from "../test/setupApi";
 
@@ -128,6 +128,24 @@ describe("shell", () => {
     expect(await screen.findByRole("heading", { level: 1, name: copy("en", "state.server_error_title") })).toBeInTheDocument();
     expect(screen.getByRole("alert")).toHaveTextContent("Error code: server_error");
     expect(screen.getByRole("button", { name: copy("en", "common.retry") })).toBeInTheDocument();
+  });
+
+  test.each([
+    ["en", "Too many requests. Wait 840 seconds and try again."],
+    ["es", "Demasiadas solicitudes. Espere 840 segundos e inténtelo de nuevo."],
+  ] as const)("too many page reloads say so and how long to wait, not a server failure (S2-42, %s)", async (language, message) => {
+    const signedIn = signedInRoutes();
+    installFetch({
+      ...signedIn,
+      "POST /api/auth/token/refresh/": [() => apiError(429, "rate_limited", "server text", { retry_after: 840 }), signedIn["POST /api/auth/token/refresh/"] as Handler],
+    });
+    await renderApp({ route: "/nope/nothing", language });
+    expect(await screen.findByRole("heading", { level: 1, name: copy(language, "state.load_failed_title") })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(message);
+    expect(screen.queryByText(copy(language, "state.server_error_title"))).toBeNull();
+    expect(screen.queryByText(copy(language, "state.server_error_body"))).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: copy(language, "common.retry") }));
+    expect(await screen.findByRole("heading", { level: 1, name: copy(language, "state.not_found_title") })).toBeInTheDocument();
   });
 
   test("boot offline is the network error with its code", async () => {
