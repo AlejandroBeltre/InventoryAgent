@@ -26,7 +26,6 @@ from engine.forecasting import (
     QuantileLevels,
     Quantiles,
     SeriesFailure,
-    UnsupportedCovariatesError,
     registry,
 )
 from engine.stockouts import Status
@@ -41,6 +40,7 @@ STATSFORECAST = (
     "adida",
     "imapa",
     "tsb",
+    "arima_011",
 )
 # Two origins one week apart, and a history short enough to compute by hand.
 SMALL = BacktestConfig(max_origins=2, step_weeks=1, min_train_weeks=3, min_origins=1)
@@ -155,15 +155,20 @@ def test_a_model_never_sees_the_weeks_that_it_is_judged_on() -> None:
     (result,) = backtest(
         [ForecastRequest(history, 2, covariates=(covariate,))], [model], config=config
     )
-    assert [len(r.series.weeks) for r in model.asked] == [6, 8, 10]
-    for asked, origin in zip(model.asked, result.origins, strict=True):
+    assert [len(r.series.weeks) for r in model.asked] == [6, 8, 10] * 2
+    without, given = model.asked[:3], model.asked[3:]
+    assert not any(r.covariates for r in without)
+    for asked, origin in zip(given, result.origins, strict=True):
         cut = len(asked.series.weeks)
         assert asked.series.weeks == history.weeks[:cut]
         assert asked.series.as_of == origin == history.weeks[cut].week_start - timedelta(days=1)
         assert asked.covariates[0].past == covariate.past[:cut]
         assert asked.covariates[0].future == covariate.past[cut : cut + 2]
-    assert result.models[0].covariates == ()  # the baseline takes none
-    assert result.models[1].covariates == ("promo",)
+    assert [(m.name, m.covariates) for m in result.models] == [
+        ("naive_baseline", ()),
+        ("scripted", ()),
+        ("scripted", ("promo",)),
+    ]
 
 
 def test_the_weeks_after_an_origin_change_its_score_and_not_its_forecast() -> None:
@@ -174,12 +179,29 @@ def test_the_weeks_after_an_origin_change_its_score_and_not_its_forecast() -> No
     assert [r.series.weeks for r in models[0].asked] == [r.series.weeks for r in models[1].asked]
 
 
-def test_covariates_are_refused_by_a_model_that_takes_none() -> None:
+def test_only_the_requests_with_covariates_and_the_models_that_take_them_are_tested_twice() -> None:
+    history = series([1, 2] * 5)
+    plain = ForecastRequest(history, 1)
+    given = replace(plain, covariates=(Covariate("x", (0.0, 1.0) * 5, (0.0,)),))
+    model = Scripted(always(1, 2, 3))
+    models = [registry.create("naive"), model]
+    first, second, third = backtest([plain, given, plain], models, config=SMALL)
+    assert first.models == third.models
+    assert [(m.name, m.covariates) for m in first.models[1:]] == [("naive", ()), ("scripted", ())]
+    assert second.models[:-1] == first.models
+    assert (second.models[-1].name, second.models[-1].covariates) == ("scripted", ("x",))
+
+
+def test_a_covariate_is_judged_by_what_it_adds() -> None:
+    demand = [20, 20, 20, 60] * 15
+    promo = [float(value == 60) for value in demand]
     request = ForecastRequest(
-        series([1, 2] * 5), 1, covariates=(Covariate("x", (0.0,) * 10, (0.0,)),)
+        series(demand), 4, covariates=(Covariate("promo", tuple(promo), (0.0, 0.0, 0.0, 1.0)),)
     )
-    with pytest.raises(UnsupportedCovariatesError):
-        backtest([request], [registry.create("naive")], config=SMALL)
+    (result,) = backtest([request], [registry.create("arima_011")])
+    _, without, given = result.models
+    assert without.accuracy is not None and given.accuracy is not None
+    assert given.accuracy.pinball < without.accuracy.pinball / 10
 
 
 # --- stockouts and origins -------------------------------------------------------------------

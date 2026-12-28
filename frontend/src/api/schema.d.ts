@@ -1229,6 +1229,8 @@ export interface components {
              * @description The same for the naive baseline, on the same past weeks.
              */
             baseline_error: string | null;
+            /** @description The outside signals that the model used, such as `holidays`: only those that made it better in the backtest. */
+            covariates: string[];
             readonly horizon_weeks: number | null;
             /** Format: double */
             readonly low_level: number | null;
@@ -1254,6 +1256,8 @@ export interface components {
             /** Format: date */
             readonly data_cutoff: string;
             readonly review_period_days: number;
+            /** @description The country whose public holidays the models could use. Empty when the organisation had none: then no forecast uses holidays. */
+            holiday_country: string;
             /** @description The active items; null until a worker starts the run. */
             total_items: number | null;
             /** @description Items that got a forecast so far. */

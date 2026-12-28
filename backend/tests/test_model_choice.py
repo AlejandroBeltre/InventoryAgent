@@ -94,6 +94,7 @@ def test_the_choice_is_stored_with_its_error_and_the_backtest(world: World, tena
         assert row.backtest is not None
         stored = stored_backtest(row.backtest)
         assert [m.name for m in stored.models] == ["naive_baseline", *CANDIDATES]
+        assert not any(m.covariates for m in stored.models)  # the tenant has no country
         losses = {m.name: m.accuracy.pinball for m in stored.models if m.accuracy}
         assert row.model_name == min(losses, key=losses.__getitem__)
         assert (row.model_error, row.baseline_error) == (
@@ -272,6 +273,7 @@ def chosen(world: World, tenant: Tenant) -> Forecast:
         {"backtest": None},
         {"model_error": None},
         {"baseline_error": None},
+        {"model_choice": "BASELINE_NOT_BEATEN", "covariates": ["holidays"]},
         {"model_name": ""},
         {"model_name": "", "status": "FAILED", "periods": []},
     ],

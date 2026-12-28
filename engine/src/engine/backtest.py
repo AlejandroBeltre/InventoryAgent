@@ -22,6 +22,12 @@ A request at an origin has the weekly series up to that week and nothing later. 
 * Future covariate values are the recorded ones. That is fair for a calendar and too good for
   anything that has to be forecast itself, such as an exchange rate.
 
+Covariates
+----------
+A model that takes covariates is measured twice on a request that has some: first without them, then
+with them. `ModelBacktest.covariates` tells the two apart. So a covariate is judged by what it adds,
+on the same weeks. A model that takes none never gets any.
+
 Measures
 --------
 All are means over the compared weeks, computed with exact decimals and rounded to 6 of them. Lower
@@ -138,7 +144,7 @@ class ModelBacktest:
     name: str  # of the model
     parameters: Mapping[str, Parameter]
     library_versions: Mapping[str, str]
-    covariates: tuple[str, ...]  # the names of those that the model was given
+    covariates: tuple[str, ...]  # the names of those that the model was given in this test
     status: BacktestStatus
     accuracy: Accuracy | None  # None if it forecast no origin
     baseline: Accuracy | None  # the naive baseline on the same weeks
@@ -159,7 +165,8 @@ class ModelBacktest:
 class BacktestResult:
     """The backtest of one series. `models` is empty unless the status is OK.
 
-    The first of `models` is the baseline itself; the others are in the order they were given.
+    The first of `models` is the baseline itself; the others are in the order they were given, each
+    one without covariates and then, if it was measured with them, with covariates.
     """
 
     key: SeriesKey
@@ -305,6 +312,17 @@ def _by_series(
     return [tuple(next(results) for _ in plan.cuts) for plan in plans]
 
 
+def _with_covariates(
+    model: Forecaster, plans: Sequence[_Plan]
+) -> dict[int, tuple[ForecastResult, ...]]:
+    """The answers for the plans that have covariates, by their place among all."""
+    offered = [at for at, plan in enumerate(plans) if plan.request.covariates]
+    if not offered:
+        return {}
+    answers = _by_series(model, [plans[at] for at in offered], covariates=True)
+    return dict(zip(offered, answers, strict=True))
+
+
 def backtest(
     requests: Sequence[ForecastRequest],
     models: Sequence[Forecaster],
@@ -313,9 +331,8 @@ def backtest(
 ) -> tuple[BacktestResult, ...]:
     """One result per request, in order. Each request is the forecast that would be made today.
 
-    The naive baseline always runs and is not given in `models`. It never gets covariates; every
-    other model gets those of the request, and one that takes none raises, as in
-    `Forecaster.forecast`. To compare with and without them, call this twice.
+    The naive baseline always runs and is not given in `models`. A model that takes covariates is
+    measured without and with those of the request.
     """
     baseline = registry.create(BASELINE_MODEL)
     seen = [(baseline.name, dict(baseline.parameters))]
@@ -349,10 +366,18 @@ def backtest(
     if plans:
         ready = list(plans.values())
         yardstick = _by_series(baseline, ready, covariates=False)
-        answers = [_by_series(model, ready, covariates=True) for model in models]
+        plain = [_by_series(model, ready, covariates=False) for model in models]
+        with_covariates = [
+            _with_covariates(model, ready) if model.supports_covariates else {} for model in models
+        ]
         for at, (index, plan) in enumerate(plans.items()):
             request, base = plan.request, yardstick[at]
             names = tuple(c.name for c in request.covariates)
+            judged = [plan.judge(base, base)]
+            for without, given in zip(plain, with_covariates, strict=True):
+                judged.append(plan.judge(without[at], base))
+                if at in given:
+                    judged.append(plan.judge(given[at], base, *names))
             weeks = request.series.weeks
             results[index] = BacktestResult(
                 key=request.series.key,
@@ -363,9 +388,6 @@ def backtest(
                 config=config,
                 origins=tuple(weeks[cut - 1].week_start + timedelta(days=6) for cut in plan.cuts),
                 scale=plan.scale,
-                models=(
-                    plan.judge(base, base),
-                    *(plan.judge(answer[at], base, *names) for answer in answers),
-                ),
+                models=tuple(judged),
             )
     return tuple(results[index] for index in range(len(requests)))

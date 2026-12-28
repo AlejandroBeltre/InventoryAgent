@@ -3,7 +3,7 @@
     "coreforecast": "0.0.20",
     "inventory-engine": "0.1.0",
     "numpy": "2.5.5",
-    "python": "3.12.3",
+    "python": "3.13.18",
     "scipy": "1.18.1",
     "statsforecast": "2.1.1",
     "statsmodels": "0.15.0"
@@ -213,6 +213,15 @@
         "2026-03-09": [76.407, 86.156, 96.814]
       }
     },
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [76.422, 86.556, 96.69],
+        "2026-03-02": [76.367, 86.556, 96.744],
+        "2026-03-09": [76.314, 86.556, 96.798]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},
@@ -334,6 +343,20 @@
           "scaled_pinball": 0.301635
         },
         "relative_pinball": 0.836148,
+        "missed": {}
+      },
+      "arima_011": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 1.230381,
+          "pinball_median": 3.788125,
+          "pinball_high": 1.962639,
+          "pinball": 2.327048,
+          "mase": 0.975537,
+          "scaled_pinball": 0.299637
+        },
+        "relative_pinball": 0.830609,
         "missed": {}
       },
       "auto_arima": {
@@ -466,6 +489,15 @@
         "2024-08-12": [72.543, 84.511, 88.917]
       }
     },
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2024-07-29": [73.078, 83.342, 93.607],
+        "2024-08-05": [72.938, 83.342, 93.747],
+        "2024-08-12": [72.8, 83.342, 93.885]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},
@@ -549,6 +581,15 @@
     }
   },
   "forecasts_with_covariate": {
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [76.148, 86.319, 96.49],
+        "2026-03-02": [76.097, 86.319, 96.541],
+        "2026-03-09": [76.046, 86.319, 96.592]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},
