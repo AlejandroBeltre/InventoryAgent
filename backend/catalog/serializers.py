@@ -375,11 +375,9 @@ class ItemSerializer(StrictFieldsSerializer):
                 }
             )
         # The row is locked during an update, so the stored half of the rule cannot change here.
+        item = self.instance or Item()
         errors = min_max_errors(
-            *(
-                attrs.get(name, getattr(self.instance, name, None))
-                for name in ("min_stock", "max_stock")
-            )
+            attrs.get("min_stock", item.min_stock), attrs.get("max_stock", item.max_stock)
         )
         if errors:
             raise serializers.ValidationError(
