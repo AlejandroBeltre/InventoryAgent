@@ -126,7 +126,7 @@ ALLOWED_ROW_LOCKS = {
     # S5-02: the same row, before its hash is compared and before its contents change. An edit of
     # the supplier then calls `lock_active_rows`. Race test: tests/test_proposal_approvals.py.
     "proposals/approvals.py": 1,
-    "proposals/edits.py": 1,
+    "proposals/edits.py": 2,  # S5-06: the tenant row first
     # S2-22: the records support deletes or restores, one model, in pk order. FOR UPDATE on
     # purpose: it must wait for (and block) the FOR KEY SHARE of a racing child insert. It then
     # only reads children, inserts audit rows and, on a restore, takes KEY SHARE on the parents

@@ -328,6 +328,19 @@ class ProposalLineSerializer(serializers.ModelSerializer[ProposalLine]):
         return str(line.explanation[(get_language() or "en").split("-")[0]])
 
 
+class RiskBudgetSerializer(serializers.Serializer[Any]):
+    """One cap that covers a part of the order. The amounts are those that it covers."""
+
+    category = serializers.CharField(
+        allow_null=True, help_text="Its name. Null: the cap of the organisation, for everything."
+    )
+    cap = serializers.CharField()
+    order = serializers.CharField(help_text="Of this order.")
+    committed = serializers.CharField(help_text="Bought or approved in the month.")
+    waiting = serializers.CharField(help_text="Of the other orders that wait for a decision.")
+    total = serializers.CharField(help_text="The sum of the three.")
+
+
 class RiskNumbersSerializer(serializers.Serializer[Any]):
     """What the check compared. A number that its kind of check does not have is null."""
 
@@ -357,14 +370,29 @@ class RiskNumbersSerializer(serializers.Serializer[Any]):
     high_times = serializers.CharField(allow_null=True)
     # NEW_SUPPLIER
     first_purchase = serializers.DateField(allow_null=True)
-    # DUPLICATE
+    # DUPLICATE and SPLIT_ORDER
     days = serializers.IntegerField(allow_null=True)
+    # DUPLICATE
     tolerance_percent = serializers.CharField(allow_null=True)
     recent_orders = serializers.IntegerField(allow_null=True)
     other_quantity = serializers.CharField(
         allow_null=True, help_text="Of the most similar recent order."
     )
     other_date = serializers.DateField(allow_null=True)
+    # SPLIT_ORDER
+    limit = serializers.CharField(
+        allow_null=True, help_text="What the orders to the supplier may reach together."
+    )
+    order_total = serializers.CharField(allow_null=True)
+    other_orders = serializers.IntegerField(
+        allow_null=True, help_text="Other orders to the supplier. Purchases of one day are one."
+    )
+    total = serializers.CharField(allow_null=True, help_text="This order and the others.")
+    # BUDGET_CAP
+    month = serializers.DateField(allow_null=True, help_text="Its first day.")
+    budgets = RiskBudgetSerializer(
+        many=True, allow_null=True, help_text="Every cap that covers a part of the order."
+    )
 
 
 class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
@@ -415,4 +443,5 @@ class RiskCheckSerializer(serializers.ModelSerializer[RiskCheck]):
 
     @extend_schema_field(RiskNumbersSerializer)
     def get_numbers(self, check: RiskCheck) -> dict[str, Any]:
-        return dict(RiskNumbersSerializer(check.numbers).data)
+        empty = dict.fromkeys(RiskNumbersSerializer().fields)
+        return dict(RiskNumbersSerializer({**empty, **check.numbers}).data)

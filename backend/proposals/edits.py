@@ -24,6 +24,8 @@ from catalog.models import Item, Supplier, SupplierPart
 from catalog.services import lock_active_rows
 from django.db import transaction
 from django.utils import timezone
+from tenants.context import get_current_tenant
+from tenants.models import Tenant
 
 from .contents import content_hash
 from .models import Proposal, ProposalEdit, ProposalLine, State
@@ -82,6 +84,9 @@ def edit_proposal(
     """
     changes = dict(lines or {})
     with transaction.atomic():
+        # Two edits at once would not see each other in the budget and split order checks. As in
+        # `services.generate`, the tenant row comes before the proposal (accounts/locking.py).
+        Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
         if proposal.state not in (State.PROPOSED, State.APPROVED):
             raise NotEditable(f"proposal {proposal_id} is {proposal.state}")

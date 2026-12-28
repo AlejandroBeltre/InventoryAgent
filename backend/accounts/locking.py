@@ -63,7 +63,8 @@ proposed and approved proposals (S5-01, `proposals.states.lock_proposed`, in pk 
 supplier parts, the ordered items and the suppliers as a bulk load does, and only then insert.
 `proposals.states.change_state` locks one proposal row, FOR NO KEY UPDATE, and then inserts its
 audit event. A caller that needs a user, membership or tenant row locks it before the proposal.
-`proposals.approvals.approve` and `proposals.edits.edit_proposal` (S5-02) lock the same row first.
+`proposals.approvals.approve` (S5-02) locks the same row first. `proposals.edits.edit_proposal`
+locks the tenant row and then the proposal, so that its risk checks see every other edit (S5-06).
 An edit of the supplier then takes the supplier parts, items and supplier in the usual order.
 A write of a line takes FOR SHARE on its proposal in a trigger, so it waits for an approval.
 

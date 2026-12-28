@@ -3,11 +3,16 @@
 One row per tenant (`category` is null, created with the tenant) and at most one per category. A
 null value means "not set here", so it is inherited: category, then tenant, then the default. Read
 the values that apply through `services.load_policies`, never from a row.
+
+`RiskSettings` has the limits of the risk checks (FR-E2) in the same way: one row per tenant, a null
+value means the default, and `services.load_risk_thresholds` has the values that apply.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from decimal import Decimal
+from typing import Any
 
 from catalog.models import Category
 from django.core.validators import MaxValueValidator, MinValueValidator
@@ -110,3 +115,82 @@ class PolicySettings(TenantOwnedModel):
 
     def __str__(self) -> str:
         return f"policy settings {self.pk}"
+
+
+# The least and the most of every limit. The decimals of a column are those of its bounds.
+PERCENT_MAX = Decimal("1000.0")
+RISK_LIMITS: Mapping[str, tuple[Any, Any]] = {
+    "price_history_days": (1, 1825),
+    "price_min_purchases": (1, 100),
+    "price_above_medium": (Decimal("0.0"), PERCENT_MAX),
+    "price_above_high": (Decimal("0.0"), PERCENT_MAX),
+    "price_below_medium": (Decimal("0.0"), Decimal("100.0")),
+    "quantity_medium": (Decimal("1.00"), Decimal("100.00")),
+    "quantity_high": (Decimal("1.00"), Decimal("100.00")),
+    "duplicate_days": (1, 90),
+    "duplicate_tolerance": (Decimal("0.0"), Decimal("100.0")),
+    "split_days": (1, 90),
+    "split_amount": (BUDGET_MIN, BUDGET_MAX),
+}
+# (the medium limit, the high one): an order reaches the medium one first.
+RISK_LIMIT_PAIRS = [
+    ("price_above_medium", "price_above_high"),
+    ("quantity_medium", "quantity_high"),
+]
+
+
+def _limit_validators(name: str) -> list[Any]:
+    low, high = RISK_LIMITS[name]
+    return [MinValueValidator(low), MaxValueValidator(high)]
+
+
+def _count(name: str) -> Any:
+    return models.PositiveSmallIntegerField(null=True, validators=_limit_validators(name))
+
+
+def _amount(name: str, max_digits: int, decimal_places: int) -> Any:
+    return models.DecimalField(
+        max_digits=max_digits,
+        decimal_places=decimal_places,
+        null=True,
+        validators=_limit_validators(name),
+    )
+
+
+class RiskSettings(TenantOwnedModel):
+    """The names and their meaning are those of `engine.risk.RiskThresholds`."""
+
+    price_history_days = _count("price_history_days")
+    price_min_purchases = _count("price_min_purchases")
+    price_above_medium = _amount("price_above_medium", 5, 1)
+    price_above_high = _amount("price_above_high", 5, 1)
+    price_below_medium = _amount("price_below_medium", 5, 1)
+    quantity_medium = _amount("quantity_medium", 5, 2)
+    quantity_high = _amount("quantity_high", 5, 2)
+    duplicate_days = _count("duplicate_days")
+    duplicate_tolerance = _amount("duplicate_tolerance", 5, 1)
+    split_days = _count("split_days")
+    split_amount = _amount("split_amount", BUDGET_MAX_DIGITS, BUDGET_DECIMAL_PLACES)
+
+    class Meta(TenantOwnedModel.Meta):
+        constraints = [
+            models.UniqueConstraint(fields=["tenant"], name="uniq_risksettings_tenant"),
+            *(
+                models.CheckConstraint(
+                    condition=_unset_or_between(name, low, high), name=f"risksettings_{name}_range"
+                )
+                for name, (low, high) in RISK_LIMITS.items()
+            ),
+            *(
+                models.CheckConstraint(
+                    condition=Q(**{f"{medium}__isnull": True})
+                    | Q(**{f"{high}__isnull": True})
+                    | Q(**{f"{medium}__lte": models.F(high)}),
+                    name=f"risksettings_{medium}_lte_high",
+                )
+                for medium, high in RISK_LIMIT_PAIRS
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"risk settings {self.pk}"

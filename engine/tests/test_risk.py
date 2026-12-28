@@ -1,5 +1,6 @@
 """The risk checks (FR-E1, FR-E2): one table of cases for each, at and around every limit."""
 
+from collections.abc import Callable
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
@@ -8,6 +9,7 @@ import pytest
 
 from engine.risk import (
     DEFAULT_THRESHOLDS,
+    Budget,
     EarlierOrder,
     Finding,
     RiskKind,
@@ -15,9 +17,11 @@ from engine.risk import (
     RiskSeverity,
     RiskStatus,
     RiskThresholds,
+    check_budget,
     check_duplicate,
     check_new_supplier,
     check_quantity_against_forecast,
+    check_split_order,
     check_unit_price,
     failed,
 )
@@ -161,6 +165,8 @@ def test_other_limits_are_used_and_recorded() -> None:
     [
         {"price_history_days": 0},
         {"price_min_purchases": 0},
+        {"split_days": 0},
+        {"split_amount": D(0)},
         {"duplicate_days": 0},
         {"price_above_medium": D(30)},
         {"price_above_medium": D(-1)},
@@ -200,3 +206,88 @@ def test_only_a_passed_check_has_no_severity() -> None:
     with pytest.raises(ValueError):
         Finding(RiskKind.UNIT_PRICE, RiskReason.PRICE_IN_RANGE, MEDIUM, {})
     assert DEFAULT_THRESHOLDS == RiskThresholds()
+
+
+@pytest.mark.parametrize(
+    ("order", "others", "expected"),
+    [
+        ("5000", "", ("NO_OTHER_ORDERS", None)),
+        ("50000", "", ("NO_OTHER_ORDERS", None)),  # one large order is not a split one
+        ("5000", "5000", ("ORDERS_WITHIN_LIMIT", None)),
+        ("5000", "5000.01", ("ORDERS_ABOVE_LIMIT", HIGH)),
+        ("4000", "4000 4000", ("ORDERS_ABOVE_LIMIT", HIGH)),
+        # A large one among them does not hide the others.
+        ("50000", "1", ("ORDERS_ABOVE_LIMIT", HIGH)),
+        ("1", "50000", ("ORDERS_ABOVE_LIMIT", HIGH)),
+        ("5000", "0", ("ORDERS_WITHIN_LIMIT", None)),
+    ],
+)
+def test_split_order(order: str, others: str, expected: Any) -> None:
+    limits = RiskThresholds(split_amount=D(10_000))
+    totals = [D(total) for total in others.split()]
+    finding = check_split_order(D(order), totals, limits)
+    assert outcome(finding) == expected
+    assert finding.numbers == {
+        "days": 7,
+        "limit": D(10_000),
+        "order_total": D(order),
+        "other_orders": len(totals),
+        "total": D(order) + sum(totals),
+    }
+
+
+def test_split_order_without_a_limit_is_only_known_for_a_single_order() -> None:
+    assert outcome(check_split_order(D(1), [])) == ("NO_OTHER_ORDERS", None)
+    finding = check_split_order(D(1), [D(1)])
+    assert outcome(finding) == ("ORDER_LIMIT_UNKNOWN", MEDIUM)
+    assert finding.status is RiskStatus.INSUFFICIENT_DATA
+
+
+@pytest.mark.parametrize(
+    ("budgets", "expected"),
+    [
+        ([], ("NO_BUDGET_CAP", None)),
+        ([("100", "60", "30", "10")], ("WITHIN_BUDGET", None)),
+        ([("100", "60", "30", "10.01")], ("BUDGET_EXCEEDED", HIGH)),
+        ([("100", "100.01", "0", "0")], ("BUDGET_EXCEEDED", HIGH)),
+        ([("100", "0", "100.01", "0")], ("BUDGET_EXCEEDED", HIGH)),
+        # Any of them is enough, wherever it is.
+        ([("100", "1", "0", "0"), ("5", "6", "0", "0")], ("BUDGET_EXCEEDED", HIGH)),
+        ([("5", "6", "0", "0"), ("100", "1", "0", "0")], ("BUDGET_EXCEEDED", HIGH)),
+    ],
+)
+def test_budget(budgets: list[tuple[str, str, str, str]], expected: Any) -> None:
+    finding = check_budget(
+        date(2026, 1, 1), [Budget(D(a), D(b), D(c), D(d)) for a, b, c, d in budgets]
+    )
+    assert outcome(finding) == expected
+
+
+def test_budget_numbers() -> None:
+    finding = check_budget(date(2026, 1, 1), [Budget(D(9), D(4), D(3), D(1), "Food")])
+    assert finding.numbers == {
+        "month": date(2026, 1, 1),
+        "budgets": [
+            {
+                "category": "Food",
+                "cap": D(9),
+                "order": D(4),
+                "committed": D(3),
+                "waiting": D(1),
+                "total": D(8),
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize("bad", [D(-1), D("NaN"), 1.5])
+def test_split_order_and_budget_refuse_a_bad_amount(bad: Any) -> None:
+    calls: list[Callable[[], Finding]] = [
+        lambda: check_split_order(bad, []),
+        lambda: check_split_order(D(1), [bad]),
+        lambda: check_budget(TODAY, [Budget(bad, D(1), D(0), D(0))]),
+        lambda: check_budget(TODAY, [Budget(D(1), D(1), bad, D(0))]),
+    ]
+    for call in calls:
+        with pytest.raises(ValueError, match="must"):
+            call()

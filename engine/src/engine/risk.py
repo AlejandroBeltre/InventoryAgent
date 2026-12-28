@@ -8,6 +8,9 @@ returns one `Finding`: a reason, which gives its status and severity, and the nu
                          one line: the stock after the order against the need in the forecast
     check_new_supplier   the order: whether anything was ever bought from the supplier
     check_duplicate      one line: whether the item was already ordered in the last days
+    check_split_order    the order: whether it and the other recent orders to its supplier pass a
+                         limit together
+    check_budget         the order: whether it takes the spending of the month over a cap
 
 Status (rule 3: loud failure)
 -----------------------------
@@ -22,7 +25,7 @@ later even if they have changed since.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, localcontext
@@ -32,9 +35,11 @@ from statistics import median
 from engine.policy import PRECISION, check_quantity
 
 # Stored with every finding. Change it with every change that can alter one; never reuse one.
-RULES_VERSION = "risk-1"
+RULES_VERSION = "risk-2"
 
 Number = Decimal | int | date | None
+# `check_budget` has a list: one entry for each cap that applies to the order.
+Numbers = Mapping[str, Number | Sequence[Mapping[str, Number | str]]]
 
 
 class RiskKind(StrEnum):
@@ -42,6 +47,8 @@ class RiskKind(StrEnum):
     QUANTITY = "QUANTITY"
     NEW_SUPPLIER = "NEW_SUPPLIER"
     DUPLICATE = "DUPLICATE"
+    SPLIT_ORDER = "SPLIT_ORDER"
+    BUDGET_CAP = "BUDGET_CAP"
 
 
 class RiskStatus(StrEnum):
@@ -71,6 +78,13 @@ class RiskReason(StrEnum):
     NO_DUPLICATE = "NO_DUPLICATE"
     SAME_ORDER_AGAIN = "SAME_ORDER_AGAIN"
     ITEM_ORDERED_RECENTLY = "ITEM_ORDERED_RECENTLY"
+    NO_OTHER_ORDERS = "NO_OTHER_ORDERS"
+    ORDERS_WITHIN_LIMIT = "ORDERS_WITHIN_LIMIT"
+    ORDERS_ABOVE_LIMIT = "ORDERS_ABOVE_LIMIT"
+    ORDER_LIMIT_UNKNOWN = "ORDER_LIMIT_UNKNOWN"
+    NO_BUDGET_CAP = "NO_BUDGET_CAP"
+    WITHIN_BUDGET = "WITHIN_BUDGET"
+    BUDGET_EXCEEDED = "BUDGET_EXCEEDED"
     CHECK_FAILED = "CHECK_FAILED"
 
 
@@ -79,9 +93,14 @@ _NOT_FLAGGED = {
     RiskReason.QUANTITY_IN_RANGE: RiskStatus.PASSED,
     RiskReason.SUPPLIER_KNOWN: RiskStatus.PASSED,
     RiskReason.NO_DUPLICATE: RiskStatus.PASSED,
+    RiskReason.NO_OTHER_ORDERS: RiskStatus.PASSED,
+    RiskReason.ORDERS_WITHIN_LIMIT: RiskStatus.PASSED,
+    RiskReason.NO_BUDGET_CAP: RiskStatus.PASSED,
+    RiskReason.WITHIN_BUDGET: RiskStatus.PASSED,
     RiskReason.PRICE_HISTORY_SHORT: RiskStatus.INSUFFICIENT_DATA,
     RiskReason.NO_FORECAST: RiskStatus.INSUFFICIENT_DATA,
     RiskReason.NO_PURCHASE_HISTORY: RiskStatus.INSUFFICIENT_DATA,
+    RiskReason.ORDER_LIMIT_UNKNOWN: RiskStatus.INSUFFICIENT_DATA,
     RiskReason.CHECK_FAILED: RiskStatus.FAILED,
 }
 STATUS_OF_REASON = {reason: _NOT_FLAGGED.get(reason, RiskStatus.FLAGGED) for reason in RiskReason}
@@ -89,7 +108,7 @@ STATUS_OF_REASON = {reason: _NOT_FLAGGED.get(reason, RiskStatus.FLAGGED) for rea
 
 @dataclass(frozen=True)
 class RiskThresholds:
-    """Defaults, until each client can set its own (S5-06)."""
+    """The limits of one client. The values here are the defaults."""
 
     price_history_days: int = 365
     price_min_purchases: int = 3  # fewer cannot show that a price is normal
@@ -102,9 +121,15 @@ class RiskThresholds:
     # Shorter than a weekly rhythm: the same order on the next Monday is not a duplicate.
     duplicate_days: int = 7
     duplicate_tolerance: Decimal = Decimal(10)  # percent between two quantities that count as equal
+    # Also shorter than a week, so regular weekly orders do not add up.
+    split_days: int = 7
+    # Orders to one supplier may reach this together, in the currency of the client. There is no
+    # default that fits every currency, so without one the check says that it does not know.
+    split_amount: Decimal | None = None
 
     def __post_init__(self) -> None:
-        if min(self.price_history_days, self.price_min_purchases, self.duplicate_days) < 1:
+        counts = (self.price_history_days, self.price_min_purchases)
+        if min(*counts, self.duplicate_days, self.split_days) < 1:
             raise ValueError("the days and the number of purchases must be at least 1")
         if not 0 <= self.price_above_medium <= self.price_above_high:
             raise ValueError("the price limits must not be negative, and medium not above high")
@@ -114,6 +139,8 @@ class RiskThresholds:
             raise ValueError("the quantity limits must be at least 1, and medium not above high")
         if not 0 <= self.duplicate_tolerance <= 100:
             raise ValueError("duplicate_tolerance must be from 0 to 100")
+        if self.split_amount is not None and self.split_amount <= 0:
+            raise ValueError("split_amount must be above zero")
 
 
 DEFAULT_THRESHOLDS = RiskThresholds()
@@ -126,7 +153,7 @@ class Finding:
     kind: RiskKind
     reason: RiskReason
     severity: RiskSeverity | None
-    numbers: Mapping[str, Number]
+    numbers: Numbers
 
     def __post_init__(self) -> None:
         if (self.severity is None) != (self.status is RiskStatus.PASSED):
@@ -145,6 +172,21 @@ class EarlierOrder:
     quantity: Decimal
     same_supplier: bool
     pending: bool = False  # approved and not ordered yet, so it counts whatever its age
+
+
+@dataclass(frozen=True)
+class Budget:
+    """One cap that applies to an order, and what counts towards it in the month."""
+
+    cap: Decimal
+    order: Decimal  # the part of this order that the cap covers
+    committed: Decimal  # bought or approved in the month
+    waiting: Decimal  # in other proposals that wait for a decision
+    category: str | None = None  # None: the cap of the client, for everything
+
+    @property
+    def total(self) -> Decimal:
+        return self.order + self.committed + self.waiting
 
 
 def failed(kind: RiskKind) -> Finding:
@@ -312,6 +354,73 @@ def check_duplicate(
     return Finding(
         RiskKind.DUPLICATE, RiskReason.ITEM_ORDERED_RECENTLY, RiskSeverity.MEDIUM, numbers
     )
+
+
+def check_split_order(
+    order_total: Decimal,
+    others: Collection[Decimal],
+    limits: RiskThresholds = DEFAULT_THRESHOLDS,
+) -> Finding:
+    """`others`: the total of each other order to the same supplier in the last `split_days`, and of
+    each that is still open.
+
+    HIGH if there is another order and all of them together are over `split_amount`, also when one
+    alone is over it. So one more order, or a larger one, never makes the outcome better.
+    """
+    _check_price("order_total", order_total)
+    for total in others:
+        _check_price("another total", total)
+    with localcontext(prec=PRECISION):
+        together = sum(others, order_total)
+    numbers: dict[str, Number] = {
+        "days": limits.split_days,
+        "limit": limits.split_amount,
+        "order_total": order_total,
+        "other_orders": len(others),
+        "total": together,
+    }
+    severity: RiskSeverity | None = None
+    if not others:
+        reason = RiskReason.NO_OTHER_ORDERS
+    elif limits.split_amount is None:
+        reason, severity = RiskReason.ORDER_LIMIT_UNKNOWN, RiskSeverity.MEDIUM
+    elif together > limits.split_amount:
+        reason, severity = RiskReason.ORDERS_ABOVE_LIMIT, RiskSeverity.HIGH
+    else:
+        reason = RiskReason.ORDERS_WITHIN_LIMIT
+    return Finding(RiskKind.SPLIT_ORDER, reason, severity, numbers)
+
+
+def check_budget(month: date, budgets: Sequence[Budget]) -> Finding:
+    """`month`: its first day. `budgets`: every cap that covers a part of the order.
+
+    HIGH if any cap is exceeded. The orders that wait for a decision count too: otherwise each of
+    several orders could pass alone although they exceed the cap together.
+    """
+    for budget in budgets:
+        _check_price("cap", budget.cap, above_zero=True)
+        for name in ("order", "committed", "waiting"):
+            _check_price(name, getattr(budget, name))
+    with localcontext(prec=PRECISION):
+        numbers: Numbers = {
+            "month": month,
+            "budgets": [
+                {
+                    "category": budget.category,
+                    "cap": budget.cap,
+                    "order": budget.order,
+                    "committed": budget.committed,
+                    "waiting": budget.waiting,
+                    "total": budget.total,
+                }
+                for budget in budgets
+            ],
+        }
+        exceeded = any(budget.total > budget.cap for budget in budgets)
+    if exceeded:
+        return Finding(RiskKind.BUDGET_CAP, RiskReason.BUDGET_EXCEEDED, RiskSeverity.HIGH, numbers)
+    reason = RiskReason.WITHIN_BUDGET if budgets else RiskReason.NO_BUDGET_CAP
+    return Finding(RiskKind.BUDGET_CAP, reason, None, numbers)
 
 
 def _check_price(name: str, value: Decimal, *, above_zero: bool = False) -> None:

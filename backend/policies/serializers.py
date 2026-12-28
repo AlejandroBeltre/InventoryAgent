@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Any
+from typing import Any, cast
 
 from catalog.models import Category
 from catalog.serializers import (
@@ -10,9 +10,14 @@ from catalog.serializers import (
     StrictIntegerField,
     TenantRelatedField,
 )
+from django.db import models
+from django.forms.models import model_to_dict
 from django.utils.translation import gettext_lazy as _
 from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
+from tenants.context import get_current_tenant
+
+from engine.risk import DEFAULT_THRESHOLDS
 
 from .models import (
     BUDGET_DECIMAL_PLACES,
@@ -23,13 +28,16 @@ from .models import (
     PROPOSAL_EXPIRY_MIN,
     REVIEW_PERIOD_MAX,
     REVIEW_PERIOD_MIN,
+    RISK_LIMIT_PAIRS,
+    RISK_LIMITS,
     SERVICE_LEVEL_DECIMAL_PLACES,
     SERVICE_LEVEL_MAX,
     SERVICE_LEVEL_MAX_DIGITS,
     SERVICE_LEVEL_MIN,
     PolicySettings,
+    RiskSettings,
 )
-from .services import Source
+from .services import Source, risk_thresholds
 
 SOURCES = [source.value for source in Source]
 
@@ -160,4 +168,66 @@ class PolicySettingsSerializer(StrictFieldsSerializer):
                     ]
                 }
             )
+        return attrs
+
+
+_RISK_HELP = {
+    "price_history_days": "Purchases of an item in so many days are its price history.",
+    "price_min_purchases": "With fewer purchases a price counts as not checked.",
+    "price_above_medium": "Percent above the typical price for a medium flag.",
+    "price_above_high": "Percent above the typical price for a high flag.",
+    "price_below_medium": "Percent below the typical price for a medium flag.",
+    "quantity_medium": "The stock after the order, as a multiple of the need, for a medium flag.",
+    "quantity_high": "The same for a high flag.",
+    "duplicate_days": "Orders of an item in fewer days than this are compared.",
+    "duplicate_tolerance": "Percent between two quantities that count as the same order.",
+    "split_days": "Orders to a supplier in fewer days than this are added up.",
+    "split_amount": "What they may reach together, in the currency of the organisation.",
+}
+
+
+class EffectiveRiskLimitsSerializer(serializers.ModelSerializer[Any]):
+    """The limits that apply. `split_amount` is null while the organisation has no currency."""
+
+    class Meta:
+        model = RiskSettings
+        fields = list(RISK_LIMITS)
+        read_only_fields = fields
+        extra_kwargs = {name: {"allow_null": name == "split_amount"} for name in RISK_LIMITS}
+
+
+class RiskSettingsSerializer(StrictFieldsSerializer):
+    """Null: the default. `effective` has the limits that apply."""
+
+    # The bounds come from the validators of the columns.
+    serializer_field_mapping = {
+        models.PositiveSmallIntegerField: StrictIntegerField,
+        models.DecimalField: StrictDecimalField,
+        models.BigAutoField: serializers.IntegerField,
+    }
+    effective = serializers.SerializerMethodField()
+
+    class Meta:
+        model = RiskSettings
+        fields = ["id", *RISK_LIMITS, "effective"]
+        read_only_fields = ["id"]
+        extra_kwargs = {name: {"help_text": text} for name, text in _RISK_HELP.items()}
+
+    @extend_schema_field(EffectiveRiskLimitsSerializer)
+    def get_effective(self, row: RiskSettings) -> Any:
+        limits = risk_thresholds(row, get_current_tenant().currency_code)
+        return EffectiveRiskLimitsSerializer(limits).data
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        """A medium limit above the high one is refused, also when one of them is a default."""
+        own = {**model_to_dict(cast(RiskSettings, self.instance), fields=RISK_LIMITS), **attrs}
+        applied = asdict(DEFAULT_THRESHOLDS) | {
+            name: value for name, value in own.items() if value is not None
+        }
+        for medium, high in RISK_LIMIT_PAIRS:
+            if applied[medium] > applied[high]:
+                message = _("The medium limit cannot be above the high limit.")
+                raise serializers.ValidationError(
+                    {name: message for name in (medium, high) if name in attrs}, "limits_order"
+                )
         return attrs

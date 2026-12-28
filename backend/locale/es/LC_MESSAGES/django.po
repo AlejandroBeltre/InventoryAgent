@@ -1051,3 +1051,33 @@ msgstr "Este control falló con un error. Compruébelo a mano."
 
 msgid "There was no sale and no stock record of this item for too long, so it gets no order plan. Import its latest sales or add a stock count, then run the forecast again."
 msgstr "Hace demasiado tiempo que no hay ventas ni registros de existencias de este artículo, así que no tiene plan de pedido. Importe sus últimas ventas o agregue un conteo de existencias y ejecute de nuevo el cálculo de pronósticos."
+
+msgid "This supplier has no other order in the last %(days)s days and none that is still open."
+msgstr "Este proveedor no tiene otro pedido en los últimos %(days)s días ni ninguno abierto."
+
+msgid "Other recent or open orders to this supplier: %(other_orders)s. Together with this one they come to %(total)s, within the limit of %(limit)s for %(days)s days."
+msgstr "Otros pedidos recientes o abiertos a este proveedor: %(other_orders)s. Junto con este suman %(total)s, dentro del límite de %(limit)s para %(days)s días."
+
+msgid "Possible split order: other recent or open orders to this supplier: %(other_orders)s. Together with this one of %(order_total)s they come to %(total)s, above the limit of %(limit)s for %(days)s days."
+msgstr "Posible pedido dividido: otros pedidos recientes o abiertos a este proveedor: %(other_orders)s. Junto con este de %(order_total)s suman %(total)s, por encima del límite de %(limit)s para %(days)s días."
+
+msgid "It could not be checked whether this order was split: there is no limit for the orders to one supplier. Together they come to %(total)s. Set the limit or the currency of the organisation."
+msgstr "No se pudo revisar si este pedido fue dividido: no hay un límite para los pedidos a un mismo proveedor. Juntos suman %(total)s. Define el límite o la moneda de la organización."
+
+msgid "No budget cap is set for this order."
+msgstr "No hay un tope de presupuesto definido para este pedido."
+
+msgid "This order is within the monthly budget (%(budgets)s). The amounts include the other orders that wait for a decision."
+msgstr "Este pedido está dentro del presupuesto mensual (%(budgets)s). Los montos incluyen los demás pedidos que esperan una decisión."
+
+msgid "This order exceeds the monthly budget (%(budgets)s). The amounts include the other orders that wait for a decision."
+msgstr "Este pedido supera el presupuesto mensual (%(budgets)s). Los montos incluyen los demás pedidos que esperan una decisión."
+
+msgid "whole organisation: %(total)s of %(cap)s"
+msgstr "toda la organización: %(total)s de %(cap)s"
+
+msgid "category %(category)s: %(total)s of %(cap)s"
+msgstr "categoría %(category)s: %(total)s de %(cap)s"
+
+msgid "The medium limit cannot be above the high limit."
+msgstr "El límite medio no puede ser mayor que el límite alto."

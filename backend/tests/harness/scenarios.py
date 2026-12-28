@@ -544,8 +544,20 @@ def assert_list_independent_of_victim(
             f"expects {expected_before}; fix `visible_count` or the endpoint so the positive "
             "control means something"
         )
-    seed(endpoint, victim)  # the only change between the two rounds: one more victim row
-    if victim_client is not None:
+    # The only change between the two rounds: one more victim row, or another value in its only one.
+    if endpoint.change_only_row is not None:
+        assert own_count(endpoint, victim) == 1, f"{endpoint.url_name}: not one row per tenant"
+        own_before = _body(send(victim_client, "GET", list_url)) if victim_client else None
+        with tenant_context(victim):
+            endpoint.change_only_row(endpoint.model.objects.get())
+        if victim_client is not None:
+            own_after = _body(send(victim_client, "GET", list_url))
+            assert own_after != own_before, (
+                f"{who}: the victim's own list does not show what `change_only_row` changed"
+            )
+    else:
+        seed(endpoint, victim)
+    if victim_client is not None and endpoint.change_only_row is None:
         shown_after = _own_list_count(endpoint, victim_client, list_url, size_after, who)
         assert shown_after == shown_before + 1 == own_count(endpoint, victim), (
             f"{who}: the seeded row is not visible in the victim's own list (it showed "

@@ -24,7 +24,7 @@ from forecasts.models import Forecast, ForecastRun
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
 from imports import views as import_views
 from imports.models import ImportFile, ImportJob, ImportRowError
-from policies.models import PolicySettings
+from policies.models import PolicySettings, RiskSettings
 from proposals.models import ItemPlan, Proposal, ProposalLine, ProposalRun, RiskCheck
 from proposals.serializers import PlanInputsSerializer, PlanNumbersSerializer
 from tenants.context import tenant_context
@@ -991,6 +991,20 @@ def _policy_body(category_id: int | None) -> dict[str, Any]:
     }
 
 
+def _seed_risk_settings(tenant: Tenant) -> RiskSettings:
+    """The one row of the tenant. Its amount tells it apart, so no payload changes that."""
+    row: RiskSettings = RiskSettings.objects.get()
+    if row.split_amount is None:
+        row.split_amount = Decimal(f"{uuid.uuid4().int % 10**11 + 10**11}.25")
+        row.save()
+    return row
+
+
+def _change_risk_settings(row: RiskSettings) -> None:
+    row.split_days = (row.split_days or 0) % 90 + 1
+    row.save()
+
+
 def _policy_payload_own_new(own_row: PolicySettings) -> dict[str, Any]:
     with tenant_context(own_row.tenant):
         return _policy_body(_seed_category(own_row.tenant).pk)
@@ -1033,6 +1047,23 @@ for _kind in _KINDS:
             foreign_fk_payload=lambda o: _policy_body(o.category_id),
             missing_fk_payload=lambda _: _policy_body(10**9),
             also_snapshot=(Category,),
+            writer_roles=frozenset({Role.ADMIN}),
+            **_options,
+        )
+    )
+    # S5-06: one row for each tenant, made with it, so there is nothing to create.
+    REGISTRY.register(
+        Endpoint(
+            url_name=f"policies:risksettings-{_kind}",
+            kind=_kind,
+            model=RiskSettings,
+            seed=_seed_risk_settings,
+            marker=lambda o: str(o.split_amount),
+            payload=lambda _: {"split_days": 1 + uuid.uuid4().int % 90},
+            writable=not _is_list,
+            read_only_reason="Every tenant has its row from the start." if _is_list else "",
+            change_only_row=_change_risk_settings if _is_list else None,
+            no_foreign_keys_reason="The body has only numbers.",
             writer_roles=frozenset({Role.ADMIN}),
             **_options,
         )
@@ -1117,7 +1148,7 @@ def _seed_risk_check(tenant: Tenant) -> RiskCheck:
         status="INSUFFICIENT_DATA",
         severity="MEDIUM",
         reason="NO_FORECAST",
-        rules_version="risk-1",
+        rules_version="risk-2",
         numbers={"quantity": "4.000"},
     )
     return check

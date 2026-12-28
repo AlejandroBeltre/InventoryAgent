@@ -10,9 +10,18 @@ in `engine.risk`; this module only decides what they see:
              forecast; a forecast plan without its reorder point is an error.
 * supplier   every recorded purchase from it. A purchase order made here does not count until its
              purchase is recorded.
-* duplicate  recorded purchases by the day they were ordered, and proposals with an approval by the
-             day they got it. One that is approved and not ordered yet counts whatever its age. The
-             unapproved ones do not count: `services.generate` cancelled them just before.
+* duplicate  recorded purchases by the day they were ordered, and proposals by the day they were
+             marked as ordered. One that is approved and not ordered yet counts whatever its age.
+             The unapproved ones do not count: `services.generate` cancelled them just before.
+* split      what was ordered from the supplier in the last `split_days`, and every order to it that
+             is still open or waits for a decision (spending.py). Purchases have no order number, so
+             those of one day count as one order.
+* budget     what was ordered in the month of the check, in UTC, and every order that is open or
+             waits for a decision, against each cap that covers a line: the tenant's covers
+             everything, and a category's the items that are in it now.
+
+The limits are those of the tenant (policies.services.load_risk_thresholds) at the moment of the
+check. A stored check keeps the ones it used.
 
 An error in one check fails that check only. It is stored as FAILED with a high severity, logged
 and alerted.
@@ -25,7 +34,7 @@ from __future__ import annotations
 
 import logging
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from decimal import Decimal
@@ -34,6 +43,7 @@ from typing import Any
 from alerts.models import Code
 from alerts.services import raise_alert
 from audit.services import record_event
+from catalog.models import Category
 from django.db.models import (
     BooleanField,
     Count,
@@ -48,18 +58,22 @@ from django.db.models.lookups import Exact
 from django.utils import timezone
 from forecasts.batches import log_failure
 from history.models import Purchase
+from policies.services import load_policies, load_risk_thresholds
 
 from engine.risk import (
-    DEFAULT_THRESHOLDS,
     RULES_VERSION,
+    Budget,
     EarlierOrder,
     Finding,
     RiskKind,
     RiskSeverity,
     RiskStatus,
+    RiskThresholds,
+    check_budget,
     check_duplicate,
     check_new_supplier,
     check_quantity_against_forecast,
+    check_split_order,
     check_unit_price,
     failed,
 )
@@ -75,11 +89,26 @@ from .models import (
     Source,
     State,
 )
+from .spending import Spending, read_spending
 
 logger = logging.getLogger(__name__)
 
 BATCH = 500  # lines per query, rows per insert and per audit event
-_LIMITS = DEFAULT_THRESHOLDS
+
+
+@dataclass
+class _Facts:
+    """What the checks of every proposal of one call share."""
+
+    as_of: date
+    suppliers: dict[int, tuple[int, date]]  # purchases from each and the first of them
+    any_purchases: bool
+    spending: Mapping[int, Sequence[Spending]]  # by supplier
+    # The spending of the month, by category. None is everything.
+    committed: Mapping[int | None, Decimal]
+    waiting: Mapping[int | None, Decimal]  # that of the checked proposals too
+    caps: Mapping[int | None, Decimal]
+    category_names: Mapping[int, str]
 
 
 @dataclass
@@ -131,12 +160,12 @@ def check_edited_proposal(proposal: Proposal, user: Any) -> None:
 
 
 def _run_checks(proposals: Sequence[Proposal], run_id: int, as_of: date, user: Any) -> None:
-    suppliers = _supplier_purchases({p.supplier_id for p in proposals}, as_of)
-    any_purchases = bool(suppliers) or Purchase.objects.filter(ordered_date__lte=as_of).exists()
+    limits = {code: load_risk_thresholds(code) for code in {p.currency_code for p in proposals}}
+    facts = _read_facts(proposals, as_of, max((x.split_days for x in limits.values()), default=1))
     outcomes: Counter[str] = Counter()
     for proposal in proposals:
-        checks = [_supplier_check(proposal, suppliers, any_purchases)]
-        checks += _line_checks(proposal, as_of)
+        checks = _order_checks(proposal, facts, limits[proposal.currency_code])
+        checks += _line_checks(proposal, as_of, limits[proposal.currency_code])
         _save(proposal, checks, user)
         outcomes.update(check.status for check in checks)
     if outcomes[RiskStatus.FAILED]:
@@ -148,19 +177,90 @@ def _run_checks(proposals: Sequence[Proposal], run_id: int, as_of: date, user: A
         )
 
 
-def _supplier_check(
-    proposal: Proposal, suppliers: dict[int, tuple[int, date]], any_purchases: bool
-) -> RiskCheck:
-    count, first = suppliers.get(proposal.supplier_id, (0, None))
-    return _check(
-        proposal,
-        None,
-        RiskKind.NEW_SUPPLIER,
-        lambda: check_new_supplier(count, first, any_purchases),
+def _read_facts(proposals: Sequence[Proposal], as_of: date, split_days: int) -> _Facts:
+    suppliers = _supplier_purchases({p.supplier_id for p in proposals}, as_of)
+    caps = load_policies().budget_caps()
+    month = as_of.replace(day=1)
+    spending = read_spending(min(month, _first_day(as_of, split_days)))
+    by_supplier: defaultdict[int, list[Spending]] = defaultdict(list)
+    for row in spending:
+        by_supplier[row.supplier_id].append(row)
+    in_month = [row for row in spending if row.since(month)]
+    return _Facts(
+        as_of=as_of,
+        suppliers=suppliers,
+        any_purchases=bool(suppliers) or Purchase.objects.filter(ordered_date__lte=as_of).exists(),
+        spending=by_supplier,
+        committed=_by_category(row for row in in_month if not row.waiting),
+        waiting=_by_category(row for row in in_month if row.waiting),
+        caps=caps,
+        category_names=dict(Category.objects.filter(pk__in=caps).values_list("pk", "name")),
     )
 
 
-def _line_checks(proposal: Proposal, as_of: date) -> Iterator[RiskCheck]:
+def _by_category(rows: Iterable[Spending]) -> defaultdict[int | None, Decimal]:
+    totals: defaultdict[int | None, Decimal] = defaultdict(Decimal)
+    for row in rows:
+        # An item without a category counts once, in the total of everything.
+        for category_id in {None, row.category_id}:
+            totals[category_id] += row.amount
+    return totals
+
+
+def _first_day(as_of: date, days: int) -> date:
+    """The first of the last `days` days. An order that is `days` old is not in them."""
+    return as_of - timedelta(days=days - 1)
+
+
+def _own_spending(proposal: Proposal, facts: _Facts) -> list[Spending]:
+    """Of the proposal itself. Without any the order checks would pass, so that is an error."""
+    own = [row for row in facts.spending[proposal.supplier_id] if row.proposal_id == proposal.pk]
+    if not own or not all(row.waiting for row in own):
+        raise ValueError(f"proposal {proposal.pk} does not wait for a decision")
+    return own
+
+
+def _order_checks(proposal: Proposal, facts: _Facts, limits: RiskThresholds) -> list[RiskCheck]:
+    def new_supplier() -> Finding:
+        count, first = facts.suppliers.get(proposal.supplier_id, (0, None))
+        return check_new_supplier(count, first, facts.any_purchases)
+
+    def split_order() -> Finding:
+        first_day = _first_day(facts.as_of, limits.split_days)
+        own = sum((row.amount for row in _own_spending(proposal, facts)), Decimal(0))
+        others: defaultdict[tuple[int | None, date | None], Decimal] = defaultdict(Decimal)
+        for row in facts.spending[proposal.supplier_id]:
+            if row.proposal_id != proposal.pk and row.since(first_day):
+                others[row.proposal_id, row.day] += row.amount
+        return check_split_order(own, list(others.values()), limits)
+
+    def budget() -> Finding:
+        return check_budget(facts.as_of.replace(day=1), _budgets(proposal, facts))
+
+    return [
+        _check(proposal, None, RiskKind.NEW_SUPPLIER, new_supplier),
+        _check(proposal, None, RiskKind.SPLIT_ORDER, split_order),
+        _check(proposal, None, RiskKind.BUDGET_CAP, budget),
+    ]
+
+
+def _budgets(proposal: Proposal, facts: _Facts) -> list[Budget]:
+    """The caps that cover a line of the proposal, the tenant's first."""
+    order = _by_category(_own_spending(proposal, facts))
+    return [
+        Budget(
+            cap=facts.caps[category_id],
+            order=order[category_id],
+            committed=facts.committed.get(category_id, Decimal(0)),
+            waiting=facts.waiting[category_id] - order[category_id],
+            category=None if category_id is None else facts.category_names[category_id],
+        )
+        for category_id in sorted(facts.caps, key=lambda pk: pk or 0)
+        if category_id in order
+    ]
+
+
+def _line_checks(proposal: Proposal, as_of: date, limits: RiskThresholds) -> Iterator[RiskCheck]:
     lines = list(
         ProposalLine.objects.filter(proposal=proposal, removed_at__isnull=True)
         .select_related("plan")
@@ -168,13 +268,17 @@ def _line_checks(proposal: Proposal, as_of: date) -> Iterator[RiskCheck]:
     )
     for start in range(0, len(lines), BATCH):
         batch = lines[start : start + BATCH]
-        facts = _item_facts(proposal, [line.item_id for line in batch], as_of)
+        facts = _item_facts(proposal, [line.item_id for line in batch], as_of, limits)
         for line in batch:
-            yield from _checks_of_line(proposal, line, facts[line.item_id], as_of)
+            yield from _checks_of_line(proposal, line, facts[line.item_id], as_of, limits)
 
 
 def _checks_of_line(
-    proposal: Proposal, line: ProposalLine, facts: _ItemFacts, as_of: date
+    proposal: Proposal,
+    line: ProposalLine,
+    facts: _ItemFacts,
+    as_of: date,
+    limits: RiskThresholds,
 ) -> Iterator[RiskCheck]:
     def quantity() -> Finding:
         numbers = line.plan.numbers
@@ -183,7 +287,7 @@ def _checks_of_line(
             line.quantity,
             Decimal(numbers["position"]),
             None if needed is None else Decimal(needed),
-            _LIMITS,
+            limits,
         )
 
     def duplicate() -> Finding:
@@ -191,13 +295,13 @@ def _checks_of_line(
             EarlierOrder(day, amount, supplier == proposal.supplier_id, pending)
             for supplier, day, amount, pending in facts.orders
         ]
-        return check_duplicate(line.quantity, earlier, as_of, _LIMITS)
+        return check_duplicate(line.quantity, earlier, as_of, limits)
 
     yield _check(
         proposal,
         line,
         RiskKind.UNIT_PRICE,
-        lambda: check_unit_price(line.unit_cost, facts.costs, _LIMITS),
+        lambda: check_unit_price(line.unit_cost, facts.costs, limits),
     )
     yield _check(proposal, line, RiskKind.QUANTITY, quantity)
     yield _check(proposal, line, RiskKind.DUPLICATE, duplicate)
@@ -225,9 +329,11 @@ def _check(
     )
 
 
-def _json(value: Decimal | int | date | None) -> str | int | None:
+def _json(value: Any) -> Any:
     if isinstance(value, date):
         return value.isoformat()
+    if isinstance(value, list):
+        return [{name: _json(inner) for name, inner in entry.items()} for entry in value]
     return str(value) if isinstance(value, Decimal) else value
 
 
@@ -242,12 +348,12 @@ def _supplier_purchases(supplier_ids: set[int], as_of: date) -> dict[int, tuple[
 
 
 def _item_facts(
-    proposal: Proposal, item_ids: Sequence[int], as_of: date
+    proposal: Proposal, item_ids: Sequence[int], as_of: date, limits: RiskThresholds
 ) -> defaultdict[int, _ItemFacts]:
     facts: defaultdict[int, _ItemFacts] = defaultdict(_ItemFacts)
     costs = Purchase.objects.filter(
         item_id__in=item_ids,
-        ordered_date__gt=as_of - timedelta(days=_LIMITS.price_history_days),
+        ordered_date__gt=as_of - timedelta(days=limits.price_history_days),
         ordered_date__lte=as_of,
         unit_cost__gt=0,
     )
@@ -255,7 +361,7 @@ def _item_facts(
         facts[item_id].costs.append(cost)
 
     # No upper limit on the date: a purchase with a wrong date in the future hides nothing.
-    after = as_of - timedelta(days=_LIMITS.duplicate_days)
+    after = as_of - timedelta(days=limits.duplicate_days)
     recent = Purchase.objects.filter(item_id__in=item_ids, ordered_date__gt=after)
     for item_id, supplier_id, day, quantity in recent.order_by().values_list(
         "item_id", "supplier_id", "ordered_date", "quantity"
@@ -265,7 +371,7 @@ def _item_facts(
         ProposalLine.objects.filter(
             item_id__in=item_ids, proposal__state__in=WITH_APPROVAL, removed_at__isnull=True
         )
-        .filter(Q(proposal__state=State.APPROVED) | Q(proposal__approved_at__date__gt=after))
+        .filter(Q(proposal__state=State.APPROVED) | Q(proposal__state_changed_at__date__gt=after))
         .exclude(proposal=proposal)
         .select_related("proposal")
     )
@@ -274,7 +380,7 @@ def _item_facts(
         facts[line.item_id].orders.append(
             (
                 other.supplier_id,
-                other.approved_at.date(),
+                other.state_changed_at.date(),  # to approved or to ordered
                 line.quantity,
                 other.state == State.APPROVED,
             )

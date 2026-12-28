@@ -98,6 +98,10 @@ class Endpoint:
                (the positive controls use it).
     writer_roles  the roles that may write on a writable route (default: admin and buyer). The
                harness runs the foreign-key checks for them and requires 403 for every other role.
+    change_only_row  for a list route of a model with exactly one row per tenant, made with the
+               tenant, so that `seed` cannot add another. Changes a value of the given row that the
+               list shows. The differential check then uses this change instead of a new row, and
+               requires that the victim's own list shows it.
     """
 
     url_name: str
@@ -115,6 +119,7 @@ class Endpoint:
     visible_count: Callable[[Tenant], int] | None = None
     also_snapshot: tuple[type[TenantOwnedModel], ...] = ()
     own_payload: Callable[[Any], dict[str, Any]] | None = None
+    change_only_row: Callable[[Any], None] | None = None
     foreign_fk_payload: Callable[[Any], dict[str, Any]] | None = None
     missing_fk_payload: Callable[[Any], dict[str, Any]] | None = None
     deletable: bool = True
