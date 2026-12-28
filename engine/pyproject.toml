@@ -12,6 +12,10 @@ dependencies = [
   # Apache-2.0; forecasting models (S3-03). One minor version, because a new one can change the
   # forecasts, and forecasts must be reproducible. It brings tqdm (MPL-2.0 and MIT), unmodified.
   "statsforecast>=2.1.1,<2.2",
+  # MIT; public holidays per country, offline (S4-02). It needs python-dateutil (Apache-2.0 or
+  # BSD-3-Clause). No upper bound within 0.x: a new release corrects dates, and a stored forecast
+  # keeps the values it was made with.
+  "holidays>=0.111,<1",
 ]
 
 [project.optional-dependencies]

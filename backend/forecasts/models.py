@@ -74,6 +74,9 @@ class ForecastRun(TenantOwnedModel):
     error_code = models.CharField(max_length=40, choices=RunError.choices, blank=True)
     data_cutoff = models.DateField()
     review_period_days = models.PositiveSmallIntegerField()
+    # Whose public holidays the models could use: the country of the tenant when the run was
+    # requested. "" when it had none, and then no forecast of the run uses holidays.
+    holiday_country = models.CharField(max_length=2, blank=True)
 
     total_items = models.PositiveIntegerField(null=True)  # null until a worker starts
     forecast_items = models.PositiveIntegerField(default=0)
@@ -158,6 +161,9 @@ class Forecast(SoftDeletableModel):
     )
     model_error = models.DecimalField(max_digits=24, decimal_places=6, null=True)
     baseline_error = models.DecimalField(max_digits=24, decimal_places=6, null=True)
+    # The names of the covariates that the model used, because it did better with them in the
+    # backtest. Their values are in `inputs`.
+    covariates = models.JSONField(default=list)
 
     class Meta(SoftDeletableModel.Meta):
         constraints = [
@@ -233,6 +239,11 @@ class Forecast(SoftDeletableModel):
             models.CheckConstraint(
                 condition=Q(model_choice="") | ~Q(model_name=""),
                 name="forecast_choice_has_a_model",
+            ),
+            models.CheckConstraint(
+                condition=Q(covariates=[])
+                | Q(model_choice__in=["", ChoiceReason.BEST_BACKTEST.value]),
+                name="forecast_covariates_won_a_backtest",
             ),
         ]
         indexes = [

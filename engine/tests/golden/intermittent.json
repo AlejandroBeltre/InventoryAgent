@@ -3,7 +3,7 @@
     "coreforecast": "0.0.20",
     "inventory-engine": "0.1.0",
     "numpy": "2.5.5",
-    "python": "3.12.3",
+    "python": "3.13.18",
     "scipy": "1.18.1",
     "statsforecast": "2.1.1",
     "statsmodels": "0.15.0"
@@ -214,6 +214,16 @@
         "2026-03-16": [0.0, 1.134, 6.157]
       }
     },
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [0.0, 2.038, 5.493],
+        "2026-03-02": [0.0, 2.038, 5.494],
+        "2026-03-09": [0.0, 2.038, 5.495],
+        "2026-03-16": [0.0, 2.038, 5.495]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},
@@ -336,6 +346,20 @@
         "relative_pinball": 0.844898,
         "missed": {}
       },
+      "arima_011": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 40,
+          "pinball_low": 0.21,
+          "pinball_median": 1.029575,
+          "pinball_high": 0.413118,
+          "pinball": 0.550898,
+          "mase": 0.830129,
+          "scaled_pinball": 0.22209
+        },
+        "relative_pinball": 0.763701,
+        "missed": {}
+      },
       "auto_arima": {
         "status": "OK",
         "accuracy": {
@@ -449,6 +473,16 @@
         "2024-08-19": [0.535, 1.723, 4.75]
       }
     },
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2024-07-29": [0.0, 1.567, 4.616],
+        "2024-08-05": [0.0, 1.567, 4.616],
+        "2024-08-12": [0.0, 1.567, 4.616],
+        "2024-08-19": [0.0, 1.567, 4.616]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},
@@ -534,6 +568,16 @@
     }
   },
   "forecasts_with_covariate": {
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [0.0, 2.188, 5.652],
+        "2026-03-02": [0.0, 2.188, 5.654],
+        "2026-03-09": [0.0, 2.188, 5.655],
+        "2026-03-16": [0.0, 2.188, 5.656]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},

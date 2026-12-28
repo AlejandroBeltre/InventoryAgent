@@ -29,6 +29,10 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
     forecast_items = serializers.IntegerField(help_text="Items that got a forecast so far.")
     insufficient_items = serializers.IntegerField(help_text="Items without enough data so far.")
     failed_items = serializers.IntegerField(help_text="Items that failed so far.")
+    holiday_country = serializers.CharField(
+        help_text="The country whose public holidays the models could use. Empty when the "
+        "organisation had none: then no forecast uses holidays."
+    )
 
     class Meta:
         model = ForecastRun
@@ -38,6 +42,7 @@ class ForecastRunSerializer(serializers.ModelSerializer[ForecastRun]):
             "error",
             "data_cutoff",
             "review_period_days",
+            "holiday_country",
             "total_items",
             "forecast_items",
             "insufficient_items",
@@ -116,6 +121,11 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
         allow_null=True,
         help_text="The same for the naive baseline, on the same past weeks.",
     )
+    covariates = serializers.ListField(
+        child=serializers.CharField(),
+        help_text="The outside signals that the model used, such as `holidays`: only those that "
+        "made it better in the backtest.",
+    )
     periods = ForecastPeriodSerializer(many=True)
 
     class Meta:
@@ -142,6 +152,7 @@ class ForecastSerializer(serializers.ModelSerializer[Forecast]):
             "low_confidence",
             "model_error",
             "baseline_error",
+            "covariates",
             "horizon_weeks",
             "low_level",
             "high_level",

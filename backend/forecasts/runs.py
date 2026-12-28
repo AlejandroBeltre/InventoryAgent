@@ -79,13 +79,14 @@ def create_run(user: Any) -> ForecastRun:
     sweep()  # a run that lost its worker must not block a new one
     with transaction.atomic():
         # Requests of one tenant take turns, so that two cannot both find no run (accounts/locking).
-        Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
+        tenant = Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
         if ForecastRun.objects.filter(status__in=WORKING).exists():
             raise RunInProgress
         now = timezone.now()
         run: ForecastRun = ForecastRun.objects.create(
             data_cutoff=now.date() - timedelta(days=1),
             review_period_days=settings.FORECAST_REVIEW_PERIOD_DAYS,
+            holiday_country=tenant.country_code or "",
             created_by=user,
             created_at=now,
             heartbeat_at=now,
@@ -137,7 +138,10 @@ def _forecast_all(run: ForecastRun) -> None:
     if not _move(run, (RunStatus.RUNNING,), RunStatus.RUNNING, total_items=items.count()):
         raise RunGone
     forecaster = BatchForecaster(
-        cutoff=run.data_cutoff, review_period_days=run.review_period_days, label=_label(run)
+        cutoff=run.data_cutoff,
+        review_period_days=run.review_period_days,
+        holiday_country=run.holiday_country,
+        label=_label(run),
     )
     counts = dict.fromkeys(ForecastStatus, 0)
     last = 0

@@ -3,7 +3,7 @@
     "coreforecast": "0.0.20",
     "inventory-engine": "0.1.0",
     "numpy": "2.5.5",
-    "python": "3.12.3",
+    "python": "3.13.18",
     "scipy": "1.18.1",
     "statsforecast": "2.1.1",
     "statsmodels": "0.15.0"
@@ -213,6 +213,15 @@
         "2026-03-09": [58.207, 77.358, 103.622]
       }
     },
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [62.044, 76.588, 91.133],
+        "2026-03-02": [58.992, 76.588, 94.185],
+        "2026-03-09": [56.395, 76.588, 96.782]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},
@@ -325,6 +334,20 @@
           "scaled_pinball": 0.49536
         },
         "relative_pinball": 1.094161,
+        "missed": {}
+      },
+      "arima_011": {
+        "status": "OK",
+        "accuracy": {
+          "weeks": 36,
+          "pinball_low": 3.017219,
+          "pinball_median": 6.504917,
+          "pinball_high": 2.129475,
+          "pinball": 3.88387,
+          "mase": 1.424023,
+          "scaled_pinball": 0.425118
+        },
+        "relative_pinball": 0.939011,
         "missed": {}
       },
       "auto_arima": {
@@ -442,6 +465,15 @@
         "2024-08-12": [0.0, 7.235, 16.58]
       }
     },
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2024-07-29": [2.929, 16.237, 29.545],
+        "2024-08-05": [0.0, 16.237, 32.724],
+        "2024-08-12": [0.0, 16.237, 35.382]
+      }
+    },
     "auto_arima": {
       "status": "OK",
       "parameters": {},
@@ -519,5 +551,15 @@
       }
     }
   },
-  "forecasts_with_covariate": {}
+  "forecasts_with_covariate": {
+    "arima_011": {
+      "status": "OK",
+      "parameters": {},
+      "weeks": {
+        "2026-02-23": [61.972, 76.587, 91.203],
+        "2026-03-02": [58.898, 76.587, 94.276],
+        "2026-03-09": [56.284, 76.587, 96.89]
+      }
+    }
+  }
 }

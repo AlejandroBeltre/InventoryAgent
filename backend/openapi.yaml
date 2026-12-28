@@ -3887,6 +3887,12 @@ components:
           pattern: ^-?\d{0,18}(?:\.\d{0,6})?$
           nullable: true
           description: The same for the naive baseline, on the same past weeks.
+        covariates:
+          type: array
+          items:
+            type: string
+          description: 'The outside signals that the model used, such as `holidays`:
+            only those that made it better in the backtest.'
         horizon_weeks:
           type: integer
           readOnly: true
@@ -3907,6 +3913,7 @@ components:
             $ref: '#/components/schemas/ForecastPeriod'
       required:
       - baseline_error
+      - covariates
       - created_at
       - data_cutoff
       - demoted_from
@@ -3970,6 +3977,10 @@ components:
         review_period_days:
           type: integer
           readOnly: true
+        holiday_country:
+          type: string
+          description: 'The country whose public holidays the models could use. Empty
+            when the organisation had none: then no forecast uses holidays.'
         total_items:
           type: integer
           nullable: true
@@ -4004,6 +4015,7 @@ components:
       - failed_items
       - finished_at
       - forecast_items
+      - holiday_country
       - id
       - insufficient_items
       - review_period_days
