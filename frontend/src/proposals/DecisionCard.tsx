@@ -62,6 +62,15 @@ export function DecisionCard({ proposal, state, loading, onDecide }: DecisionCar
           {formatDay(proposal.created_at, language)}
           <span className="sub">{proposal.created_by.email}</span>
         </dd>
+        {proposal.last_edit === null ? null : (
+          <>
+            <dt>{t("proposal.edited_on")}</dt>
+            <dd>
+              {formatDateTime(proposal.last_edit.edited_at, language)}
+              <span className="sub">{proposal.last_edit.edited_by.email}</span>
+            </dd>
+          </>
+        )}
         {state === "proposed" ? (
           <>
             <dt>{t("proposal.expires")}</dt>
@@ -121,7 +130,7 @@ function Limits({ proposal }: { proposal: ProposalDetail }): React.JSX.Element |
     case "editor":
       return note("info", t("proposal.why.editor"));
     case "role":
-      return note("info", t("proposal.why.role", { role: role === null ? "" : t(`role.${role}`) }));
+      return note("info", t(proposal.edit_refusal === null ? "proposal.why.role_edit" : "proposal.why.role", { role: role === null ? "" : t(`role.${role}`) }));
     case "high_risk":
       return note("warning", t("proposal.why.elevated"));
     case "proposal_inactive":

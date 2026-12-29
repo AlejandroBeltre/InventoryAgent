@@ -1,25 +1,31 @@
 import type React from "react";
-import { useCallback, useEffect, useRef } from "react";
+import { forwardRef, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useParams } from "react-router";
+import { Link, useLocation, useNavigate, useParams } from "react-router";
 
+import { useOnline } from "../api/connectivity";
 import { readProposal, type ProposalContents } from "../api/proposals";
 import type { ProposalDetail } from "../api/types";
 import { Banner, ErrorBanner } from "../components/Banner";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { Icon } from "../components/Icon";
 import { usePageTitle } from "../components/usePageTitle";
 import { parseRecordId } from "../data/RecordScreen";
 import { useLoad } from "../data/useLoad";
+import type { ErrorText } from "../i18n/errorText";
 import { formatDay } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
 import { ErrorState, LoadingState, NotFoundState } from "../shell/States";
 import { DecideDialog } from "./DecideDialog";
 import { DecisionCard } from "./DecisionCard";
+import { EditOrder } from "./EditOrder";
 import { SeverityBadge, StatePill, type ProposalState } from "./parts";
 import { ProposalLines } from "./ProposalLines";
+import { RemovedLines } from "./RemovedLines";
 import { summarise } from "./risk";
 import { RiskChecks } from "./RiskChecks";
 import { OUTDATED_CODES, useDecision } from "./useDecision";
+import { EDIT_BUTTON, EDIT_FAILURE, useEdit } from "./useEdit";
 
 export function ProposalPage(): React.JSX.Element {
   const id = parseRecordId(useParams()["id"]);
@@ -60,8 +66,16 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
   const risk = summarise(contents);
   const state = shownState(proposal);
   const decision = useDecision(proposal, reload);
-  const { error, version } = decision.failure;
+  const edit = useEdit(contents, reload);
+  const { draft } = edit;
+  const online = useOnline();
+  const navigate = useNavigate();
+  const back = `/proposals${list}`;
+  /** What to do with unsaved changes once the member lets them go. */
+  const [asking, setAsking] = useState<"leave" | "discard" | null>(null);
+  const { version } = decision.failure;
   const banner = useRef<HTMLDivElement>(null);
+  const off = !online || loading; // a newer version may be on its way
 
   useEffect(() => {
     if (version > 0) {
@@ -72,7 +86,16 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
   return (
     <>
       <p className="crumb">
-        <Link className="btn btn-quiet" to={`/proposals${list}`}>
+        <Link
+          className="btn btn-quiet"
+          to={back}
+          onClick={(event) => {
+            if (edit.dirty) {
+              event.preventDefault();
+              setAsking("leave");
+            }
+          }}
+        >
           <Icon name="arrow_back" />
           {t("nav.proposals")}
         </Link>
@@ -87,29 +110,109 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
           {proposal.risk_severity === "HIGH" ? <SeverityBadge severity="high" /> : null}
         </span>
       </p>
-      {error === null ? null : (
-        <ErrorBanner ref={banner} id="decision-error" error={error}>
-          {OUTDATED_CODES.has(error.code) ? (
-            <p>
-              <button type="button" className="btn" onClick={decision.showCurrent}>
-                {t("proposal.reload")}
-              </button>
-            </p>
-          ) : null}
-        </ErrorBanner>
-      )}
+      <Failure ref={banner} id="decision-error" error={decision.failure.error} onShowCurrent={decision.showCurrent} />
+      <Failure id={EDIT_FAILURE} error={edit.failure.error} onShowCurrent={edit.showCurrent} />
       <StateBanner proposal={proposal} state={state} />
-      <div className="review">
-        <div>
-          <RiskChecks risk={risk} />
-          <ProposalLines lines={lines} flags={risk.flags} currency={proposal.currency_code} cancellations={proposal.recent_cancellations} />
+      {draft === null ? (
+        <div className="review">
+          <div>
+            <RiskChecks risk={risk} />
+            <ProposalLines
+              key={proposal.revision}
+              lines={lines}
+              flags={risk.flags}
+              currency={proposal.currency_code}
+              cancellations={proposal.recent_cancellations}
+              action={
+                proposal.edit_refusal === null ? (
+                  <button
+                    type="button"
+                    id={EDIT_BUTTON}
+                    className="btn"
+                    aria-disabled={off ? true : undefined}
+                    onClick={() => {
+                      if (!off) {
+                        decision.failure.clear();
+                        edit.start();
+                      }
+                    }}
+                  >
+                    <Icon name="edit" />
+                    {t("proposal.edit")}
+                  </button>
+                ) : null
+              }
+            />
+            <RemovedLines lines={proposal.removed_lines} />
+          </div>
+          <DecisionCard
+            proposal={proposal}
+            state={state}
+            loading={loading}
+            onDecide={(verdict) => {
+              edit.failure.clear();
+              decision.open(verdict);
+            }}
+          />
         </div>
-        <DecisionCard proposal={proposal} state={state} loading={loading} onDecide={decision.open} />
-      </div>
+      ) : (
+        <EditOrder
+          edit={edit}
+          draft={draft}
+          onDiscard={() => {
+            if (edit.dirty) {
+              setAsking("discard");
+            } else {
+              edit.stop();
+            }
+          }}
+        />
+      )}
+      {asking === null ? null : (
+        <ConfirmDialog
+          title={t("dialog.unsaved_title")}
+          body={t("dialog.unsaved_body")}
+          confirmLabel={t("dialog.discard")}
+          cancelLabel={t("dialog.keep_editing")}
+          onConfirm={() => {
+            setAsking(null);
+            if (asking === "leave") {
+              void navigate(back);
+            } else {
+              edit.stop();
+            }
+          }}
+          onCancel={() => {
+            setAsking(null);
+          }}
+        />
+      )}
       <DecideDialog proposal={proposal} flags={risk.flags} decision={decision} />
     </>
   );
 }
+
+interface FailureProps {
+  id: string;
+  error: ErrorText | null;
+  onShowCurrent: () => void;
+}
+
+/** Why the last try changed nothing. When the screen is outdated, with the way to the current version. */
+const Failure = forwardRef<HTMLDivElement, FailureProps>(function Failure({ id, error, onShowCurrent }, ref) {
+  const { t } = useTranslation();
+  return error === null ? null : (
+    <ErrorBanner ref={ref} id={id} error={error}>
+      {OUTDATED_CODES.has(error.code) ? (
+        <p>
+          <button type="button" className="btn" onClick={onShowCurrent}>
+            {t("proposal.reload")}
+          </button>
+        </p>
+      ) : null}
+    </ErrorBanner>
+  );
+});
 
 /** Cancelled by a person. When it had been placed, the items may still arrive. */
 function CancelledBanner({ cancellation }: { cancellation: NonNullable<ProposalDetail["cancellation"]> }): React.JSX.Element {
