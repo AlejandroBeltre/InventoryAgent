@@ -89,6 +89,7 @@ export type RiskCheck = Schemas["RiskCheck"];
 export type RejectRequest = Schemas["RejectRequest"];
 export type ApproveRequest = Schemas["ApproveRequest"];
 export type CancelRequest = Schemas["CancelRequest"];
+export type MarkOrderedRequest = Schemas["MarkOrderedRequest"];
 export type RecentCancellation = Schemas["RecentCancellation"];
 
 export type CountSource = Schemas["SourceEnum"];
