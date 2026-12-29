@@ -1130,6 +1130,36 @@ msgstr "Los controles de riesgo tienen un resultado nuevo. Revíselo antes de de
 msgid "Another change is in progress. Nothing was decided. Try again in a moment."
 msgstr "Hay otro cambio en curso. No se decidió nada. Inténtelo de nuevo en un momento."
 
+msgid "This proposal no longer waits for a decision, so it cannot be edited."
+msgstr "Esta propuesta ya no espera una decisión, así que no se puede editar."
+
+msgid "Only a buyer or an administrator can edit a proposal."
+msgstr "Solo un comprador o un administrador puede editar una propuesta."
+
+msgid "This is under the minimum order of the supplier. The smallest quantity in whole packs is %(nearest)s."
+msgstr "Está por debajo del pedido mínimo del proveedor. La cantidad más pequeña en empaques completos es %(nearest)s."
+
+msgid "The supplier sells whole packs only. The nearest quantity is %(nearest)s."
+msgstr "El proveedor vende solo empaques completos. La cantidad más cercana es %(nearest)s."
+
+msgid "The supplier sells whole packs only. The nearest quantities are %(lower)s and %(upper)s."
+msgstr "El proveedor vende solo empaques completos. Las cantidades más cercanas son %(lower)s y %(upper)s."
+
+msgid "The supplier does not accept some of the quantities. Nothing was changed."
+msgstr "El proveedor no acepta algunas de las cantidades. No se cambió nada."
+
+msgid "An order keeps at least one item. If you need none of them, ask an approver to reject the proposal."
+msgstr "Una orden conserva al menos un artículo. Si no necesita ninguno, pida a un aprobador que rechace la propuesta."
+
+msgid "The proposal does not have some of these lines."
+msgstr "La propuesta no tiene algunas de estas líneas."
+
+msgid "Change or remove at least one line."
+msgstr "Cambie o quite al menos una línea."
+
+msgid "Name each line only once."
+msgstr "Indique cada línea una sola vez."
+
 msgid "This purchase order is not approved, so it cannot be printed or marked as ordered."
 msgstr "Esta orden de compra no está aprobada, así que no se puede imprimir ni marcar como pedida."
 
