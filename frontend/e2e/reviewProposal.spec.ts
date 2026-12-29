@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 
 import type { CurrentUser, ProposalDetail } from "../src/api/types";
-import { APPROVER, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, PROPOSAL, PROPOSAL_RUN, RICE_LINE } from "../src/proposals/proposalFixtures";
+import { APPROVED, APPROVER, BUYER, CANCELLED_BEFORE, cancelledFrom, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, PROPOSAL, PROPOSAL_RUN, RICE_LINE } from "../src/proposals/proposalFixtures";
 
 const NOW = "2026-12-28T14:00:00Z";
 const CODE = "123456";
@@ -11,8 +11,13 @@ const ME: CurrentUser = { ...APPROVER, locale: "en", state: "active", denial_rea
 /** Answers like the API, and remembers: no decision without a fresh code, and then only one. */
 class FakeApi {
   readonly approvals: unknown[] = [];
+  readonly cancellations: unknown[] = [];
   private fresh = false;
-  private proposal: ProposalDetail = DETAIL;
+
+  constructor(
+    private proposal: ProposalDetail = DETAIL,
+    private readonly me: CurrentUser = ME,
+  ) {}
 
   async install(page: Page): Promise<void> {
     await page.route("**/api/**", (route) => {
@@ -27,9 +32,9 @@ class FakeApi {
     const page = (results: unknown[]): { status: number; body: unknown } => ok({ count: results.length, next: null, previous: null, results });
     switch (`${request.method()} ${pathname}`) {
       case "POST /api/auth/token/refresh/":
-        return ok({ token_type: "Bearer", access_token: "access", expires_in: 600, user: ME });
+        return ok({ token_type: "Bearer", access_token: "access", expires_in: 600, user: this.me });
       case "GET /api/auth/me/":
-        return ok(ME);
+        return ok(this.me);
       case "GET /api/auth/mfa/status/":
         return ok({ enabled: true, enrolment_pending: false, required: true, required_reason: "approver_role", recovery_codes_remaining: 8, step_up: { fresh: this.fresh, max_age_minutes: 5 } });
       case "POST /api/auth/mfa/step-up/":
@@ -64,6 +69,15 @@ class FakeApi {
           reject_refusal: "proposal_not_waiting",
           approval: { id: 1, approved_by: APPROVER, approved_at: NOW, reason: body.reason, justification: "", revision: 1, risk_severity: null, content_hash: body.content_hash, voided_at: null, voided_by: null },
         };
+        return ok(this.proposal);
+      }
+      case "POST /api/proposals/1042/cancel/": {
+        if (!this.fresh) {
+          return { status: 403, body: { code: "step_up_required", detail: "Confirm it is you.", max_age_minutes: 5 } };
+        }
+        const body = request.postDataJSON() as { reason: string; state: "approved" | "ordered" };
+        this.cancellations.push(body);
+        this.proposal = cancelledFrom(body.state, body.reason, NOW);
         return ok(this.proposal);
       }
       default:
@@ -118,4 +132,45 @@ test("an approver reviews a proposal and approves it with a reason and a code", 
   await page.getByRole("tab", { name: "History" }).click();
   await expect(page.getByRole("row", { name: /Molinos del Cibao/ })).toContainText("Approved");
   expect(problems).toEqual([]);
+});
+
+test("a buyer cancels an order that was placed, with a reason and a code", async ({ page }) => {
+  const api = new FakeApi({ ...APPROVED, state: "ordered" }, { ...ME, ...BUYER, role: "buyer" });
+  await page.clock.setFixedTime(NOW);
+  await api.install(page);
+
+  await page.goto("/proposals/1042");
+  const decision = page.getByRole("region", { name: "Decision" });
+  await decision.getByRole("button", { name: "Cancel order" }).click();
+  const question = page.getByRole("dialog", { name: "Cancel this order?" });
+  await expect(question).toContainText("This order was already placed with the supplier");
+  await question.getByRole("textbox").fill("The supplier is late");
+  await page.keyboard.press("Escape");
+  await expect(decision.getByRole("button", { name: "Cancel order" })).toBeFocused();
+  await decision.getByRole("button", { name: "Cancel order" }).click();
+  await question.getByRole("button", { name: "Cancel order" }).click();
+
+  const proof = page.getByRole("alertdialog");
+  await expect(proof.getByRole("button", { name: "Keep the order" })).toBeVisible();
+  expect(api.cancellations).toEqual([]);
+  await proof.getByRole("textbox").fill(CODE);
+  await proof.getByRole("button", { name: "Verify and continue" }).click();
+
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(page.getByText("Cancelled after approval")).toBeVisible();
+  await expect(decision).toContainText("The supplier is late");
+  await expect(decision.getByRole("button")).toHaveCount(0);
+  expect(api.cancellations).toEqual([{ reason: "The supplier is late", content_hash: DETAIL.content_hash, state: "ordered" }]);
+});
+
+test("an approver sees on a phone that an item was in a cancelled order, and nothing overflows", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  await page.clock.setFixedTime(NOW);
+  await new FakeApi({ ...DETAIL, recent_cancellations: [{ ...CANCELLED_BEFORE, reason: "x".repeat(1000) }] }).install(page);
+  await page.goto("/proposals/1042");
+  const note = page.getByRole("note");
+  await expect(note).toContainText("it may still arrive");
+  await expect(note.getByRole("link", { name: "Proposal 1035" })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready); // until then an icon is as wide as its name
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });

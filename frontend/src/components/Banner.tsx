@@ -17,8 +17,8 @@ const KIND_ICON: Record<BannerKind, IconName> = {
 interface BannerProps {
   kind: BannerKind;
   title?: string;
-  /** Overrides the default: danger is an alert, the rest are status. */
-  role?: "alert" | "status";
+  /** Overrides the default: danger is an alert, the rest are status. A note is not announced by itself. */
+  role?: "alert" | "status" | "note";
   id?: string;
   className?: string;
   /** Updated text that must not be re-announced on every change (countdowns). */

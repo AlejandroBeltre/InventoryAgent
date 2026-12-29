@@ -46,7 +46,7 @@ from tests.test_proposal_states import (
     order_now,
     plan_of_run,
 )
-from tests.test_proposals import add_forecast, forecast_run, generate, make_item, tenant
+from tests.test_proposals import add_forecast, forecast_run, generate, make_item, part, tenant
 
 __all__ = ["tenant"]  # the fixture
 
@@ -199,6 +199,49 @@ def test_the_approver_sees_that_an_item_was_in_a_cancelled_order(
         line = again.lines.get(item=item)
         edit_proposal(again.pk, actor=world.a.users["admin"], remove=[line.pk])
     assert detail(again, approver)["recent_cancellations"] == []
+
+
+def test_every_cancelled_order_is_shown_and_only_with_the_items_it_had(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    """The newest first, from any supplier, and to whoever only looks."""
+    buyer, viewer = world.a.users["buyer"], world.a.users["viewer"]
+    assert cancel(order, buyer, reason="first").status_code == 200
+
+    def generated() -> Proposal:
+        forecast_run(buyer)
+        for each in (item, other):
+            add_forecast(each)
+        assert generate(world).status_code == 201
+        found: Proposal = Proposal.objects.get(state=State.PROPOSED)
+        assert found.lines.count() == 2
+        return found
+
+    with tenant_context(tenant):
+        item, other = Item.objects.get(sku="A"), make_item("B")
+        second = generated()
+        supplier = Supplier.objects.create(name="Second")
+        part(item, supplier="Second", unit_cost="99")
+        # B is taken out before the order is approved, so nobody ordered it.
+        removed = second.lines.get(item=other)
+        edit_proposal(
+            second.pk, actor=world.a.users["admin"], remove=[removed.pk], supplier_id=supplier.pk
+        )
+        approve_now(second, world.a.users["approver"])
+    assert cancel(second, buyer, reason="second").status_code == 200
+    with tenant_context(tenant):
+        waiting = generated()
+
+    shown = detail(waiting, viewer)["recent_cancellations"]
+    assert [(each["item"], each["proposal"], each["reason"]) for each in shown] == [
+        (item.pk, second.pk, "second"),
+        (item.pk, order.pk, "first"),
+    ]
+    stranger = World.client_for(world.b.users["admin"])
+    foreign, missing = (
+        stranger.get(reverse("proposals:proposal-detail", args=[pk])) for pk in (waiting.pk, 10**9)
+    )
+    assert (foreign.status_code, foreign.content) == (404, missing.content)
 
 
 def test_a_cancelled_order_is_final(world: World, tenant: Tenant, order: Proposal) -> None:
