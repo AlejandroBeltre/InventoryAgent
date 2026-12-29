@@ -288,6 +288,7 @@ def test_every_endpoint_that_writes_is_listed() -> None:
         ("proposals:proposal-approve", "post"),
         ("proposals:proposal-reject", "post"),
         ("proposals:proposal-cancel", "post"),
+        ("proposals:proposal-edit", "post"),  # test_proposal_edit.py
         ("proposals:proposal-mark-ordered", "post"),
     }
 
@@ -304,7 +305,7 @@ def test_a_proposal_and_its_lines_have_no_other_method(attempt: Attempt) -> None
         reverse("proposals:proposalline-list"),
         reverse("proposals:riskcheck-list"),
     ]
-    verbs = [reverse(f"proposals:proposal-{v}", args=[pk]) for v in VERBS]
+    verbs = [reverse(f"proposals:proposal-{v}", args=[pk]) for v in (*VERBS, "edit")]
     tries = [(url, method) for url in urls for method in ("post", "put", "patch", "delete")]
     tries += [(url, method) for url in verbs for method in ("put", "patch", "delete")]
     for url, method in tries:

@@ -1,4 +1,5 @@
-"""Approve, reject, cancel or place a proposal: who may, and what must be true then (FR-F2, FR-F5).
+"""Edit, approve, reject, cancel or place a proposal: who may, and what must be true then (FR-F2,
+FR-F5).
 
 `approve_proposal`, `reject_proposal`, `cancel_proposal` and `mark_ordered` are what the endpoints
 call, and nothing else approves, rejects or marks as ordered, or cancels what was approved. Each
@@ -36,6 +37,13 @@ meanwhile is another decision. Nothing else about the order matters, so one that
 something deactivated can be cancelled. Its approval becomes void and it is final. The tenant lock
 keeps generations and approvals out, which count the order as on its way or as spent.
 
+EDITING (S5-16, owner decision 2026-12-28) is for a proposal that waits for a decision. A buyer or
+an admin may change quantities and remove lines, nothing else. It needs no MFA proof: it approves
+nothing, and whoever edits may not approve afterwards. The contents must be the ones the person
+saw, so that two editors do not undo each other's work. The owner decided on 2026-12-28 that a
+changed quantity that the supplier does not accept is refused (edits.quantity_problem), and that a
+proposal whose time has passed cannot be edited.
+
 MARKING AS ORDERED (S5-08, FR-F7) records that a person placed an approved order with the supplier,
 with the reference of that order. A buyer or an admin may do it, also the one who created it. The
 contents must be the ones the person saw and the ones that were approved. This system never contacts
@@ -49,8 +57,9 @@ decides it. An order that was already placed can always be printed.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
+from decimal import Decimal
 from enum import StrEnum
 from typing import Any
 
@@ -69,6 +78,7 @@ from engine.risk import RiskSeverity
 
 from .approvals import ProposalChanged, approve
 from .contents import content_hash
+from .edits import LineEdit, QuantityProblem, edit_proposal, quantity_problem
 from .models import (
     REASON_LENGTH,
     REFERENCE_LENGTH,
@@ -111,6 +121,17 @@ class CancelRefusal(StrEnum):
 CANCEL_REFUSALS = [reason.value for reason in CancelRefusal]
 
 
+class EditRefusal(StrEnum):
+    """Why somebody may not edit a proposal. The API uses the values as error codes."""
+
+    DECIDED = "proposal_not_waiting"
+    EXPIRED = "proposal_expired"
+    ROLE = "role"
+
+
+EDIT_REFUSALS = [reason.value for reason in EditRefusal]
+
+
 class OrderRefusal(StrEnum):
     """Why an order cannot be printed or marked as ordered. The API uses the values as error
     codes."""
@@ -126,13 +147,21 @@ PDF_REFUSALS = [OrderRefusal.NOT_APPROVED.value, OrderRefusal.INACTIVE.value]
 
 
 class Refused(Exception):
-    def __init__(self, reason: Refusal | CancelRefusal | OrderRefusal) -> None:
+    def __init__(self, reason: Refusal | CancelRefusal | EditRefusal | OrderRefusal) -> None:
         super().__init__(reason.value)
         self.reason = reason
 
 
 class RiskChanged(Exception):
     """The risk checks have another outcome than the one the person saw. The new one is stored."""
+
+
+class QuantitiesRefused(Exception):
+    """The supplier does not accept these quantities. Nothing was changed."""
+
+    def __init__(self, problems: dict[int, QuantityProblem]) -> None:
+        super().__init__(f"quantities of the lines {sorted(problems)}")
+        self.problems = problems  # by line id
 
 
 class Busy(Exception):
@@ -174,6 +203,19 @@ def cancel_refusal(proposal: Proposal, actions: frozenset[Action]) -> CancelRefu
         return CancelRefusal.NOT_APPROVED
     if Action.CANCEL_PO not in actions:
         return CancelRefusal.ROLE
+    return None
+
+
+def edit_refusal(proposal: Proposal, actions: frozenset[Action]) -> EditRefusal | None:
+    """The first reason why a person who may do these actions cannot edit it, or None."""
+    if proposal.state == State.EXPIRED:
+        return EditRefusal.EXPIRED
+    if proposal.state != State.PROPOSED:
+        return EditRefusal.DECIDED
+    if proposal.is_overdue():
+        return EditRefusal.EXPIRED
+    if Action.CREATE_PO not in actions:
+        return EditRefusal.ROLE
     return None
 
 
@@ -303,6 +345,43 @@ def cancel_proposal(
             State.CANCELLED,
             actor=actor,
             details={"reason": reason, "cancellation": cancellation.pk, "content_hash": seen_hash},
+        )
+
+
+def revise_proposal(
+    proposal_id: int,
+    *,
+    actor: Any,
+    quantities: Mapping[int, Decimal],
+    remove: Collection[int],
+    seen_hash: str,
+) -> None:
+    """Change the quantities of lines, by id, and remove lines of the proposal that the person saw.
+
+    Raises Refused, ProposalChanged, QuantitiesRefused, Busy, Proposal.DoesNotExist, or InvalidEdit.
+    """
+    with one_decision():
+        actions = lock_allowed_actions(actor)
+        Tenant.objects.select_for_update(no_key=True).get(pk=get_current_tenant().pk)
+        proposal: Proposal = Proposal.objects.select_for_update(no_key=True).get(pk=proposal_id)
+        if reason_against := edit_refusal(proposal, actions):
+            raise Refused(reason_against)
+        if seen_hash != content_hash(proposal_id):
+            raise ProposalChanged(f"proposal {proposal_id} changed after it was read")
+        lines = proposal.lines.filter(pk__in=quantities, removed_at__isnull=True)
+        problems = {
+            line.pk: problem
+            for line in lines.select_related("plan", "supplier_part")
+            if line.quantity != quantities[line.pk]
+            and (problem := quantity_problem(line, quantities[line.pk]))
+        }
+        if problems:
+            raise QuantitiesRefused(problems)
+        edit_proposal(
+            proposal_id,
+            actor=actor,
+            lines={pk: LineEdit(quantity=quantity) for pk, quantity in quantities.items()},
+            remove=remove,
         )
 
 

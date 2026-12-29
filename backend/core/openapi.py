@@ -294,6 +294,21 @@ ERROR_SCHEMA: dict[str, Any] = {
             "minimum": 1,
             "description": "Seconds to wait (429); also sent as the Retry-After header.",
         },
+        "lines": {
+            "type": "array",
+            "description": "quantities_refused: why the supplier does not accept the quantity of "
+            "a line, and the nearest quantities that it accepts, ascending.",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "line": {"type": "integer"},
+                    "code": {"type": "string", "enum": ["below_minimum_order", "not_whole_packs"]},
+                    "message": {"type": "string"},
+                    "nearest": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["line", "code", "message", "nearest"],
+            },
+        },
         "challenge": {
             "type": "string",
             "description": "mfa_required and mfa_enrollment_required: the token for the next "
