@@ -77,6 +77,8 @@ export function useEdit(contents: ProposalContents, reload: () => void): Edit {
   const onScreen = useOnScreen();
   const [draft, setDraft] = useState<EditDraft | null>(null);
   const [busy, setBusy] = useState(false);
+  /** A save got no answer, so it may be stored. Then "nothing was saved" would be a guess. */
+  const [unsure, setUnsure] = useState(false);
   /** The id of what gets the focus once it is on the page. A new object each time. */
   const [focus, setFocus] = useState<{ id: string } | null>(null);
   const summary = useMemo(() => (draft === null ? NOTHING : summarise(draft)), [draft]);
@@ -125,6 +127,7 @@ export function useEdit(contents: ProposalContents, reload: () => void): Edit {
       if (refused !== null) {
         refuse(current, { problems: refused, refusal: null });
       } else if (!endsSession(error)) {
+        setUnsure((before) => (isApiError(error) && error.status < 502 ? before : true));
         // When the session ended the sign-in dialog says so, and the form stays as it is.
         failure.set(error);
         setFocus({ id: EDIT_FAILURE });
@@ -140,7 +143,7 @@ export function useEdit(contents: ProposalContents, reload: () => void): Edit {
     }
   };
 
-  const error = failure.error?.code === "proposal_changed" ? { ...failure.error, text: t("err.proposal_changed_edit") } : failure.error;
+  const error = failure.error?.code === "proposal_changed" && !unsure ? { ...failure.error, text: t("err.proposal_changed_edit") } : failure.error;
 
   return {
     draft,
@@ -151,6 +154,7 @@ export function useEdit(contents: ProposalContents, reload: () => void): Edit {
     start: () => {
       const [first] = contents.lines;
       failure.clear();
+      setUnsure(false);
       setDraft({ contents, quantities: Object.fromEntries(contents.lines.map((line) => [line.id, initialText(line)])), removed: new Set(), problems: {}, refusal: null });
       if (first !== undefined) {
         setFocus({ id: quantityId(first.id) });

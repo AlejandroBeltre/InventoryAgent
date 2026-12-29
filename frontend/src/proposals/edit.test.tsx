@@ -221,6 +221,46 @@ describe("editing an order", () => {
     expect(count(EDIT)).toBe(0);
   });
 
+  test("every link to another page asks before the changes are lost", async () => {
+    server("buyer");
+    const u = await startEditing();
+    await fill(u, RICE, "40");
+    const closing = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(closing);
+    expect(closing.defaultPrevented).toBe(true);
+    await u.click(screen.getByRole("link", { name: /Items$/ }));
+    await u.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: text("dialog.discard") }));
+    expect(await screen.findByRole("heading", { level: 1, name: text("items.title") })).toBeInTheDocument();
+  });
+
+  test("a newer version that loads under the form does not change what is sent", async () => {
+    const { calls, count } = server("buyer", { ...AFTER_EDIT, [EDIT]: () => apiError(409, "proposal_changed") });
+    const u = await startEditing();
+    await fill(u, RICE, "50");
+    await u.click(screen.getByRole("button", { name: "Español" })); // reads the page again, in the other language
+    await waitFor(() => {
+      expect(count(READ)).toBe(2);
+    });
+    const save = await screen.findByRole("button", { name: copy("es", "proposal.edit_save") });
+    expect(screen.getByRole("group", { name: OIL })).toBeInTheDocument();
+    await u.click(save);
+    expect(await screen.findByRole("alert")).toHaveTextContent(copy("es", "err.proposal_changed_edit"));
+    expect(sent(calls)).toEqual([{ content_hash: "v1:abc", lines: [{ line: 601, quantity: "50" }], remove: [] }]);
+  });
+
+  test("after a save without an answer it never says that nothing was saved", async () => {
+    server("buyer", { [EDIT]: [() => apiError(504, "server_error"), () => apiError(409, "proposal_changed")] });
+    const u = await startEditing();
+    await fill(u, RICE, "40");
+    await press(u, "proposal.edit_save");
+    await screen.findByRole("alert");
+    expect(field(RICE)).toHaveValue("40");
+    await press(u, "proposal.edit_save");
+    expect(await screen.findByRole("button", { name: text("proposal.reload") })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(text("err.proposal_changed"));
+    expect(screen.getByRole("alert")).not.toHaveTextContent("Nothing was saved");
+  });
+
   test("offline it cannot be started", async () => {
     server("buyer");
     const u = await open("/proposals/1042");

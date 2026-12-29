@@ -26,6 +26,7 @@ import { summarise } from "./risk";
 import { RiskChecks } from "./RiskChecks";
 import { OUTDATED_CODES, useDecision } from "./useDecision";
 import { EDIT_BUTTON, EDIT_FAILURE, useEdit } from "./useEdit";
+import { useGuardedLinks } from "./useGuardedLinks";
 
 export function ProposalPage(): React.JSX.Element {
   const id = parseRecordId(useParams()["id"]);
@@ -70,9 +71,14 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
   const { draft } = edit;
   const online = useOnline();
   const navigate = useNavigate();
-  const back = `/proposals${list}`;
-  /** What to do with unsaved changes once the member lets them go. */
-  const [asking, setAsking] = useState<"leave" | "discard" | null>(null);
+  /** Where to go once the member lets their unsaved changes go. "discard": stay on this page. */
+  const [asking, setAsking] = useState<{ path: string } | "discard" | null>(null);
+  useGuardedLinks(
+    edit.dirty,
+    useCallback((path: string) => {
+      setAsking({ path });
+    }, []),
+  );
   const { version } = decision.failure;
   const banner = useRef<HTMLDivElement>(null);
   const off = !online || loading; // a newer version may be on its way
@@ -86,16 +92,7 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
   return (
     <>
       <p className="crumb">
-        <Link
-          className="btn btn-quiet"
-          to={back}
-          onClick={(event) => {
-            if (edit.dirty) {
-              event.preventDefault();
-              setAsking("leave");
-            }
-          }}
-        >
+        <Link className="btn btn-quiet" to={`/proposals${list}`}>
           <Icon name="arrow_back" />
           {t("nav.proposals")}
         </Link>
@@ -176,10 +173,10 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
           cancelLabel={t("dialog.keep_editing")}
           onConfirm={() => {
             setAsking(null);
-            if (asking === "leave") {
-              void navigate(back);
-            } else {
+            if (asking === "discard") {
               edit.stop();
+            } else {
+              void navigate(asking.path);
             }
           }}
           onCancel={() => {
