@@ -300,13 +300,22 @@ class LineQuantitySerializer(serializers.Serializer[Any]):
 MAX_EDITED_LINES = 5000
 
 
+class ShortListField(serializers.ListField):
+    """Refuses a list that is too long before it reads the entries."""
+
+    def to_internal_value(self, data: Any) -> Any:
+        if isinstance(data, list) and self.max_length is not None and len(data) > self.max_length:
+            self.fail("max_length", max_length=self.max_length)
+        return super().to_internal_value(data)
+
+
 class EditSerializer(serializers.Serializer[Any]):
     """Name only what changes. A line is changed or removed, not both."""
 
     lines = LineQuantitySerializer(  # type: ignore[call-arg]  # max_length is for the list
         many=True, required=False, max_length=MAX_EDITED_LINES
     )
-    remove = serializers.ListField(
+    remove = ShortListField(
         child=StrictIntegerField(min_value=1),
         required=False,
         max_length=MAX_EDITED_LINES,

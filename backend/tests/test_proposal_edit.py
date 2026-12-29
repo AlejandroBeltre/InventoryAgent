@@ -286,7 +286,10 @@ def test_an_order_keeps_a_line(world: World, tenant: Tenant, order: Proposal) ->
     assert unchanged(order)
 
 
-@pytest.mark.parametrize("kind", ["missing", "too large", "other tenant", "other order", "removed"])
+TOO_LARGE = pytest.param("too large", marks=POSTGRES)  # SQLite cannot even compare it
+
+
+@pytest.mark.parametrize("kind", ["missing", TOO_LARGE, "other tenant", "other order", "removed"])
 @pytest.mark.parametrize("change", ["lines", "remove"])
 def test_only_lines_of_the_order(
     world: World, tenant: Tenant, order: Proposal, kind: str, change: str
@@ -349,11 +352,12 @@ def test_a_bad_body_is_refused(world: World, order: Proposal, changes: dict[str,
 
 @pytest.mark.parametrize("change", ["lines", "remove"])
 def test_a_request_has_a_largest_size(world: World, order: Proposal, change: str) -> None:
-    many = range(1, MAX_EDITED_LINES + 2)
-    value: Any = list(many) if change == "remove" else [quantity(n, "12")[0] for n in many]
+    # Nothing in it is valid, but the answer is about the size only.
+    value: Any = [0] * (MAX_EDITED_LINES + 1)
     response = edit(order, world.a.users["buyer"], **{change: value})
     assert answer(response) == (400, "invalid_request")
-    assert list(response.json()["errors"]) == [change]
+    errors = response.content.decode()
+    assert errors.count('"code":"max_length"') == 1 and len(errors) < 1000
     assert unchanged(order)
 
 
