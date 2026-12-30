@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => {
     server: {
       host: "0.0.0.0",
       port: 5173,
+      allowedHosts: ["inventory-agent.up.railway.app"],
       proxy: { "/api": { target: apiTarget, changeOrigin: false } },
     },
     test: {
