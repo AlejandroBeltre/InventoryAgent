@@ -8,11 +8,12 @@ import { defineConfig } from "vitest/config";
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, ".", "");
   const apiTarget = env["VITE_DEV_API_PROXY_TARGET"] ?? "http://localhost:8000";
+  const port = Number(process.env.PORT) || 5173;
   return {
     plugins: [react()],
     server: {
       host: "0.0.0.0",
-      port: 5173,
+      port,
       allowedHosts: ["inventory-agent.up.railway.app"],
       proxy: { "/api": { target: apiTarget, changeOrigin: false } },
     },
