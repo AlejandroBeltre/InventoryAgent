@@ -21,6 +21,7 @@ if not SECRET_KEY:
 ALLOWED_HOSTS = [
     *[h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()],
     "inventoryagent-production.up.railway.app",
+    "inventory-agent-backend.up.railway.app",
 ]
 
 INSTALLED_APPS = [
