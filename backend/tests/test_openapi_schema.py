@@ -278,6 +278,26 @@ def test_schema_endpoint_needs_a_tenant_member_when_on(settings: Any, world: Wor
     assert response["Cache-Control"] == "no-store"
 
 
+def test_swagger_ui_is_available_without_api_auth_when_enabled(settings: Any) -> None:
+    settings.API_SCHEMA_ENABLED = True
+
+    response = APIClient().get(reverse("api-docs"))
+
+    assert response.status_code == 200
+    assert b"swagger-ui-bundle.js" in response.content
+    assert b"Enter your Bearer token" in response.content
+    assert b"/api/schema/" in response.content
+
+
+def test_swagger_ui_is_off_when_schema_is_off(settings: Any) -> None:
+    settings.API_SCHEMA_ENABLED = False
+
+    response = APIClient().get(reverse("api-docs"))
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+
+
 def test_schema_setting_defaults_follow_debug() -> None:
     """Off unless DJANGO_DEBUG is on, and parsed strictly (a typo fails startup)."""
     expr = "s.API_SCHEMA_ENABLED"
