@@ -18,7 +18,11 @@ if not SECRET_KEY:
     else:
         raise RuntimeError("DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is not 1")
 
-ALLOWED_HOSTS = [h for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h]
+ALLOWED_HOSTS = [
+    *[h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",") if h.strip()],
+    "inventoryagent-production.up.railway.app",
+    "inventory-agent-backend.up.railway.app",
+]
 
 INSTALLED_APPS = [
     "django.contrib.auth",
