@@ -93,6 +93,11 @@ jobs:
             echo "$out" | grep -q 'permission denied'
           done
           psql "$APP_URL" -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM audit_auditevent"
+      - name: App role cannot create temporary objects, and the grants script checks it (S5-15)
+        env:
+          OWNER_URL: postgres://inventory:inventory@localhost:5432/inventory
+          APP_URL: postgres://inventory_app:inventory_app@localhost:5432/inventory
+        run: bash .github/scripts/check-no-temporary-objects.sh
       - name: Grants script fails closed on an unlisted audit table (F2)
         run: |
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "CREATE TABLE zz_audit_probe (id int)"
