@@ -33,6 +33,7 @@ from tenants.context import tenant_context
 from tenants.models import Currency, Tenant
 
 from engine.risk import DEFAULT_THRESHOLDS
+from tests.dates import today
 from tests.harness import scenarios
 from tests.harness.endpoints import REGISTRY
 from tests.harness.registry import Endpoint
@@ -45,15 +46,19 @@ from tests.test_proposal_states import (
     record_cancellation,
     record_placement,
 )
-from tests.test_proposals import TODAY, at, generate, get, make_item, tenant
+from tests.test_proposals import at, generate, get, make_item, tenant
 from tests.test_risk_checks import bought, new_generation, outcomes
 
 __all__ = ["tenant"]  # the fixture
 D = Decimal
-MONTH = TODAY.replace(day=1)
 WEEK = timedelta(days=7)
 LIST = "policies:risksettings-list"
 DETAIL = "policies:risksettings-detail"
+
+
+def month() -> date:
+    """Its first day."""
+    return today().replace(day=1)
 
 
 def cap(amount: str | None, category: Category | None = None) -> None:
@@ -75,11 +80,11 @@ def order(world: World, *, approve: bool = False) -> Proposal:
     return proposal
 
 
-def spent(since: date = MONTH) -> dict[tuple[str, bool], Decimal]:
+def spent(since: date | None = None) -> dict[tuple[str, bool], Decimal]:
     """{(supplier, waiting): amount}"""
     names = dict(Supplier.objects.values_list("pk", "name"))
     totals: dict[tuple[str, bool], Decimal] = {}
-    for row in read_spending(since):
+    for row in read_spending(since or month()):
         key = (names[row.supplier_id], row.waiting)
         totals[key] = totals.get(key, D(0)) + row.amount
     return totals
@@ -96,11 +101,11 @@ def test_small_orders_that_pass_the_limit_together_are_flagged(
         make_item("A")
         other = Item.objects.create(sku="B", name="b", stock_unit="bag")
         # Another item of the same supplier, on two days: two orders.
-        bought(other, "1.0000", quantity=20, ordered=TODAY)
-        bought(other, "1.0000", quantity="20.010", ordered=TODAY - timedelta(days=6), times=1)
+        bought(other, "1.0000", quantity=20, ordered=today())
+        bought(other, "1.0000", quantity="20.010", ordered=today() - timedelta(days=6), times=1)
         # Not recent, and not from this supplier.
-        bought(other, "9.0000", ordered=TODAY - WEEK)
-        bought(other, "9.0000", supplier="Other", ordered=TODAY)
+        bought(other, "9.0000", ordered=today() - WEEK)
+        bought(other, "9.0000", supplier="Other", ordered=today())
         order(world)
     found = outcomes(world, kind="SPLIT_ORDER")["SPLIT_ORDER"]
     assert (found["status"], found["severity"], found["line"]) == ("FLAGGED", "HIGH", None)
@@ -126,7 +131,7 @@ def test_the_days_of_the_split_check_are_a_setting(
 ) -> None:
     with tenant_context(tenant):
         limit(split_amount="1000.00", split_days=days)
-        bought(make_item("A", stock=0), ordered=TODAY - timedelta(days=3), quantity=1)
+        bought(make_item("A", stock=0), ordered=today() - timedelta(days=3), quantity=1)
         order(world)
     assert outcomes(world)["SPLIT_ORDER"]["reason"] == reason
 
@@ -135,7 +140,7 @@ def test_the_days_of_the_split_check_are_a_setting(
 def test_the_default_limit_fits_the_currency(world: World, tenant: Tenant, currency: str) -> None:
     Tenant.objects.filter(pk=tenant.pk).update(currency_code=currency)
     with tenant_context(tenant):
-        bought(make_item("A", stock=0), ordered=TODAY, quantity=1)
+        bought(make_item("A", stock=0), ordered=today(), quantity=1)
         order(world)
     numbers = outcomes(world)["SPLIT_ORDER"]["numbers"]
     assert numbers["limit"] == str(DEFAULT_SPLIT_AMOUNTS[currency])
@@ -170,9 +175,9 @@ def test_purchases_of_the_month_count_whatever_their_date_after_it(
 ) -> None:
     with tenant_context(tenant):
         item = Item.objects.create(sku="A", name="a", stock_unit="bag")
-        bought(item, "1.0050", quantity=1, ordered=MONTH)  # to the cent, half up
-        bought(item, "2.0000", quantity=1, ordered=MONTH - timedelta(days=1))
-        bought(item, "4.0000", quantity=1, ordered=TODAY + timedelta(days=400))  # a wrong date
+        bought(item, "1.0050", quantity=1, ordered=month())  # to the cent, half up
+        bought(item, "2.0000", quantity=1, ordered=month() - timedelta(days=1))
+        bought(item, "4.0000", quantity=1, ordered=today() + timedelta(days=400))  # a wrong date
         assert spent() == {("Main", False): D("5.01")}
 
 
@@ -204,7 +209,7 @@ def test_which_proposals_count(
             )
         assert spent() == expected
         # In a later month an ordered one is over. One that was never ordered is still open.
-        later = spent(TODAY + timedelta(days=60))
+        later = spent(today() + timedelta(days=60))
         assert later == ({} if moves[-1:] == ["ordered"] else expected)
 
 
@@ -227,9 +232,9 @@ def test_a_recorded_order_counts_once(
         item = make_item("A")
         order(world, approve=True)
         for cost, quantity, days_before in purchases:
-            bought(item, cost, quantity=quantity, ordered=TODAY - timedelta(days=days_before))
-        bought(item, "0.0000", quantity=5, ordered=TODAY)  # a free one covers nothing
-        since = TODAY - timedelta(days=5)
+            bought(item, cost, quantity=quantity, ordered=today() - timedelta(days=days_before))
+        bought(item, "0.0000", quantity=5, ordered=today())  # a free one covers nothing
+        since = today() - timedelta(days=5)
         assert sum(row.amount for row in read_spending(since)) == D(total)
 
 
@@ -281,14 +286,14 @@ def test_an_order_counts_on_the_day_it_was_ordered_not_approved(
         order_now(first, approver)
         move_times(first, approved_at=now - timedelta(days=40))
         assert spent() == {("Main", False): D(60)}
-        assert risk._item_facts(Proposal(pk=first.pk + 1), [item.pk], TODAY, DEFAULT_THRESHOLDS)[
+        assert risk._item_facts(Proposal(pk=first.pk + 1), [item.pk], today(), DEFAULT_THRESHOLDS)[
             item.pk
-        ].orders == [(first.supplier_id, TODAY, D(24), False)]
+        ].orders == [(first.supplier_id, today(), D(24), False)]
 
         # Its purchase is recorded: that is not the record of a newer approval.
-        bought(item, quantity=24, ordered=TODAY)
+        bought(item, quantity=24, ordered=today())
         assert spent() == {("Main", False): D(60)}
-        Sale.objects.create(date=TODAY, quantity=25, **at(item))
+        Sale.objects.create(date=today(), quantity=25, **at(item))
         second = new_generation(world)
         assert second != first
         approve_now(second, approver)
@@ -306,8 +311,8 @@ def test_an_order_on_the_first_day_does_not_fall_between_two_months(
     with tenant_context(tenant):
         item = make_item("A")
         order(world, approve=True)
-        bought(item, quantity=24, ordered=TODAY - timedelta(days=1))
-        assert spent(TODAY) == {("Main", False): D(60)}
+        bought(item, quantity=24, ordered=today() - timedelta(days=1))
+        assert spent(today()) == {("Main", False): D(60)}
 
 
 def test_an_edit_waits_for_the_other_edits_of_the_tenant(world: World, tenant: Tenant) -> None:
@@ -337,7 +342,7 @@ def test_the_orders_are_read_at_one_moment(world: World, tenant: Tenant) -> None
         make_item("A")
         order(world)
         with CaptureQueriesContext(connection) as queries:
-            read_spending(MONTH)
+            read_spending(month())
     # The other query, of the cancelled orders, counts none.
     found = [q["sql"] for q in queries if "proposals_proposal" in q["sql"]]
     assert len([sql for sql in found if "proposals_cancellation" not in sql]) == 1
@@ -348,7 +353,7 @@ def test_only_a_waiting_proposal_can_be_checked(world: World, tenant: Tenant) ->
     with tenant_context(tenant):
         make_item("A")
         proposal = order(world, approve=True)
-        facts = risk._read_facts([proposal], TODAY, 7)
+        facts = risk._read_facts([proposal], today(), 7)
         checks = risk._order_checks(proposal, facts, DEFAULT_THRESHOLDS)
     assert [(check.kind, check.status) for check in checks[1:]] == [
         ("SPLIT_ORDER", "FAILED"),
@@ -369,7 +374,7 @@ def test_orders_that_exceed_the_cap_only_together_are_all_flagged(
         generate(world)
     rows = get(world, "riskcheck", kind="BUDGET_CAP")
     assert [(row["reason"], row["severity"]) for row in rows] == [("BUDGET_EXCEEDED", "HIGH")] * 2
-    assert rows[0]["numbers"]["month"] == MONTH.isoformat()
+    assert rows[0]["numbers"]["month"] == month().isoformat()
     assert rows[0]["numbers"]["budgets"] == [
         {
             "category": None,
@@ -399,7 +404,7 @@ def test_a_category_cap_covers_its_items_and_the_tenants_cap_everything(
         Item.objects.filter(pk=first.pk).update(category=food)
         Item.objects.filter(pk=second.pk).update(category=tools)
         fresh = Item.objects.create(sku="D", name="d", stock_unit="bag", category=food)
-        bought(fresh, "40.0000", quantity=1, ordered=TODAY)
+        bought(fresh, "40.0000", quantity=1, ordered=today())
         order(world)
     found = outcomes(world, kind="BUDGET_CAP")["BUDGET_CAP"]
     amounts = [
@@ -416,7 +421,7 @@ def test_a_category_cap_covers_its_items_and_the_tenants_cap_everything(
         cap("100.00", food)
         checks = risk._order_checks(
             Proposal.objects.get(),
-            risk._read_facts([Proposal.objects.get()], TODAY, 7),
+            risk._read_facts([Proposal.objects.get()], today(), 7),
             DEFAULT_THRESHOLDS,
         )
         assert checks[2].reason == "WITHIN_BUDGET"
@@ -427,7 +432,7 @@ def test_another_tenants_orders_and_caps_are_never_facts(world: World, tenant: T
         cap("0.01")
         limit(split_amount="0.01")
         theirs = Item.objects.create(sku="A", name="a", stock_unit="bag")
-        bought(theirs, "999.0000", ordered=TODAY)
+        bought(theirs, "999.0000", ordered=today())
     with tenant_context(tenant):
         cap("60.00")
         limit(split_amount="60.00")
@@ -447,7 +452,7 @@ def test_the_number_of_queries_does_not_grow_with_the_proposals(
         generate(world)
         proposals = list(Proposal.objects.all())
         with django_assert_max_num_queries(8):
-            facts = risk._read_facts(proposals, TODAY, 7)
+            facts = risk._read_facts(proposals, today(), 7)
             for proposal in proposals:
                 risk._order_checks(proposal, facts, DEFAULT_THRESHOLDS)
 
@@ -503,8 +508,8 @@ def test_the_checks_use_the_limits_of_the_tenant(world: World, tenant: Tenant) -
             quantity_medium="1.20",
         )
         item = make_item("A")
-        bought(item, "1.5000", ordered=TODAY - timedelta(days=29))
-        bought(item, "0.1000", ordered=TODAY - timedelta(days=30))
+        bought(item, "1.5000", ordered=today() - timedelta(days=29))
+        bought(item, "0.1000", ordered=today() - timedelta(days=30))
         order(world)
         assert load_risk_thresholds(None).price_above_high == 200
     checks = outcomes(world)

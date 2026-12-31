@@ -44,6 +44,7 @@ from proposals.states import ApprovalMismatch, IllegalTransition, change_state
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
+from tests.dates import today
 from tests.harness.registry import view_target
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
@@ -60,7 +61,7 @@ from tests.test_proposal_decisions import (
 )
 from tests.test_proposal_expiry import at
 from tests.test_proposal_states import a_proposal, approve_now, order_now, raw_state
-from tests.test_proposals import TODAY, forecast_run, make_item, tenant
+from tests.test_proposals import forecast_run, make_item, tenant
 from tests.test_risk_checks import bought
 
 __all__ = ["tenant"]  # the fixture
@@ -474,13 +475,13 @@ def test_the_person_is_checked_after_the_last_wait(
 def split_order(order: Proposal) -> None:
     RiskSettings.objects.update(split_amount="100.00")
     other = Item.objects.create(sku="B", name="b", stock_unit="bag")
-    bought(other, "1.0000", quantity="40.010", ordered=TODAY)
+    bought(other, "1.0000", quantity="40.010", ordered=today())
 
 
 def duplicate(order: Proposal) -> None:
     """Two that are equally similar. The engine tests show that their order does not matter."""
     for quantity in (23, 25):
-        bought(Item.objects.get(sku="A"), quantity=quantity, ordered=TODAY)
+        bought(Item.objects.get(sku="A"), quantity=quantity, ordered=today())
 
 
 def quantity(order: Proposal) -> None:
