@@ -1529,7 +1529,10 @@ export interface components {
             readonly item_name: string | null;
             /** @description The reason in words, with its numbers, the last time that it was high risk. */
             readonly message: string;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description When it became high risk.
+             */
             found_at: string;
             /**
              * Format: date-time

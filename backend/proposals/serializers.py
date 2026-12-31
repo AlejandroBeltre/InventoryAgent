@@ -359,7 +359,7 @@ class EarlierHighRiskSerializer(serializers.Serializer[Any]):
     message = serializers.SerializerMethodField(
         help_text="The reason in words, with its numbers, the last time that it was high risk."
     )
-    found_at = serializers.DateTimeField(source="check.created_at")
+    found_at = serializers.DateTimeField(help_text="When it became high risk.")
     cleared_at = serializers.DateTimeField(
         help_text="When the checks no longer called it high risk."
     )

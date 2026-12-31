@@ -36,7 +36,7 @@ from proposals.models import (
     RiskCheck,
     State,
 )
-from proposals.risk import risk_severity, with_risk
+from proposals.risk import earlier_high_risks, risk_severity, with_risk
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -821,10 +821,18 @@ def test_an_earlier_high_risk_is_shown_once_and_only_while_none_is_left(
         shown: list[dict[str, Any]] = detail(risky, approver)["earlier_high_risks"]
         return shown
 
+    def found(revision: int) -> datetime:
+        with tenant_context(tenant):
+            check: RiskCheck = RiskCheck.objects.get(kind="BUDGET_CAP", revision=revision)
+            return check.created_at
+
     assert look_again("2.00") == []  # high for other numbers
-    assert len(look_again(None)) == 1
+    (was,) = look_again(None)
+    assert "60 of 2)" in was["message"]
+    assert datetime.fromisoformat(was["found_at"]) == found(1)  # since then, not since revision 2
     assert look_again("3.00") == []  # high again
     (was,) = look_again(None)
+    assert datetime.fromisoformat(was["found_at"]) == found(4)  # it had gone in between
     with tenant_context(tenant):
         # The last time that it was high counts, with its numbers.
         last = RiskCheck.objects.get(kind="BUDGET_CAP", revision=4)
@@ -832,6 +840,11 @@ def test_an_earlier_high_risk_is_shown_once_and_only_while_none_is_left(
         assert "60 of 3)" in was["message"]
     with_viewer = detail(risky, world.a.users["viewer"])
     assert with_viewer["earlier_high_risks"] == [was]
+    with tenant_context(tenant):
+        read = with_risk(Proposal.objects.all()).get(pk=risky.pk)
+        assert len(earlier_high_risks(read)) == 1
+    with tenant_context(world.b.tenant):
+        assert earlier_high_risks(read) == []  # nothing of another organisation
 
 
 def test_an_order_that_was_never_high_risk_has_no_earlier_flag(

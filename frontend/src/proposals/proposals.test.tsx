@@ -288,8 +288,9 @@ describe("one proposal", () => {
   });
 
   test("in Spanish", async () => {
-    const { calls } = server("viewer", { [READ]: detail({ approve_refusal: "role", reject_refusal: "role" }) });
+    const { calls } = server("viewer", { [READ]: detail({ approve_refusal: "role", reject_refusal: "role", earlier_high_risks: [{ id: 11, kind: "BUDGET_CAP", item_name: null, message: "Este pedido supera el presupuesto.", found_at: "2026-12-28T13:10:00Z", cleared_at: "2026-12-28T15:45:00Z", edited_by: null }] }) });
     await open("/proposals/1042", "es");
+    expect(await screen.findByRole("note")).toHaveTextContent(/Antes, esta orden era de riesgo alto.*Tope de presupuesto.*Detectado: .*al repetir los controles$/);
     expect(await screen.findByText(/^Su rol \(.+\) puede leer esta propuesta/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ver el cálculo: Arroz selecto" })).toBeInTheDocument();
     expect(calls.find((call) => call.path === "/api/proposals/1042/")?.headers.get("Accept-Language")).toBe("es");

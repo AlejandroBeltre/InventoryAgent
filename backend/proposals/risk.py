@@ -157,6 +157,7 @@ class EarlierHighRisk:
     """A check that was high risk in an earlier revision of an order that is not high risk now."""
 
     check: RiskCheck  # as it was the last time that it was HIGH
+    found_at: datetime  # when it became HIGH, without a break until then
     cleared_at: datetime
     # Who edited the order just then. None: the checks ran again on the same contents.
     edited_by: Any
@@ -172,12 +173,17 @@ def earlier_high_risks(proposal: Any) -> list[EarlierHighRisk]:
     if proposal.revision == 1 or risk_severity(proposal) == RiskSeverity.HIGH:
         return []
     earlier = RiskCheck.objects.filter(proposal=proposal, revision__lt=proposal.revision)
-    last = {
-        (check.kind, check.line_id): check
-        for check in earlier.filter(severity=RiskSeverity.HIGH.value)
+    last: dict[tuple[str, int | None], tuple[RiskCheck, datetime]] = {}
+    for check in (
+        earlier.filter(severity=RiskSeverity.HIGH.value)
         .select_related("line")
         .order_by("revision", "pk")
-    }
+    ):
+        key = (check.kind, check.line_id)
+        before, found_at = last.get(key, (None, check.created_at))
+        if before is not None and before.revision + 1 != check.revision:
+            found_at = check.created_at  # it had gone in between
+        last[key] = (check, found_at)
     if not last:
         return []
     # Every new revision has new checks: an edit and a re-check are all that makes one.
@@ -189,8 +195,10 @@ def earlier_high_risks(proposal: Any) -> list[EarlierHighRisk]:
     )
     editors = {edit.revision: edit.edited_by for edit in proposal.edits.select_related("edited_by")}
     found = [
-        EarlierHighRisk(check, checked_at[check.revision + 1], editors.get(check.revision + 1))
-        for check in last.values()
+        EarlierHighRisk(
+            check, found_at, checked_at[check.revision + 1], editors.get(check.revision + 1)
+        )
+        for check, found_at in last.values()
     ]
     return sorted(found, key=lambda risk: (-risk.check.revision, risk.check.pk))
 
