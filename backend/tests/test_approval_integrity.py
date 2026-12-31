@@ -734,6 +734,25 @@ def test_only_an_ordered_or_cancelled_order_has_a_placement(
                 commit()
 
 
+@POSTGRES
+def test_every_trigger_function_has_a_fixed_search_path(db: None) -> None:
+    """Migration 0013. A function that is created or replaced later has to set it too."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            r"""
+            SELECT DISTINCT p.proname, p.proconfig
+              FROM pg_trigger t
+              JOIN pg_class c ON c.oid = t.tgrelid
+              JOIN pg_proc p ON p.oid = t.tgfoid
+             WHERE NOT t.tgisinternal AND c.relname LIKE 'proposals\_%'
+            """
+        )
+        settings = dict(cursor.fetchall())
+    assert {"proposals_approval_severity", "proposals_decision_fits_state"} <= settings.keys()
+    wrong = {n: c for n, c in settings.items() if c != ["search_path=public, pg_temp"]}
+    assert wrong == {}
+
+
 # ---- approvals from before the severity was recorded --------------------------------------------
 
 
