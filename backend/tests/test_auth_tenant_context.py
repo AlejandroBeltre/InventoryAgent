@@ -217,6 +217,8 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
         "accounts:mfa-replace-confirm": TenantRequired,
         # S2-25: the OpenAPI schema (also gated by API_SCHEMA_ENABLED).
         "api-schema": TenantRequired,
+        # The Swagger UI page: a public static shell (same gate); the schema it loads is not public.
+        "api-docs": AllowAny,
     }
     seen: dict[str, Any] = {}
     for route in enumerate_routes("config.urls"):

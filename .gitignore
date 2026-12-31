@@ -54,3 +54,6 @@ backend/order-pdfs/
 # Private project documents (SOW, planning, design, security reviews, runbooks).
 # They stay on the owner's computer and in the project's shared files, never in this public repo.
 /docs/
+
+# Claude Code agent worktrees (local checkouts, never part of the repository)
+.claude/worktrees/
