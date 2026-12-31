@@ -17,13 +17,28 @@ from accounts.permissions import TenantRequired
 from django.conf import settings
 from drf_spectacular.renderers import OpenApiJsonRenderer2, OpenApiYamlRenderer
 from drf_spectacular.utils import extend_schema
+from drf_spectacular.views import SpectacularSwaggerView
 from rest_framework.exceptions import NotFound
+from rest_framework.permissions import AllowAny
 from rest_framework.renderers import JSONRenderer
 from rest_framework.request import Request
 from rest_framework.response import Response
 from tenants.api import TenantAPIView
 
 from .openapi import build_schema
+
+
+class ApiDocsView(SpectacularSwaggerView):
+    """Serve the local interactive UI while keeping schema access tenant-authenticated."""
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+    url_name = "api-schema"
+
+    def initial(self, request: Request, *args: Any, **kwargs: Any) -> None:
+        if not settings.API_SCHEMA_ENABLED:
+            raise NotFound()
+        super().initial(request, *args, **kwargs)
 
 
 class ApiSchemaView(TenantAPIView):
