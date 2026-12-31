@@ -248,8 +248,8 @@ describe("editing an order", () => {
     expect(sent(calls)).toEqual([{ content_hash: "v1:abc", lines: [{ line: 601, quantity: "50" }], remove: [] }]);
   });
 
-  test("after a save without an answer it never says that nothing was saved", async () => {
-    server("buyer", { [EDIT]: [() => apiError(504, "server_error"), () => apiError(409, "proposal_changed")] });
+  test.each([500, 504])("after a save that failed with %i it never says that nothing was saved", async (status) => {
+    server("buyer", { [EDIT]: [() => apiError(status, "server_error"), () => apiError(409, "proposal_changed")] });
     const u = await startEditing();
     await fill(u, RICE, "40");
     await press(u, "proposal.edit_save");
