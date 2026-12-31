@@ -4,7 +4,7 @@ name: chronos
 
 on:
   pull_request:
-    paths: &paths
+    paths:
       - engine/pyproject.toml
       - engine/src/engine/forecasting/**
       - engine/src/engine/backtest.py
@@ -18,9 +18,6 @@ on:
       - engine/tests/test_goldens.py
       - engine/tests/golden/chronos2.json
       - .github/workflows/chronos.yml
-  push:
-    branches: [main]
-    paths: *paths
 
 permissions:
   contents: read

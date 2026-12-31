@@ -1,20 +1,25 @@
+# Called by ci.yml, which chooses the suites and holds the required check.
 name: backend
 
 on:
-  pull_request:
-  push:
-    branches: [main]
+  workflow_call:
+    inputs:
+      backend:
+        description: Run the backend and approval integrity suites
+        type: boolean
+        required: true
+      engine:
+        description: Run the engine suite
+        type: boolean
+        required: true
 
 permissions:
   contents: read
 
-concurrency:
-  group: backend-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   backend:
     name: backend (ruff, mypy, pytest)
+    if: inputs.backend
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -110,10 +115,11 @@ jobs:
           APP_URL: postgres://inventory_app:inventory_app@localhost:5432/inventory
         run: bash .github/scripts/check-client-tables-no-delete.sh
 
-  # NFR-3, AC-2 (S5-10). A job of its own, so that it can be a required check and its failure has a
-  # name. The suite refuses to pass here on another database than PostgreSQL.
+  # NFR-3, AC-2 (S5-10). A job of its own, so that its failure has a name. It runs with every
+  # change to the backend or to the engine's code. The suite refuses to pass here on another database than PostgreSQL.
   approval-integrity:
     name: approval integrity (pytest)
+    if: inputs.backend
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -147,7 +153,8 @@ jobs:
         run: make test-approval
 
   engine:
-    name: engine (mypy, pytest)
+    name: engine (ruff, mypy, pytest)
+    if: inputs.engine
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -157,7 +164,9 @@ jobs:
           cache: pip
           cache-dependency-path: engine/pyproject.toml
       - name: Install
-        run: pip install -e "engine[dev]"
+        run: pip install -e "engine[dev]" "ruff>=0.8"
+      - name: ruff (engine)
+        run: ruff check engine && ruff format --check engine
       - name: mypy (engine)
         working-directory: engine
         run: mypy src tests
