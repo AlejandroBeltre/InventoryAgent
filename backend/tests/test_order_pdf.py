@@ -43,12 +43,13 @@ from pypdf import PdfReader
 from tenants.context import tenant_context
 from tenants.models import Tenant, TenantQuerySet
 
+from tests.dates import today
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
 from tests.mfa_helpers import enable_mfa
 from tests.test_proposal_decisions import POSTGRES, answer, detail, post
 from tests.test_proposal_states import a_proposal, approve_now, move, plan_of_run
-from tests.test_proposals import TODAY, add_forecast, forecast_run, generate, get, make_item, tenant
+from tests.test_proposals import add_forecast, forecast_run, generate, get, make_item, tenant
 
 __all__ = ["tenant"]  # the fixture
 
@@ -503,7 +504,7 @@ def record(
             "supplier": order.supplier_id,
             "item": order.lines.get().item_id,
             "use_default_location": True,
-            "ordered_date": TODAY.isoformat(),
+            "ordered_date": today().isoformat(),
             "quantity": str(quantity),
             "unit_cost": "2.0000",
             **({"proposal": order.pk} if named else {}),
@@ -547,13 +548,13 @@ def position(order: Proposal) -> Any:
     """(on order, the approved part of it that no purchase records, the proposals of that part)"""
     item = order.lines.get().item_id
     location = Location.objects.get(is_default=True)
-    found = read_positions([item], location_id=location.pk, as_of=TODAY)[item]
+    found = read_positions([item], location_id=location.pk, as_of=today())[item]
     return found.on_order, found.approved_open, found.open_proposals
 
 
 def spent(order: Proposal) -> Any:
     """The open amount of the order in the budget and split order checks."""
-    rows = [row for row in read_spending(TODAY) if row.proposal_id == order.pk]
+    rows = [row for row in read_spending(today()) if row.proposal_id == order.pk]
     return rows[0].amount if rows else None
 
 
@@ -562,7 +563,7 @@ def test_a_purchase_records_the_order_it_names_up_to_its_quantity(
 ) -> None:
     with tenant_context(order.tenant):
         assert position(order) == (24, 24, (order.pk,))
-    response = record(world, order, 10, received_date=TODAY.isoformat())
+    response = record(world, order, 10, received_date=today().isoformat())
     assert response.status_code == 201, response.content
     assert response.json()["proposal"] == order.pk
     with tenant_context(order.tenant):
@@ -597,7 +598,7 @@ def move_back(table: str, column: str, days: int) -> None:
 def test_what_a_purchase_leaves_open_of_the_order_it_names(
     world: World, order: Proposal, quantity: int, cost: str, units: int, money: int | None
 ) -> None:
-    changes: dict[str, Any] = {"unit_cost": cost, "received_date": TODAY.isoformat()}
+    changes: dict[str, Any] = {"unit_cost": cost, "received_date": today().isoformat()}
     assert record(world, order, quantity, **changes).status_code == 201
     with tenant_context(order.tenant):
         assert order.lines.get().amount == 60
@@ -637,7 +638,7 @@ def test_a_purchase_settles_no_other_order_than_the_one_it_names(
 ) -> None:
     with tenant_context(order.tenant):
         other = second_order(world, order)
-        record(world, other, 24, unit_cost="2.5", received_date=TODAY.isoformat())
+        record(world, other, 24, unit_cost="2.5", received_date=today().isoformat())
         # Without its name the oldest order would be the recorded one.
         assert position(order) == (24, 24, (order.pk,))
         assert spent(order) is not None and spent(other) is None
@@ -649,7 +650,7 @@ def test_cancelling_a_delivered_order_hides_no_other_order(
 ) -> None:
     buyer = world.a.users["buyer"]
     with tenant_context(order.tenant):
-        record(world, order, 24, named=named, received_date=TODAY.isoformat())
+        record(world, order, 24, named=named, received_date=today().isoformat())
         other = second_order(world, order)
         assert position(order) == (24, 24, (other.pk,))
         before = spent(other)
@@ -667,7 +668,7 @@ def test_the_purchase_of_a_cancelled_order_is_not_on_order_when_it_names_it(
         record(world, order, 24, named=named)
         cancel(order, world.a.users["buyer"])
         assert position(order) == (left, 0, ())
-        assert sum(row.amount for row in read_spending(TODAY)) == 48  # the purchase still counts
+        assert sum(row.amount for row in read_spending(today())) == 48  # the purchase still counts
 
 
 def test_a_cancelled_order_takes_only_its_own_quantity_from_what_is_on_order(
@@ -747,7 +748,7 @@ def test_an_old_link_does_not_stop_a_received_date(world: World, order: Proposal
         )
     client = World.client_for(world.a.users["buyer"])
     url = reverse("history:purchase-detail", args=[purchase])
-    response = client.patch(url, {"received_date": TODAY.isoformat()}, format="json")
+    response = client.patch(url, {"received_date": today().isoformat()}, format="json")
     assert response.status_code == 200, response.content
     response = client.patch(url, {"proposal": None}, format="json")
     assert response.status_code == 200 and response.json()["proposal"] is None
