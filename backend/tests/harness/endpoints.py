@@ -47,7 +47,7 @@ from tenants.context import tenant_context
 from tenants.models import Tenant
 
 from core.health import health
-from core.schema_view import ApiSchemaView
+from core.schema_view import ApiDocsView, ApiSchemaView
 from tests.membership_helpers import member
 from tests.mfa_helpers import enable_mfa
 
@@ -69,6 +69,14 @@ ALLOWLIST.allow(
     "every tenant; reads and writes no tenant-owned model. Off unless API_SCHEMA_ENABLED, and "
     "then only for an authenticated member of a tenant; covered by tests/test_openapi_schema.py.",
     view=ApiSchemaView,
+)
+ALLOWLIST.allow(
+    "api-docs",
+    "Swagger UI page: a static HTML shell with nothing about the caller; reads and writes no "
+    "tenant-owned model and does not contain the schema, which it loads from api-schema with the "
+    "caller's own access token. Public by design, off unless API_SCHEMA_ENABLED; covered by "
+    "tests/test_openapi_schema.py.",
+    view=ApiDocsView,
 )
 
 # S2-01: the authentication endpoints. None of them reads or writes a tenant-owned model, so
