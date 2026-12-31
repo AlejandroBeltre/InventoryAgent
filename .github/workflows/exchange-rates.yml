@@ -4,13 +4,10 @@ name: exchange-rates
 
 on:
   pull_request:
-    paths: &paths
+    paths:
       - backend/exchange_rates/ecb.py
       - backend/tests/test_exchange_rates.py
       - .github/workflows/exchange-rates.yml
-  push:
-    branches: [main]
-    paths: *paths
 
 permissions:
   contents: read
