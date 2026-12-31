@@ -820,5 +820,19 @@
   "proposal.edited_quantity": "Quantity changed",
   "proposal.edited_reasoning": "This is the calculation of the system. A person changed the quantity to {quantity}.",
   "proposal.removed_title": "Removed from this order",
-  "proposal.removed_body": "A person removed these items, so this order does not include them. New proposals may include them again."
+  "proposal.removed_body": "A person removed these items, so this order does not include them. New proposals may include them again.",
+  "proposal.download_pdf": "Download PDF",
+  "proposal.pdf_name": "purchase-order-{id}",
+  "proposal.place": "Mark as ordered",
+  "proposal.place_title": "Mark this order as ordered?",
+  "proposal.place_note": "Do this once you have placed the order with the supplier. The system does not contact the supplier.",
+  "proposal.place_final": "The reference cannot be changed later.",
+  "proposal.place_later": "Not yet",
+  "proposal.reference": "Order reference",
+  "proposal.reference_hint": "The number the supplier gave this order, or your own number for it.",
+  "proposal.placed_toast": "Order marked as ordered",
+  "proposal.placed_by": "Marked as ordered by",
+  "proposal.placed_on": "Marked as ordered on",
+  "proposal.place_inactive": "The supplier, an item or a supplier part of this order was deactivated after the approval. Until it is active again, nobody can download this order or mark it as ordered.",
+  "err.proposal_changed_place": "This order changed while you were reading it. It was not marked as ordered. Review the current version, and check it against what you ordered from the supplier."
 }

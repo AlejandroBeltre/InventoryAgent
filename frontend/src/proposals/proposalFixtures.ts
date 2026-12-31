@@ -160,6 +160,18 @@ export const APPROVED: ProposalDetail = {
   approval: { id: 1, approved_by: APPROVER, approved_at: APPROVED_AT, reason: "Needed", justification: "", revision: 1, risk_severity: null, content_hash: "v1:abc", voided_at: null, voided_by: null },
 };
 
+/** The same order as a buyer sees it, who can print it and mark it as ordered. */
+export const TO_PLACE: ProposalDetail = { ...APPROVED, mark_ordered_refusal: null, pdf_refusal: null };
+
+/** The same order, after a buyer placed it with the supplier. */
+export const placedAs = (reference: string, at = "2026-12-28T15:00:00Z"): ProposalDetail => ({
+  ...TO_PLACE,
+  state: "ordered",
+  state_changed_at: at,
+  mark_ordered_refusal: "proposal_already_ordered",
+  placement: { order_reference: reference, placed_by: BUYER, placed_at: at },
+});
+
 /** The same order, after a buyer cancelled it. */
 export function cancelledFrom(from: "approved" | "ordered", reason: string, at = "2026-12-28T15:00:00Z"): ProposalDetail {
   const approval = APPROVED.approval && { ...APPROVED.approval, voided_at: at, voided_by: BUYER };

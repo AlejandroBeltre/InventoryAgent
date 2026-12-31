@@ -127,7 +127,7 @@ export function useEdit(contents: ProposalContents, reload: () => void): Edit {
       if (refused !== null) {
         refuse(current, { problems: refused, refusal: null });
       } else if (!endsSession(error)) {
-        setUnsure((before) => (isApiError(error) && error.status < 502 ? before : true));
+        setUnsure((before) => (isApiError(error) && error.status < 500 ? before : true));
         // When the session ended the sign-in dialog says so, and the form stays as it is.
         failure.set(error);
         setFocus({ id: EDIT_FAILURE });

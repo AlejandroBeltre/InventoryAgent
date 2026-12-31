@@ -1,9 +1,9 @@
 // Endpoint functions for purchase order proposals (S5-09). Thin and typed; no state.
 
-import { apiRequest } from "./client";
+import { apiDownload, apiRequest } from "./client";
 import { allPages, MAX_PAGE_SIZE, withQuery, type QueryOf } from "./query";
 import type { paths } from "./schema";
-import type { ApproveRequest, CancelRequest, EditRequest, ItemPlan, Page, Proposal, ProposalDetail, ProposalLine, ProposalRun, RejectRequest, RiskCheck } from "./types";
+import type { ApproveRequest, CancelRequest, EditRequest, ItemPlan, MarkOrderedRequest, Page, Proposal, ProposalDetail, ProposalLine, ProposalRun, RejectRequest, RiskCheck } from "./types";
 
 const RUNS = "/api/proposal-runs/" satisfies keyof paths;
 const PROPOSALS = "/api/proposals/" satisfies keyof paths;
@@ -79,4 +79,14 @@ export function cancelProposal(id: number, body: CancelRequest): Promise<Proposa
 /** Change quantities and remove lines before a decision. Names only what changes. */
 export function editProposal(id: number, body: EditRequest): Promise<ProposalDetail> {
   return apiRequest(`${PROPOSALS}${String(id)}/edit/`, { method: "POST", body });
+}
+
+/** Record that a person placed the approved order with the supplier. Nothing is sent to the supplier. */
+export function markOrdered(id: number, body: MarkOrderedRequest): Promise<ProposalDetail> {
+  return apiRequest(`${PROPOSALS}${String(id)}/mark-ordered/`, { method: "POST", body });
+}
+
+/** The approved or ordered order as a PDF, in the language of the app. */
+export function downloadOrderPdf(id: number): Promise<Blob> {
+  return apiDownload(`${PROPOSALS}${String(id)}/pdf/`);
 }

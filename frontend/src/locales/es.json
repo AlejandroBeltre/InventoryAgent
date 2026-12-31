@@ -820,5 +820,19 @@
   "proposal.edited_quantity": "Cantidad cambiada",
   "proposal.edited_reasoning": "Este es el cálculo del sistema. Una persona cambió la cantidad a {quantity}.",
   "proposal.removed_title": "Quitados de esta orden",
-  "proposal.removed_body": "Una persona quitó estos artículos, así que esta orden no los incluye. Las propuestas nuevas pueden incluirlos otra vez."
+  "proposal.removed_body": "Una persona quitó estos artículos, así que esta orden no los incluye. Las propuestas nuevas pueden incluirlos otra vez.",
+  "proposal.download_pdf": "Descargar PDF",
+  "proposal.pdf_name": "orden-de-compra-{id}",
+  "proposal.place": "Marcar como pedida",
+  "proposal.place_title": "¿Marcar esta orden como pedida?",
+  "proposal.place_note": "Hágalo cuando ya haya hecho el pedido al proveedor. El sistema no se comunica con el proveedor.",
+  "proposal.place_final": "La referencia no se puede cambiar después.",
+  "proposal.place_later": "Todavía no",
+  "proposal.reference": "Referencia del pedido",
+  "proposal.reference_hint": "El número que el proveedor le dio a este pedido, o el suyo propio.",
+  "proposal.placed_toast": "Orden marcada como pedida",
+  "proposal.placed_by": "Marcada como pedida por",
+  "proposal.placed_on": "Marcada como pedida el",
+  "proposal.place_inactive": "El proveedor, un artículo o una relación proveedor-artículo de esta orden se desactivó después de la aprobación. Hasta que vuelva a estar activo, nadie puede descargar esta orden ni marcarla como pedida.",
+  "err.proposal_changed_place": "Esta orden cambió mientras la leía. No se marcó como pedida. Revise la versión actual y compárela con lo que pidió al proveedor."
 }

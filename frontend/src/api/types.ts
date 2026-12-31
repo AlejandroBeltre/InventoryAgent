@@ -91,6 +91,7 @@ export type ApproveRequest = Schemas["ApproveRequest"];
 export type CancelRequest = Schemas["CancelRequest"];
 export type EditRequest = Schemas["EditRequest"];
 export type RemovedLine = Schemas["RemovedLine"];
+export type MarkOrderedRequest = Schemas["MarkOrderedRequest"];
 export type RecentCancellation = Schemas["RecentCancellation"];
 
 export type CountSource = Schemas["SourceEnum"];

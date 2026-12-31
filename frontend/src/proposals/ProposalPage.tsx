@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
 
 import { useOnline } from "../api/connectivity";
-import { readProposal, type ProposalContents } from "../api/proposals";
+import { isApiError } from "../api/errors";
+import { downloadOrderPdf, readProposal, type ProposalContents } from "../api/proposals";
 import type { ProposalDetail } from "../api/types";
 import { Banner, ErrorBanner } from "../components/Banner";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -15,6 +16,8 @@ import { useLoad } from "../data/useLoad";
 import type { ErrorText } from "../i18n/errorText";
 import { formatDay } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
+import { DownloadButton } from "../imports/DownloadButton";
+import { useDownload } from "../imports/useDownload";
 import { ErrorState, LoadingState, NotFoundState } from "../shell/States";
 import { DecideDialog } from "./DecideDialog";
 import { DecisionCard } from "./DecisionCard";
@@ -82,12 +85,34 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
   const { version } = decision.failure;
   const banner = useRef<HTMLDivElement>(null);
   const off = !online || loading; // a newer version may be on its way
+  const download = useDownload();
+  const pdfBanner = useRef<HTMLDivElement>(null);
+  const { error: pdfError, version: pdfVersion } = download.failure;
+
+  const getPdf = async (): Promise<Blob> => {
+    decision.failure.clear();
+    edit.failure.clear();
+    try {
+      return await downloadOrderPdf(proposal.id);
+    } catch (problem) {
+      if (isApiError(problem) && problem.status === 409 && problem.code !== "proposal_busy") {
+        reload(); // cancelled or deactivated meanwhile: show what is true now
+      }
+      throw problem;
+    }
+  };
 
   useEffect(() => {
     if (version > 0) {
       banner.current?.focus();
     }
   }, [version]);
+
+  useEffect(() => {
+    if (pdfVersion > 0) {
+      pdfBanner.current?.focus();
+    }
+  }, [pdfVersion]);
 
   return (
     <>
@@ -109,6 +134,7 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
       </p>
       <Failure ref={banner} id="decision-error" error={decision.failure.error} onShowCurrent={decision.showCurrent} />
       <Failure id={EDIT_FAILURE} error={edit.failure.error} onShowCurrent={edit.showCurrent} />
+      {pdfError === null ? null : <ErrorBanner ref={pdfBanner} id="pdf-error" error={pdfError} />}
       <StateBanner proposal={proposal} state={state} />
       {draft === null ? (
         <div className="review">
@@ -130,6 +156,7 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
                     onClick={() => {
                       if (!off) {
                         decision.failure.clear();
+                        download.failure.clear();
                         edit.start();
                       }
                     }}
@@ -148,8 +175,10 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
             loading={loading}
             onDecide={(verdict) => {
               edit.failure.clear();
+              download.failure.clear();
               decision.open(verdict);
             }}
+            pdf={<DownloadButton download={download} label={t("proposal.download_pdf")} get={getPdf} fileName={`${t("proposal.pdf_name", { id: proposal.id })}.pdf`} />}
           />
         </div>
       ) : (
@@ -229,7 +258,7 @@ function CancelledBanner({ cancellation }: { cancellation: NonNullable<ProposalD
 function StateBanner({ proposal, state }: { proposal: ProposalDetail; state: ProposalState }): React.JSX.Element | null {
   const { t } = useTranslation();
   const { language } = useLanguage();
-  const { approval, cancellation, state_changed_at: changed, replaced_by_run: replacedBy, expires_at: expires } = proposal;
+  const { approval, cancellation, placement, state_changed_at: changed, replaced_by_run: replacedBy, expires_at: expires } = proposal;
   const title = t(`proposal.state.${state}`);
   switch (state) {
     case "approved":
@@ -239,7 +268,11 @@ function StateBanner({ proposal, state }: { proposal: ProposalDetail; state: Pro
         </Banner>
       );
     case "ordered":
-      return <Banner kind="success" title={title} />;
+      return (
+        <Banner kind="success" title={title}>
+          {placement === null ? null : <p>{t("proposal.ordered_body", { reference: placement.order_reference })}</p>}
+        </Banner>
+      );
     case "expired":
       return (
         <Banner kind="warning" title={title}>
