@@ -23,6 +23,8 @@
 --
 -- Every other table gets full DML.
 --
+-- TEMPORARY OBJECTS (S5-15): only the owner may create them in this database.
+--
 -- FAIL CLOSED: the script aborts (non-zero exit) if a table in schema public is not in its list:
 -- any table whose name contains 'audit', and any table with a `deleted_at` column. So a new
 -- audit or client table can never silently get full DML.
@@ -79,6 +81,8 @@ REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM PUBLIC;
 REVOKE CREATE ON SCHEMA public FROM :"app_role";
 GRANT USAGE ON SCHEMA public TO :"app_role";
+SELECT format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC, %I', current_database(), :'app_role')
+\gexec
 
 -- 2. Full DML for the app role on every table, and use of every sequence.
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO :"app_role";
@@ -123,6 +127,11 @@ BEGIN
   IF open_tables IS NOT NULL THEN
     RAISE EXCEPTION 'role % can still DELETE or TRUNCATE: %. Remove its inherited rights.',
       current_setting('grants.app_role'), open_tables;
+  END IF;
+  -- Also when the REVOKE above only warned, because the script did not run as the database owner.
+  IF has_database_privilege(current_setting('grants.app_role'), current_database(), 'TEMPORARY') THEN
+    RAISE EXCEPTION 'role % still has TEMPORARY on database %. Run this as the database owner and remove its inherited rights.',
+      current_setting('grants.app_role'), current_database();
   END IF;
 END
 $$;

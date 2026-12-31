@@ -1,9 +1,9 @@
-import type { ForecastDetail, ItemPlan, Proposal, ProposalDetail, ProposalLine, ProposalRun, RiskCheck } from "../api/types";
+import type { ForecastDetail, ItemPlan, Proposal, ProposalDetail, ProposalLine, ProposalRun, RecentCancellation, RiskCheck } from "../api/types";
 
 // Answers of the proposal API for the component tests and the browser test. Plain data: the browser
 // test runs outside Vite.
 
-const BUYER = { id: 8, email: "carla.nunez@costanorte.example" };
+export const BUYER = { id: 8, email: "carla.nunez@costanorte.example" };
 export const APPROVER = { id: 7, email: "maria.perez@costanorte.example" };
 
 export const PROPOSAL_RUN: ProposalRun = { id: 5, forecast_run: 71, as_of: "2026-12-27", total_items: 16, order_items: 8, no_order_items: 3, insufficient_items: 4, failed_items: 1, created_at: "2026-12-28T13:10:00Z" };
@@ -147,6 +147,28 @@ export const OIL_LINE: ProposalLine = {
     numbers: { demand_from: null, demand_to: null, missing_sales_weeks: null, expected_demand: null, reorder_point: null, position: "8.000", shortage: "42.000", packs: 2, quantity: "46.000", above_maximum: "4.000" },
   },
 };
+
+const APPROVED_AT = "2026-12-28T14:02:00Z";
+
+/** Approved by a person: a buyer or an administrator can cancel it. */
+export const APPROVED: ProposalDetail = {
+  ...DETAIL,
+  state: "approved",
+  state_changed_at: APPROVED_AT,
+  approve_refusal: "proposal_not_waiting",
+  reject_refusal: "proposal_not_waiting",
+  cancel_refusal: null,
+  approval: { id: 1, approved_by: APPROVER, approved_at: APPROVED_AT, reason: "Needed", justification: "", revision: 1, risk_severity: null, content_hash: "v1:abc", voided_at: null, voided_by: null },
+};
+
+/** The same order, after a buyer cancelled it. */
+export function cancelledFrom(from: "approved" | "ordered", reason: string, at = "2026-12-28T15:00:00Z"): ProposalDetail {
+  const approval = APPROVED.approval && { ...APPROVED.approval, voided_at: at, voided_by: BUYER };
+  return { ...APPROVED, state: "cancelled", state_changed_at: at, cancel_refusal: "proposal_not_approved", approval, cancellation: { cancelled_by: BUYER, cancelled_at: at, cancelled_from: from, reason, content_hash: "v1:abc" } };
+}
+
+/** The oil of the proposal was in an order that had been placed. */
+export const CANCELLED_BEFORE: RecentCancellation = { item: 2, proposal: 1035, quantity: "23.000", stock_unit: "box", cancelled_from: "ordered", cancelled_at: "2026-12-22T13:40:00Z", reason: "Late <b>again</b>" };
 
 type Numbers = RiskCheck["numbers"];
 const NO_NUMBERS = {} as Numbers; // the screens show the message, never these

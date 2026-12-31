@@ -1,0 +1,79 @@
+# The checks of a pull request. Only the suites that its changes can affect run; the rules are in
+# .github/scripts/affected_suites.py. Nothing runs again on `main`: its ruleset asks for `CI result`
+# on a branch that is up to date, so what is merged is exactly what was tested here.
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: choose suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.suites.outputs.backend }}
+      engine: ${{ steps.suites.outputs.engine }}
+      frontend: ${{ steps.suites.outputs.frontend }}
+    steps:
+      # The merge of the pull request into `main`, and its two parents. The first parent is `main`.
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Test the rules
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'
+      - name: Choose the suites
+        id: suites
+        run: |
+          set -o pipefail
+          git diff -z --name-only --no-renames HEAD^1 HEAD \
+            | python3 .github/scripts/affected_suites.py | tee -a "$GITHUB_OUTPUT" "$GITHUB_STEP_SUMMARY"
+
+  backend:
+    needs: changes
+    if: needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true'
+    uses: ./.github/workflows/backend.yml
+    with:
+      backend: ${{ needs.changes.outputs.backend == 'true' }}
+      engine: ${{ needs.changes.outputs.engine == 'true' }}
+
+  frontend:
+    needs: changes
+    if: needs.changes.outputs.frontend == 'true'
+    uses: ./.github/workflows/frontend.yml
+
+  # The one required check. It always reports, and it passes only when each chosen suite passed. A
+  # skipped job counts as passed on GitHub, so requiring the suites themselves would let a pull
+  # request through when `choose suites` fails.
+  result:
+    name: CI result
+    needs: [changes, backend, frontend]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every chosen suite passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          BACKEND_CHOSEN: ${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.engine == 'true' }}
+          BACKEND: ${{ needs.backend.result }}
+          FRONTEND_CHOSEN: ${{ needs.changes.outputs.frontend == 'true' }}
+          FRONTEND: ${{ needs.frontend.result }}
+        run: |
+          failed=0
+          check() { # name, result, expected result
+            echo "$1: $2 (expected $3)"
+            [ "$2" = "$3" ] || failed=1
+          }
+          expected() { if [ "$1" = true ]; then echo success; else echo skipped; fi; }
+          check "choose suites" "$CHANGES" success
+          check "backend and engine" "$BACKEND" "$(expected "$BACKEND_CHOSEN")"
+          check "frontend" "$FRONTEND" "$(expected "$FRONTEND_CHOSEN")"
+          exit "$failed"

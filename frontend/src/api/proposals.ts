@@ -3,7 +3,7 @@
 import { apiRequest } from "./client";
 import { allPages, MAX_PAGE_SIZE, withQuery, type QueryOf } from "./query";
 import type { paths } from "./schema";
-import type { ApproveRequest, ItemPlan, Page, Proposal, ProposalDetail, ProposalLine, ProposalRun, RejectRequest, RiskCheck } from "./types";
+import type { ApproveRequest, CancelRequest, ItemPlan, Page, Proposal, ProposalDetail, ProposalLine, ProposalRun, RejectRequest, RiskCheck } from "./types";
 
 const RUNS = "/api/proposal-runs/" satisfies keyof paths;
 const PROPOSALS = "/api/proposals/" satisfies keyof paths;
@@ -69,4 +69,9 @@ export function approveProposal(id: number, body: ApproveRequest): Promise<Propo
 
 export function rejectProposal(id: number, body: RejectRequest): Promise<ProposalDetail> {
   return apiRequest(`${PROPOSALS}${String(id)}/reject/`, { method: "POST", body });
+}
+
+/** Cancel an approved or ordered order, for good. */
+export function cancelProposal(id: number, body: CancelRequest): Promise<ProposalDetail> {
+  return apiRequest(`${PROPOSALS}${String(id)}/cancel/`, { method: "POST", body });
 }

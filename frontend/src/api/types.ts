@@ -89,6 +89,8 @@ export type ItemPlan = Schemas["ItemPlan"];
 export type RiskCheck = Schemas["RiskCheck"];
 export type RejectRequest = Schemas["RejectRequest"];
 export type ApproveRequest = Schemas["ApproveRequest"];
+export type CancelRequest = Schemas["CancelRequest"];
+export type RecentCancellation = Schemas["RecentCancellation"];
 
 export type CountSource = Schemas["SourceEnum"];
 export type AdjustmentReason = Schemas["ReasonEnum"];
