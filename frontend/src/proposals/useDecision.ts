@@ -2,14 +2,17 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isApiError } from "../api/errors";
-import { approveProposal, rejectProposal } from "../api/proposals";
-import type { ProposalDetail } from "../api/types";
+import { approveProposal, cancelProposal, rejectProposal } from "../api/proposals";
+import type { CancelRequest, ProposalDetail } from "../api/types";
 import { useToast } from "../components/toastContext";
 import { useFailure, type FailureState } from "../components/useFailure";
 import { formatNumber } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
 
-export type Verdict = "approve" | "reject";
+export type Verdict = "approve" | "reject" | "cancel";
+
+const NO_TEXTS: Readonly<Record<Verdict, string>> = { approve: "", reject: "", cancel: "" };
+const TOASTS = { approve: "proposal.approved_toast", reject: "proposal.rejected_toast", cancel: "proposal.cancelled_toast" } as const;
 
 /** The API's limit (backend/proposals/models.py REASON_LENGTH), in characters as Python counts them. */
 export const REASON_LENGTH = 1000;
@@ -28,7 +31,7 @@ export interface Decision {
   /** What is being decided: its dialog is open. */
   verdict: Verdict | null;
   open: (verdict: Verdict) => void;
-  cancel: () => void;
+  close: () => void;
   /** Kept when a dialog closes without a decision, one for each verdict. */
   text: string;
   setText: (text: string) => void;
@@ -44,16 +47,18 @@ export interface Decision {
 }
 
 /**
- * Approve or reject what is on the screen: the request names the hash of the contents, and to
- * approve the revision of the checks. The server decides whether it counts; nothing here does.
+ * Approve, reject or cancel what is on the screen: the request names the hash of the contents, to
+ * approve the revision of the checks, and to cancel the state. The server decides whether it counts; nothing here does.
  */
 export function useDecision(proposal: ProposalDetail, reload: () => void): Decision {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const toast = useToast();
   const failure = useFailure();
+  /** What the failure is about. */
+  const [failed, setFailed] = useState<Verdict | null>(null);
   const [verdict, setVerdict] = useState<Verdict | null>(null);
-  const [texts, setTexts] = useState<Record<Verdict, string>>({ approve: "", reject: "" });
+  const [texts, setTexts] = useState(NO_TEXTS);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [proving, setProving] = useState(false);
@@ -69,13 +74,12 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
 
   const send = async (chosen: Verdict): Promise<void> => {
     const written = texts[chosen].trim();
-    const { id, content_hash, revision } = proposal;
     setBusy(true);
     try {
-      await (chosen === "approve" ? approveProposal(id, { ...(needsJustification(proposal) ? { justification: written } : { reason: written }), content_hash, revision }) : rejectProposal(id, { reason: written, content_hash }));
+      await request(proposal, chosen, written);
       setVerdict(null);
-      setTexts({ approve: "", reject: "" });
-      toast(chosen === "approve" ? "proposal.approved_toast" : "proposal.rejected_toast");
+      setTexts(NO_TEXTS);
+      toast(TOASTS[chosen]);
       setRestarts((current) => current + 1);
       reload();
     } catch (error) {
@@ -86,6 +90,7 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
         setProblem(refused);
       } else {
         setVerdict(null);
+        setFailed(chosen);
         failure.set(error);
         if (isApiError(error) && !OUTDATED_CODES.has(error.code) && !RETRY_CODES.has(error.code) && error.status < 500) {
           reload(); // expired, decided by a colleague, or no longer allowed: show what is true now
@@ -96,6 +101,9 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
     }
   };
 
+  // The approved text of this code speaks of approving and rejecting.
+  const error = failed === "cancel" && failure.error?.code === "proposal_changed" ? { ...failure.error, text: t("err.proposal_changed_cancel") } : failure.error;
+
   return {
     verdict,
     open: (chosen) => {
@@ -103,7 +111,7 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
       setProblem(null);
       setVerdict(chosen);
     },
-    cancel: () => {
+    close: () => {
       if (!busy) {
         setProving(false);
         setVerdict(null);
@@ -135,13 +143,26 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
         void send(verdict);
       }
     },
-    failure,
+    failure: { ...failure, error },
     showCurrent: () => {
       failure.clear();
       setRestarts((current) => current + 1);
       reload();
     },
   };
+}
+
+function request(proposal: ProposalDetail, verdict: Verdict, text: string): Promise<ProposalDetail> {
+  const { id, content_hash, revision, state } = proposal;
+  switch (verdict) {
+    case "approve":
+      return approveProposal(id, { ...(needsJustification(proposal) ? { justification: text } : { reason: text }), content_hash, revision });
+    case "reject":
+      return rejectProposal(id, { reason: text, content_hash });
+    case "cancel":
+      // The API offers it in these two states only, and refuses any other.
+      return cancelProposal(id, { reason: text, content_hash, state: state as CancelRequest["state"] });
+  }
 }
 
 /** What the API says about the text, or null when the refusal is about something else. */

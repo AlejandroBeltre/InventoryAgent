@@ -1,9 +1,11 @@
 import type React from "react";
 import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link } from "react-router";
 
 import { getForecast } from "../api/forecasts";
-import type { CurrencyCode, ProposalLine } from "../api/types";
+import type { CurrencyCode, ProposalLine, RecentCancellation } from "../api/types";
+import { Banner } from "../components/Banner";
 import { Icon } from "../components/Icon";
 import { NOTHING, QuantityCell } from "../data/cells";
 import { useLoad } from "../data/useLoad";
@@ -11,7 +13,7 @@ import { Badge, TierBadge } from "../forecasts/badges";
 import { ForecastChart } from "../forecasts/ForecastChart";
 import { ForecastWeeks } from "../forecasts/WeekTable";
 import { formatDecimal, quantityText } from "../i18n/decimals";
-import { formatDate, formatNumber } from "../i18n/format";
+import { formatDate, formatDay, formatNumber } from "../i18n/format";
 import { unitWord } from "../i18n/units";
 import { useLanguage } from "../i18n/useLanguage";
 import { LoadFailedBanner, LoadingState } from "../shell/States";
@@ -25,10 +27,11 @@ interface ProposalLinesProps {
   lines: readonly ProposalLine[];
   flags: readonly Flag[];
   currency: CurrencyCode | null;
+  cancellations: readonly RecentCancellation[];
 }
 
 /** The items of the order. One shows its reasoning at a time, first the first one with a flag. */
-export function ProposalLines({ lines, flags, currency }: ProposalLinesProps): React.JSX.Element {
+export function ProposalLines({ lines, flags, currency, cancellations }: ProposalLinesProps): React.JSX.Element {
   const { t } = useTranslation();
   const [open, setOpen] = useState<number | null>(() => (lines.find((line) => flags.some((flag) => flag.line === line.id)) ?? lines[0])?.id ?? null);
   return (
@@ -41,6 +44,7 @@ export function ProposalLines({ lines, flags, currency }: ProposalLinesProps): R
             line={line}
             flags={flags.filter((flag) => flag.line === line.id)}
             currency={currency}
+            cancellations={cancellations.filter((each) => each.item === line.item)}
             open={open === line.id}
             onToggle={() => {
               setOpen((current) => (current === line.id ? null : line.id));
@@ -56,11 +60,12 @@ interface LineProps {
   line: ProposalLine;
   flags: readonly Flag[];
   currency: CurrencyCode | null;
+  cancellations: readonly RecentCancellation[];
   open: boolean;
   onToggle: () => void;
 }
 
-function Line({ line, flags, currency, open, onToggle }: LineProps): React.JSX.Element {
+function Line({ line, flags, currency, cancellations, open, onToggle }: LineProps): React.JSX.Element {
   const { t } = useTranslation();
   const bodyId = `reasoning-${String(line.id)}`;
   return (
@@ -101,6 +106,7 @@ function Line({ line, flags, currency, open, onToggle }: LineProps): React.JSX.E
           </div>
         </dl>
       </div>
+      <CancelledBefore entries={cancellations} />
       <button type="button" className="btn btn-quiet" aria-expanded={open} aria-controls={bodyId} onClick={onToggle}>
         <Icon name={open ? "expand_less" : "expand_more"} />
         {t(open ? "proposal.hide_reasoning" : "proposal.show_reasoning")}
@@ -110,6 +116,54 @@ function Line({ line, flags, currency, open, onToggle }: LineProps): React.JSX.E
         {open ? <Reasoning line={line} /> : null}
       </div>
     </li>
+  );
+}
+
+/** The item was in orders that a person cancelled not long ago. Information, and no risk flag. */
+function CancelledBefore({ entries }: { entries: readonly RecentCancellation[] }): React.JSX.Element | null {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  const [first] = entries;
+  if (first === undefined) {
+    return null;
+  }
+  return (
+    <Banner kind="info" role="note" className="linenote">
+      {entries.length === 1 ? (
+        <CancelledEntry entry={first} text="proposal.recent_one" />
+      ) : (
+        <>
+          <p>{t("proposal.recent_many", { count: formatNumber(entries.length, language) })}</p>
+          <ul>
+            {entries.map((entry) => (
+              <li key={entry.proposal}>
+                <CancelledEntry entry={entry} text="proposal.recent_entry" />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </Banner>
+  );
+}
+
+function CancelledEntry({ entry, text }: { entry: RecentCancellation; text: "proposal.recent_one" | "proposal.recent_entry" }): React.JSX.Element {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  return (
+    <>
+      {/* The unit of that order: the item may have another one since. */}
+      <p>{t(text, { date: formatDay(entry.cancelled_at, language), quantity: quantityText(t, language, entry.quantity, entry.stock_unit) })}</p>
+      {entry.cancelled_from === "ordered" ? (
+        <p>
+          <b>{t("proposal.recent_ordered")}</b>
+        </p>
+      ) : null}
+      <p className="why">{t("proposal.recent_reason", { reason: entry.reason })}</p>
+      <p>
+        <Link to={`/proposals/${String(entry.proposal)}`}>{t("proposal.number", { id: entry.proposal })}</Link>
+      </p>
+    </>
   );
 }
 
