@@ -16,6 +16,7 @@ import pytest
 import yaml
 from django.urls import reverse
 from drf_spectacular.validation import validate_schema
+from rest_framework.renderers import BrowsableAPIRenderer
 from rest_framework.test import APIClient
 
 from core.openapi import REGENERATE_COMMAND, SCHEMA_FILE, build_schema, render_schema
@@ -252,6 +253,44 @@ def test_catalog_bodies_match_the_schema(world: World) -> None:
     assert set(sale) == properties("Sale")
     bad = client.get(reverse("catalog:item-list"), {"nope": "1"}).json()
     assert {"code", "detail", "param"} == set(bad)
+
+
+# ---- no HTML pages ------------------------------------------------------------------------------
+
+BROWSER_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
+
+
+def test_only_the_docs_page_can_render_html() -> None:
+    html = {
+        r.name
+        for r in enumerate_routes("config.urls")
+        for renderer in getattr(getattr(r.callback, "cls", None), "renderer_classes", [])
+        if "html" in renderer.media_type or issubclass(renderer, BrowsableAPIRenderer)
+    }
+    assert html == {"api-docs"}
+
+
+@pytest.mark.parametrize("accept", [BROWSER_ACCEPT, "text/html"])
+def test_a_browser_never_gets_html_from_an_api_route(
+    settings: Any, world: World, accept: str
+) -> None:
+    """Every API route, as a stranger and signed in, for a page load and for OPTIONS."""
+    settings.API_SCHEMA_ENABLED = False
+    paths = {
+        re.sub(r"\{\w+\}", "1", _openapi_path(r.route))
+        for r in enumerate_routes("config.urls")
+        if r.route.startswith("api/") and "format" not in r.route
+    }
+    assert {"/api/auth/login/", "/api/auth/me/", "/api/items/1/"} <= paths
+    wrong = []
+    for client in (APIClient(), World.client_for(world.a.users["admin"])):
+        for path in sorted(paths):
+            for method in (client.get, client.options):
+                response = method(path, HTTP_ACCEPT=accept)
+                kind = response.headers.get("Content-Type", "")
+                if "html" in kind or response.status_code >= 500:
+                    wrong.append((path, response.status_code, kind))
+    assert wrong == []
 
 
 # ---- GET /api/schema/ exposure ------------------------------------------------------------------
