@@ -196,6 +196,28 @@ describe("one proposal", () => {
     expect(await risks()).toHaveTextContent("No problem found: split orders to one supplier.");
   });
 
+  test("an order that was high risk before says why, also when approving, and takes a normal approval", async () => {
+    const was = [
+      { id: 11, kind: "BUDGET_CAP", item_name: null, message: "This order exceeds the monthly budget (18,000 of 15,000).", found_at: "2026-12-28T13:10:00Z", cleared_at: "2026-12-28T15:45:00Z", edited_by: null },
+      { id: 12, kind: "QUANTITY", item_name: "Arroz selecto", message: "Too much.", found_at: "2026-12-28T13:10:00Z", cleared_at: "2026-12-28T15:20:00Z", edited_by: { id: 8, email: "carla.nunez@costanorte.example" } },
+    ] as const;
+    server("approver", { [READ]: detail({ revision: 1, earlier_high_risks: [...was] }) });
+    const u = await open("/proposals/1042");
+    const note = within(await risks()).getByRole("note");
+    const entries = within(note).getAllByRole("listitem");
+    expect(note).toHaveTextContent(text("proposal.earlier_title"));
+    expect(entries).toHaveLength(2);
+    expect(entries[0]).toHaveTextContent(/^Budget cap.*18,000 of 15,000.*Found: Dec 28, 2026.*No longer high risk: Dec 28, 2026.*when the checks ran again$/);
+    expect(entries[1]).toHaveTextContent(/^Quantity against the forecast \u00B7 Arroz selecto.*after carla\.nunez@costanorte\.example edited the order$/);
+
+    await u.click(screen.getByRole("button", { name: text("proposal.approve") }));
+    expect(within(dialog()).getByRole("note")).toHaveTextContent("18,000 of 15,000");
+    expect(reason()).toBeInTheDocument(); // a reason, no justification
+    await u.click(within(dialog()).getByRole("button", { name: text("common.cancel") }));
+    await u.click(screen.getByRole("button", { name: text("proposal.reject") }));
+    expect(within(dialog()).queryByRole("note")).toBeNull();
+  });
+
   test("the first item with a flag shows its reasoning, and only one at a time", async () => {
     const { count } = server("approver");
     const u = await open("/proposals/1042");

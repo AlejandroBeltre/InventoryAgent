@@ -101,7 +101,7 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
       <StateBanner proposal={proposal} state={state} />
       <div className="review">
         <div>
-          <RiskChecks risk={risk} />
+          <RiskChecks risk={risk} earlier={proposal.earlier_high_risks} />
           <ProposalLines lines={lines} flags={risk.flags} currency={proposal.currency_code} />
         </div>
         <DecisionCard proposal={proposal} state={state} loading={loading} onDecide={decision.open} />

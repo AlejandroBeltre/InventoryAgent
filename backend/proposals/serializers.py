@@ -52,7 +52,7 @@ from .models import (
     Source,
     State,
 )
-from .risk import risk_severity
+from .risk import EarlierHighRisk, earlier_high_risks, risk_severity
 
 # An approver sees that an item was in an order cancelled this recently. A default that the owner
 # has not confirmed: longer than a week, because proposals are often made once a week.
@@ -348,6 +348,34 @@ class LastEditSerializer(serializers.ModelSerializer[ProposalEdit]):
         read_only_fields = fields
 
 
+class EarlierHighRiskSerializer(serializers.Serializer[Any]):
+    """A check that was high risk in an earlier revision."""
+
+    id = serializers.IntegerField(source="check.pk", help_text="Of the risk check.")
+    kind = serializers.ChoiceField(source="check.kind", choices=RISK_KINDS)
+    item_name = serializers.SerializerMethodField(
+        help_text="Null for a check of the whole order. The item can be one that was removed."
+    )
+    message = serializers.SerializerMethodField(
+        help_text="The reason in words, with its numbers, the last time that it was high risk."
+    )
+    found_at = serializers.DateTimeField(source="check.created_at")
+    cleared_at = serializers.DateTimeField(
+        help_text="When the checks no longer called it high risk."
+    )
+    edited_by = PersonSerializer(
+        allow_null=True,
+        help_text="Who edited the order just before that. Null when the checks ran again on the "
+        "same contents.",
+    )
+
+    def get_item_name(self, risk: EarlierHighRisk) -> str | None:
+        return risk.check.line.item_name if risk.check.line else None
+
+    def get_message(self, risk: EarlierHighRisk) -> str:
+        return risk_message(risk.check.reason, risk.check.numbers)
+
+
 class RemovedLineSerializer(serializers.ModelSerializer[ProposalLine]):
     """An item that a person took out of the order."""
 
@@ -440,6 +468,10 @@ class ProposalDetailSerializer(ProposalSerializer):
         f"{RECENT_CANCELLATION_DAYS} days before this proposal was made, or since. That order may "
         "still arrive. Newest first. Empty once the proposal does not wait for a decision."
     )
+    earlier_high_risks = serializers.SerializerMethodField(
+        help_text="Why it was high risk before: the checks that were in an earlier revision. Empty "
+        "while risk_severity is HIGH. It does not change who may approve it, or how."
+    )
 
     class Meta(ProposalSerializer.Meta):
         fields = [
@@ -461,6 +493,7 @@ class ProposalDetailSerializer(ProposalSerializer):
             "mark_ordered_refusal",
             "pdf_refusal",
             "recent_cancellations",
+            "earlier_high_risks",
         ]
         read_only_fields = fields
 
@@ -547,6 +580,10 @@ class ProposalDetailSerializer(ProposalSerializer):
             )
         )
         return RecentCancellationSerializer(rows, many=True).data
+
+    @extend_schema_field(EarlierHighRiskSerializer(many=True))
+    def get_earlier_high_risks(self, proposal: Proposal) -> Any:
+        return EarlierHighRiskSerializer(earlier_high_risks(proposal), many=True).data
 
     def _refusal(self, proposal: Proposal) -> Refusal | None:
         request = self.context["request"]

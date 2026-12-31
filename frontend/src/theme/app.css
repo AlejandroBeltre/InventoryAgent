@@ -308,6 +308,7 @@ tr.nodata td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
 .flags li { padding: var(--sp-3); border: 1px solid; border-radius: var(--radius-md); } .flags p { margin: 0; } .flags p + p { margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .flag-high, .flag-failed { background: var(--danger-subtle); border-color: var(--danger) !important; }
 .flag-medium, .flag-unchecked { background: var(--warning-subtle); border-color: var(--warning) !important; }
+.banner .earlier { list-style: none; padding: 0; } .earlier li + li { margin-top: var(--sp-3); } .banner .earlier p + p { margin-top: var(--sp-1); font-size: var(--fs-sm); } .earlier { overflow-wrap: anywhere; }
 .clearline { display: flex; gap: var(--sp-2); margin: 0; font-size: var(--fs-sm); } .clearline .mi { color: var(--success); }
 .lines { list-style: none; margin: 0; padding: 0; } .line { padding: var(--sp-4) 0 var(--sp-2); border-top: 1px solid var(--border); }
 .linehead { display: flex; flex-wrap: wrap; gap: var(--sp-3) var(--sp-4); justify-content: space-between; }

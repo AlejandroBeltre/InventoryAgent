@@ -9,6 +9,7 @@ import { TextAreaField } from "../components/Field";
 import { StepUpDialog } from "../components/StepUpDialog";
 import { formatNumber } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
+import { EarlierRisks } from "./EarlierRisks";
 import { Total } from "./parts";
 import type { Flag } from "./risk";
 import { FlagList } from "./RiskChecks";
@@ -62,6 +63,7 @@ function Question({ proposal, flags, decision, approving }: DecideDialogProps & 
       </dl>
       {/* What makes it high risk: a check that failed or was never made does too. */}
       {risky ? <FlagList flags={flags.filter((flag) => flag.severity === "high" || flag.severity === "failed" || flag.message === null)} /> : null}
+      {approving ? <EarlierRisks risks={proposal.earlier_high_risks} /> : null}
       <p>{t(approving ? "proposal.approve_note" : "proposal.reject_note")}</p>
       <form
         noValidate

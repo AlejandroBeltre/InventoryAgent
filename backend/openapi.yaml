@@ -5370,6 +5370,47 @@ components:
         * `no_membership` - no_membership
         * `membership_inactive` - membership_inactive
         * `tenant_inactive` - tenant_inactive
+    EarlierHighRisk:
+      type: object
+      description: A check that was high risk in an earlier revision.
+      properties:
+        id:
+          type: integer
+          description: Of the risk check.
+        kind:
+          $ref: '#/components/schemas/RiskKindEnum'
+        item_name:
+          type: string
+          nullable: true
+          readOnly: true
+          description: Null for a check of the whole order. The item can be one that
+            was removed.
+        message:
+          type: string
+          readOnly: true
+          description: The reason in words, with its numbers, the last time that it
+            was high risk.
+        found_at:
+          type: string
+          format: date-time
+        cleared_at:
+          type: string
+          format: date-time
+          description: When the checks no longer called it high risk.
+        edited_by:
+          allOf:
+          - $ref: '#/components/schemas/Person'
+          nullable: true
+          description: Who edited the order just before that. Null when the checks
+            ran again on the same contents.
+      required:
+      - cleared_at
+      - edited_by
+      - found_at
+      - id
+      - item_name
+      - kind
+      - message
     EditRefusalEnum:
       enum:
       - proposal_not_waiting
@@ -8846,6 +8887,14 @@ components:
             approval, at most 30 days before this proposal was made, or since. That
             order may still arrive. Newest first. Empty once the proposal does not
             wait for a decision.
+        earlier_high_risks:
+          type: array
+          items:
+            $ref: '#/components/schemas/EarlierHighRisk'
+          readOnly: true
+          description: 'Why it was high risk before: the checks that were in an earlier
+            revision. Empty while risk_severity is HIGH. It does not change who may
+            approve it, or how.'
       required:
       - approval
       - approve_refusal
@@ -8856,6 +8905,7 @@ components:
       - created_by
       - created_by_me
       - currency_code
+      - earlier_high_risks
       - edit_refusal
       - editors
       - expires_at

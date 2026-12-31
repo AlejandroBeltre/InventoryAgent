@@ -82,6 +82,7 @@ export type TierReport = Schemas["TierReport"];
 
 export type ProposalRun = Schemas["ProposalRun"];
 export type Proposal = Schemas["Proposal"];
+export type EarlierHighRisk = Schemas["EarlierHighRisk"];
 export type ProposalDetail = Schemas["ProposalDetail"];
 export type ProposalLine = Schemas["ProposalLine"];
 export type ItemPlan = Schemas["ItemPlan"];

@@ -1520,6 +1520,25 @@ export interface components {
          * @enum {string}
          */
         DenialReasonEnum: "user_inactive" | "no_membership" | "membership_inactive" | "tenant_inactive";
+        /** @description A check that was high risk in an earlier revision. */
+        EarlierHighRisk: {
+            /** @description Of the risk check. */
+            id: number;
+            kind: components["schemas"]["RiskKindEnum"];
+            /** @description Null for a check of the whole order. The item can be one that was removed. */
+            readonly item_name: string | null;
+            /** @description The reason in words, with its numbers, the last time that it was high risk. */
+            readonly message: string;
+            /** Format: date-time */
+            found_at: string;
+            /**
+             * Format: date-time
+             * @description When the checks no longer called it high risk.
+             */
+            cleared_at: string;
+            /** @description Who edited the order just before that. Null when the checks ran again on the same contents. */
+            edited_by: components["schemas"]["Person"] | null;
+        };
         /** @enum {string} */
         EditRefusalEnum: "proposal_not_waiting" | "proposal_expired" | "role";
         /** @description Name only what changes. A line is changed or removed, not both. */
@@ -3176,6 +3195,8 @@ export interface components {
             readonly pdf_refusal: (components["schemas"]["PdfRefusalEnum"] | components["schemas"]["NullEnum"]) | null;
             /** @description Its items that were in an order somebody cancelled after its approval, at most 30 days before this proposal was made, or since. That order may still arrive. Newest first. Empty once the proposal does not wait for a decision. */
             readonly recent_cancellations: components["schemas"]["RecentCancellation"][];
+            /** @description Why it was high risk before: the checks that were in an earlier revision. Empty while risk_severity is HIGH. It does not change who may approve it, or how. */
+            readonly earlier_high_risks: components["schemas"]["EarlierHighRisk"][];
         };
         ProposalLine: {
             readonly id: number;

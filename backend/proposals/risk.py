@@ -28,7 +28,7 @@ An error in one check fails that check only. It is stored as FAILED with a high 
 and alerted.
 
 `with_risk` and `risk_severity` say how risky a proposal is. Whatever decides on it uses them: a
-proposal with a missing check is HIGH, not clean.
+proposal with a missing check is HIGH, not clean. `earlier_high_risks` says why it was HIGH before.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ import logging
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -150,6 +150,49 @@ def risk_severity(proposal: Any) -> RiskSeverity | None:
     if proposal.high_risk_checks or not proposal.risk_checked:
         return RiskSeverity.HIGH
     return RiskSeverity.MEDIUM if proposal.medium_risk_checks else None
+
+
+@dataclass(frozen=True)
+class EarlierHighRisk:
+    """A check that was high risk in an earlier revision of an order that is not high risk now."""
+
+    check: RiskCheck  # as it was the last time that it was HIGH
+    cleared_at: datetime
+    # Who edited the order just then. None: the checks ran again on the same contents.
+    edited_by: Any
+
+
+def earlier_high_risks(proposal: Any) -> list[EarlierHighRisk]:
+    """Why a proposal read through `with_risk` was high risk before, for the approver to see.
+
+    Empty while it is high risk: its checks say so then. An item that was removed counts too. The
+    order is that of the checks in a revision, the last cleared first. It changes nothing about who
+    may approve and how. A revision that lacked a check was HIGH too, but has nothing to show.
+    """
+    if proposal.revision == 1 or risk_severity(proposal) == RiskSeverity.HIGH:
+        return []
+    earlier = RiskCheck.objects.filter(proposal=proposal, revision__lt=proposal.revision)
+    last = {
+        (check.kind, check.line_id): check
+        for check in earlier.filter(severity=RiskSeverity.HIGH.value)
+        .select_related("line")
+        .order_by("revision", "pk")
+    }
+    if not last:
+        return []
+    # Every new revision has new checks: an edit and a re-check are all that makes one.
+    checked_at = dict(
+        RiskCheck.objects.filter(proposal=proposal)
+        .order_by()
+        .values_list("revision")
+        .annotate(Min("created_at"))
+    )
+    editors = {edit.revision: edit.edited_by for edit in proposal.edits.select_related("edited_by")}
+    found = [
+        EarlierHighRisk(check, checked_at[check.revision + 1], editors.get(check.revision + 1))
+        for check in last.values()
+    ]
+    return sorted(found, key=lambda risk: (-risk.check.revision, risk.check.pk))
 
 
 def check_proposals(run: ProposalRun, user: Any) -> None:
