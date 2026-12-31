@@ -521,6 +521,7 @@ def test_every_route_names_its_permission() -> None:
         "proposals:proposal-approve": {"post"},
         "proposals:proposal-reject": {"post"},
         "proposals:proposal-cancel": {"post"},
+        "proposals:proposal-edit": {"post"},
         "proposals:proposal-mark-ordered": {"post"},
         "proposals:proposal-pdf": {"get"},
         "proposals:proposalline-list": {"get"},

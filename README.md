@@ -41,6 +41,8 @@ curl http://localhost:8000/health
 ```
 
 `/health` returns HTTP 503 and names the failing dependency if the database or Redis does not answer.
+The interactive API reference is at `http://localhost:8000/api/docs/`; enter an access token for an
+active tenant member when prompted. The protected OpenAPI document remains at `/api/schema/`.
 
 Stop with `docker compose down` (add `-v` to delete the database volume).
 

@@ -410,6 +410,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     named: set[str] = set()  # also finds an alias or a partial
     approving: set[str] = set()  # the modules that import approvals.py, in whatever way
     editing: set[str] = set()
+    editors: set[str] = set()  # those that call edit_proposal
     for path in BACKEND.rglob("*.py"):
         name = path.relative_to(BACKEND).as_posix()
         if name.startswith("tests/") or "/migrations/" in name:
@@ -421,6 +422,8 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
             raw.add(name)
         if "change_state" in text:
             named.add(name)
+        if re.search(r"\bedit_proposal\(", text):
+            editors.add(name)
         for node in ast.walk(ast.parse(text)):
             if isinstance(node, ast.Import | ast.ImportFrom):
                 parts = {part for alias in node.names for part in alias.name.split(".")}
@@ -455,7 +458,7 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     assert named == comments | {name for name, _state in writers} | {"proposals/states.py"}
     # documents.py asks whether an order may be printed (S5-08).
     # Only decisions.py approves, and views.py has the endpoints that call it (S5-03). The
-    # serializers ask it who may decide. No endpoint edits yet.
+    # serializers ask it who may decide. Only it edits as well: views.py knows the errors (S5-16).
     assert approving == {"proposals/decisions.py", "proposals/views.py"}
     assert deciding == {
         "proposals/documents.py",
@@ -464,7 +467,8 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     }
     documents = (BACKEND / "proposals/documents.py").read_text(encoding="utf-8")
     assert "from .decisions import Refused, one_decision, pdf_refusal\n" in documents
-    assert editing == set()
+    assert editing == {f"proposals/{name}.py" for name in ("decisions", "views")}
+    assert editors == {"proposals/edits.py", "proposals/decisions.py"}
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
     assert "from .approvals import ProposalChanged, WrongText\n" in views
     assert "approvals." not in views
@@ -478,6 +482,8 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
         "Refusal",
         "approval_refusal",
         "cancel_refusal",
+        "EDIT_REFUSALS",
+        "edit_refusal",
         "mark_ordered_refusal",
         "pdf_refusal",
         "refusal",

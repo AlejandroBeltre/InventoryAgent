@@ -97,11 +97,15 @@ def _openapi_path(route: str) -> str:
     return re.sub(r"<(?:\w+:)?(\w+)>", r"{\1}", path)
 
 
+# The schema and the page that shows it describe the API; they are not part of it.
+UNDOCUMENTED = {"api-schema", "api-docs"}
+
+
 def test_every_api_route_is_documented_and_nothing_else() -> None:
     routes = {
         _openapi_path(r.route)
         for r in enumerate_routes("config.urls")
-        if r.route.startswith("api/") and r.name != "api-schema"
+        if r.route.startswith("api/") and r.name not in UNDOCUMENTED
     }
     routes = {r for r in routes if "\\." not in r and "format" not in r}
     assert routes == set(committed()["paths"])
@@ -276,6 +280,51 @@ def test_schema_endpoint_needs_a_tenant_member_when_on(settings: Any, world: Wor
     assert as_json.status_code == 200
     assert as_json.json() == committed()
     assert response["Cache-Control"] == "no-store"
+
+
+def test_swagger_ui_is_available_without_api_auth_when_enabled(settings: Any) -> None:
+    settings.API_SCHEMA_ENABLED = True
+
+    response = APIClient().get(reverse("api-docs"))
+
+    assert response.status_code == 200
+    assert b"swagger-ui-bundle.js" in response.content
+    assert b"Enter your Bearer token" in response.content
+    assert b"/api/schema/" in response.content
+
+
+def test_swagger_ui_is_the_same_page_for_everyone_and_holds_no_schema(
+    settings: Any, world: World
+) -> None:
+    """Why the page may be public: it says nothing about the caller, a tenant or the API."""
+    settings.API_SCHEMA_ENABLED = True
+    url = reverse("api-docs")
+
+    anonymous = APIClient().get(url)
+    member = World.client_for(world.a.users["admin"]).get(url)
+
+    assert anonymous.status_code == member.status_code == 200
+    page, member_page = (
+        # Django's CSRF value is random in every response.
+        re.sub(r'(\["X-CSRFTOKEN"\] = )"\w{64}"', r"\1CSRF", r.content.decode())
+        for r in (anonymous, member)
+    )
+    assert page == member_page
+    leaked = [path for path in committed()["paths"] if path in page]
+    assert leaked == []
+    assert "http://" not in page and "https://" not in page  # every asset is served from here
+    refused = APIClient().post(url)
+    assert refused.status_code == 405
+    assert refused.json()["code"] == "method_not_allowed"
+
+
+def test_swagger_ui_is_off_when_schema_is_off(settings: Any) -> None:
+    settings.API_SCHEMA_ENABLED = False
+
+    response = APIClient().get(reverse("api-docs"))
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
 
 
 def test_schema_setting_defaults_follow_debug() -> None:

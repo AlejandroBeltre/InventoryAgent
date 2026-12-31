@@ -47,7 +47,7 @@ from tenants.context import tenant_context
 from tenants.models import Tenant
 
 from core.health import health
-from core.schema_view import ApiSchemaView
+from core.schema_view import ApiDocsView, ApiSchemaView
 from tests.membership_helpers import member
 from tests.mfa_helpers import enable_mfa
 
@@ -69,6 +69,14 @@ ALLOWLIST.allow(
     "every tenant; reads and writes no tenant-owned model. Off unless API_SCHEMA_ENABLED, and "
     "then only for an authenticated member of a tenant; covered by tests/test_openapi_schema.py.",
     view=ApiSchemaView,
+)
+ALLOWLIST.allow(
+    "api-docs",
+    "Swagger UI page: a static HTML shell with nothing about the caller; reads and writes no "
+    "tenant-owned model and does not contain the schema, which it loads from api-schema with the "
+    "caller's own access token. Public by design, off unless API_SCHEMA_ENABLED; covered by "
+    "tests/test_openapi_schema.py.",
+    view=ApiDocsView,
 )
 
 # S2-01: the authentication endpoints. None of them reads or writes a tenant-owned model, so
@@ -1292,6 +1300,7 @@ for _name in (
     "proposals:proposal-approve",
     "proposals:proposal-reject",
     "proposals:proposal-cancel",
+    "proposals:proposal-edit",
     "proposals:proposal-mark-ordered",
 ):
     REGISTRY.register(
@@ -1301,16 +1310,27 @@ for _name in (
             model=Proposal,
             seed=lambda t: _seed_line(t).proposal,
             marker=lambda o: o.supplier.name,
-            also_snapshot=(Approval, Rejection, Cancellation, Placement, RiskCheck),
+            also_snapshot=(
+                Approval,
+                Rejection,
+                Cancellation,
+                Placement,
+                ProposalEdit,
+                ProposalLine,
+                RiskCheck,
+            ),
             readable=False,
             writable=False,
             read_only_reason=(
                 "An action: only POST is routed. The own-tenant success, the roles, and POST "
                 "answering a foreign id exactly like a missing one, are in "
-                "tests/test_proposal_decisions.py, tests/test_proposal_cancel.py and "
-                "tests/test_order_pdf.py."
+                "tests/test_proposal_decisions.py, test_proposal_cancel.py, "
+                "test_order_pdf.py and test_proposal_edit.py."
             ),
-            no_foreign_keys_reason="The body has texts, a hash and a revision or state, no id.",
+            no_foreign_keys_reason=(
+                "The body has texts, a hash and a revision or state. The line ids of an "
+                "edit are of the proposal only: tests/test_proposal_edit.py."
+            ),
         )
     )
 REGISTRY.register(

@@ -4,19 +4,21 @@ An edit makes a new revision, in one transaction: it voids an approval, so that 
 for a decision again, changes the rows, records the editor, and runs every risk check again on the
 new contents. The editor may not approve the proposal afterwards (FR-F2).
 
-No endpoint uses it yet. The caller checks that the actor may create purchase orders.
+`decisions.revise_proposal` is the only caller, and checks who may edit and when.
 
 The plan and the explanation of a line stay as they were: they say what the system proposed. So the
 quantity check still compares with the need until the lead time of the planned supplier, also after
-the supplier was changed. The quantity is not compared with the minimum order and the pack size of a
-supplier: whatever offers an edit to people has to do that first.
+the supplier was changed. `edit_proposal` does not compare the quantity with the minimum order and
+the pack size of the supplier: `quantity_problem` does, and whatever offers an edit to people has to
+ask it first.
 """
 
 from __future__ import annotations
 
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import ROUND_CEILING, ROUND_FLOOR, Decimal
+from enum import StrEnum
 from typing import Any
 
 from audit.services import record_event
@@ -33,6 +35,7 @@ from .risk import check_edited_proposal
 from .states import change_state
 
 LINES_PER_EVENT = 40  # their old and new values fit in one audit event
+LARGEST = Decimal("99999999999.999")  # that the column of a quantity holds
 # What LineEdit does not set, so that only its numbers are validated.
 _NOT_EDITED = {
     "tenant",
@@ -58,12 +61,62 @@ class InvalidEdit(Exception):
     """The edit does not fit the proposal. Nothing was changed."""
 
 
+class UnknownLines(InvalidEdit):
+    """The edit names lines that the proposal does not have, or not any more."""
+
+
+class NoLinesLeft(InvalidEdit):
+    """The edit removes every line."""
+
+
 @dataclass(frozen=True)
 class LineEdit:
     """New values of a line. None leaves the value as it is."""
 
     quantity: Decimal | None = None  # in stock units
     unit_cost: Decimal | None = None  # per stock unit
+
+
+class QuantityRule(StrEnum):
+    """What a supplier does not accept. The API uses the values as error codes."""
+
+    BELOW_MINIMUM = "below_minimum_order"
+    NOT_WHOLE_PACKS = "not_whole_packs"
+
+
+@dataclass(frozen=True)
+class QuantityProblem:
+    rule: QuantityRule
+    nearest: tuple[Decimal, ...]  # the nearest quantities that the supplier accepts, ascending
+
+
+def quantity_problem(line: ProposalLine, quantity: Decimal) -> QuantityProblem | None:
+    """Why the supplier does not accept this quantity of the line, or None.
+
+    The rule is the one the system proposes by: whole packs, and at least the minimum order. The
+    pack is the one on the order, and the minimum the one that the order was planned with, so a
+    change in the catalog does not change the rule for an order that exists. After a change of the
+    supplier that minimum is not the right one, so the catalog has it.
+    """
+    pack: Decimal = line.pack_size
+    planned = line.supplier_part_id == line.plan.supplier_part_id
+    minimum = line.plan.inputs["moq"] if planned else line.supplier_part.moq
+    least = max(_whole_packs(Decimal(minimum), pack, ROUND_CEILING), pack)
+    if quantity < Decimal(minimum):
+        return QuantityProblem(QuantityRule.BELOW_MINIMUM, (least,))
+    below = _whole_packs(quantity, pack, ROUND_FLOOR)
+    if below == quantity:
+        return None
+    nearest = tuple(near for near in (below, below + pack) if least <= near <= LARGEST)
+    return QuantityProblem(QuantityRule.NOT_WHOLE_PACKS, nearest)
+
+
+def _whole_packs(quantity: Decimal, pack: Decimal, rounding: str) -> Decimal:
+    # Exact: both have at most 14 digits, 3 of them decimals, so all are whole thousandths.
+    packs, rest = divmod(int(quantity.scaleb(3)), int(pack.scaleb(3)))
+    if rest and rounding == ROUND_CEILING:
+        packs += 1
+    return packs * pack
 
 
 def edit_proposal(
@@ -95,12 +148,12 @@ def edit_proposal(
             for line in ProposalLine.objects.filter(proposal=proposal, removed_at__isnull=True)
         }
         if unknown := (set(changes) | set(remove)) - set(rows):
-            raise InvalidEdit(f"not lines of proposal {proposal_id}: {sorted(unknown)}")
+            raise UnknownLines(f"not lines of proposal {proposal_id}: {sorted(unknown)}")
         if both := set(changes) & set(remove):
             raise InvalidEdit(f"lines both changed and removed: {sorted(both)}")
         kept = [line for pk, line in sorted(rows.items()) if pk not in remove]
         if not kept:
-            raise InvalidEdit("a proposal keeps at least one line")
+            raise NoLinesLeft("a proposal keeps at least one line")
 
         old = {line.pk: _values(line) for line in kept}
         new = {pk: dict(values) for pk, values in old.items()}
@@ -149,7 +202,10 @@ def edit_proposal(
             events.append({"id": line_id, **{k: [old[line_id][k], v] for k, v in values.items()}})
             ProposalLine.objects.checked_write(line_id, **values)
         for line_id in sorted(remove):
-            events.append({"id": line_id, "removed": True})
+            line = rows[line_id]
+            events.append(
+                {"id": line_id, "removed": True, "item": line.item_id, "quantity": line.quantity}
+            )
             ProposalLine.objects.checked_write(line_id, removed_at=now)
         ProposalEdit.objects.create(
             proposal=proposal, revision=proposal.revision, edited_by=actor, edited_at=now

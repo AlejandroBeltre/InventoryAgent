@@ -125,7 +125,8 @@ ALLOWED_ROW_LOCKS = {
     # tests/test_proposal_decisions.py.
     "accounts/permissions.py": 1,
     # S5-08: to mark as ordered, the same rows. Race test: tests/test_order_pdf.py.
-    "proposals/decisions.py": 6,
+    # S5-16: an edit takes the same tenant and proposal rows. Race test: test_proposal_edit.py.
+    "proposals/decisions.py": 8,
     # S5-08: the proposal, so that its state stays while the PDF is made. It waits for nothing else.
     "proposals/documents.py": 1,
     # S5-01: the proposals that a new generation cancels, after the tenant row and in pk order, and

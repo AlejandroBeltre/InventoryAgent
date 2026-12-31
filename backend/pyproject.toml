@@ -15,7 +15,8 @@ dependencies = [
   "cryptography>=43,<52",
   # BSD-3-Clause; OpenAPI schema generation (S2-25). Upper bound: core/openapi.py overrides one
   # private AutoSchema method (_map_basic_serializer), so a new minor version is reviewed first.
-  "drf-spectacular>=0.28,<0.31",
+  "drf-spectacular[sidecar]>=0.28,<0.31",
+  "whitenoise>=6.8,<7",  # MIT; serves bundled Swagger static assets in production
   # MIT (and its dependency et_xmlfile, MIT); .xlsx import and templates (S2-05). Upper bound:
   # imports/readers.py uses openpyxl's sheet parser, which is not part of its public API.
   "openpyxl>=3.1.5,<3.2",

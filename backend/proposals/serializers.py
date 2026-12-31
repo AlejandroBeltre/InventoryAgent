@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any
 
 from accounts.permissions import allowed_actions
-from catalog.serializers import StrictCharField, StrictIntegerField
+from catalog.serializers import StrictCharField, StrictIntegerField, StrictQuantityField
 from django.db.models import F
 from django.utils.translation import get_language
 from django.utils.translation import gettext_lazy as _
@@ -16,12 +16,14 @@ from tenants.models import Currency
 
 from .decisions import (
     CANCEL_REFUSALS,
+    EDIT_REFUSALS,
     ORDER_REFUSALS,
     PDF_REFUSALS,
     REFUSALS,
     Refusal,
     approval_refusal,
     cancel_refusal,
+    edit_refusal,
     mark_ordered_refusal,
     pdf_refusal,
     refusal,
@@ -41,6 +43,7 @@ from .models import (
     ItemPlan,
     Placement,
     Proposal,
+    ProposalEdit,
     ProposalLine,
     ProposalRun,
     Reason,
@@ -288,6 +291,88 @@ class CancelSerializer(RejectSerializer):
     )
 
 
+class LineQuantitySerializer(serializers.Serializer[Any]):
+    line = StrictIntegerField(min_value=1, help_text="Id of a line of the proposal.")
+    quantity = StrictQuantityField(help_text="The new quantity, in stock units.")
+
+
+# Far more than an order has, and few enough to check and answer at once.
+MAX_EDITED_LINES = 5000
+
+
+class ShortListField(serializers.ListField):
+    """Refuses a list that is too long before it reads the entries."""
+
+    def to_internal_value(self, data: Any) -> Any:
+        if isinstance(data, list) and self.max_length is not None and len(data) > self.max_length:
+            self.fail("max_length", max_length=self.max_length)
+        return super().to_internal_value(data)
+
+
+class EditSerializer(serializers.Serializer[Any]):
+    """Name only what changes. A line is changed or removed, not both."""
+
+    lines = LineQuantitySerializer(  # type: ignore[call-arg]  # max_length is for the list
+        many=True, required=False, max_length=MAX_EDITED_LINES
+    )
+    remove = ShortListField(
+        child=StrictIntegerField(min_value=1),
+        required=False,
+        max_length=MAX_EDITED_LINES,
+        help_text="Ids of the lines to remove. At least one line has to stay.",
+    )
+    content_hash = StrictCharField(
+        max_length=80, help_text="content_hash of the proposal that the person saw."
+    )
+
+    def validate(self, attrs: dict[str, Any]) -> dict[str, Any]:
+        remove = attrs.get("remove", [])
+        named = [change["line"] for change in attrs.get("lines", [])] + remove
+        if not named:
+            raise serializers.ValidationError(_("Change or remove at least one line."))
+        if len(set(named)) != len(named):
+            raise serializers.ValidationError(_("Name each line only once."))
+        return {
+            "content_hash": attrs["content_hash"],
+            "quantities": {change["line"]: change["quantity"] for change in attrs.get("lines", [])},
+            "remove": remove,
+        }
+
+
+class LastEditSerializer(serializers.ModelSerializer[ProposalEdit]):
+    edited_by = PersonSerializer()
+
+    class Meta:
+        model = ProposalEdit
+        fields = ["edited_by", "edited_at"]
+        read_only_fields = fields
+
+
+class RemovedLineSerializer(serializers.ModelSerializer[ProposalLine]):
+    """An item that a person took out of the order."""
+
+    item = serializers.IntegerField(source="item_id")
+    item_sku = serializers.CharField(help_text="As it was when the order was made.")
+    item_name = serializers.CharField(help_text="As it was when the order was made.")
+    stock_unit = serializers.CharField(help_text="The unit of the quantity.")
+    proposed_quantity = serializers.CharField(
+        source="plan.numbers.quantity", help_text="What the system had proposed."
+    )
+
+    class Meta:
+        model = ProposalLine
+        fields = [
+            "id",
+            "item",
+            "item_sku",
+            "item_name",
+            "stock_unit",
+            "proposed_quantity",
+            "removed_at",
+        ]
+        read_only_fields = fields
+
+
 class MarkOrderedSerializer(serializers.Serializer[Any]):
     order_reference = StrictCharField(
         max_length=REFERENCE_LENGTH, help_text="How the supplier or the buyer names the order."
@@ -343,6 +428,13 @@ class ProposalDetailSerializer(ProposalSerializer):
         help_text="Why it has no PDF now. Null when it can be downloaded."
     )
 
+    edit_refusal = serializers.SerializerMethodField(
+        help_text="Why the caller cannot edit it. Null when they can."
+    )
+    last_edit = serializers.SerializerMethodField(help_text="Null when nobody edited it.")
+    removed_lines = serializers.SerializerMethodField(
+        help_text="The items that people took out of it. The order does not include them."
+    )
     recent_cancellations = serializers.SerializerMethodField(
         help_text="Its items that were in an order somebody cancelled after its approval, at most "
         f"{RECENT_CANCELLATION_DAYS} days before this proposal was made, or since. That order may "
@@ -362,6 +454,9 @@ class ProposalDetailSerializer(ProposalSerializer):
             "reject_refusal",
             "cancellation",
             "cancel_refusal",
+            "edit_refusal",
+            "last_edit",
+            "removed_lines",
             "placement",
             "mark_ordered_refusal",
             "pdf_refusal",
@@ -405,6 +500,20 @@ class ProposalDetailSerializer(ProposalSerializer):
     @extend_schema_field(serializers.ChoiceField(choices=CANCEL_REFUSALS, allow_null=True))
     def get_cancel_refusal(self, proposal: Proposal) -> str | None:
         return cancel_refusal(proposal, allowed_actions(self.context["request"]))
+
+    @extend_schema_field(serializers.ChoiceField(choices=EDIT_REFUSALS, allow_null=True))
+    def get_edit_refusal(self, proposal: Proposal) -> str | None:
+        return edit_refusal(proposal, allowed_actions(self.context["request"]))
+
+    @extend_schema_field(LastEditSerializer(allow_null=True))
+    def get_last_edit(self, proposal: Proposal) -> Any:
+        edit = proposal.edits.select_related("edited_by").last()
+        return LastEditSerializer(edit, context=self.context).data if edit else None
+
+    @extend_schema_field(RemovedLineSerializer(many=True))
+    def get_removed_lines(self, proposal: Proposal) -> Any:
+        rows = proposal.lines.filter(removed_at__isnull=False).select_related("plan")
+        return RemovedLineSerializer(rows.order_by("pk"), many=True).data
 
     @extend_schema_field(PlacementSerializer(allow_null=True))
     def get_placement(self, proposal: Proposal) -> Any:

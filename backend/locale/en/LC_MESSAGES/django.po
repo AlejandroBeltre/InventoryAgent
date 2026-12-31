@@ -1130,6 +1130,36 @@ msgstr "The risk checks have a new result. Look at it before you decide."
 msgid "Another change is in progress. Nothing was decided. Try again in a moment."
 msgstr "Another change is in progress. Nothing was decided. Try again in a moment."
 
+msgid "This proposal no longer waits for a decision, so it cannot be edited."
+msgstr "This proposal no longer waits for a decision, so it cannot be edited."
+
+msgid "Only a buyer or an administrator can edit a proposal."
+msgstr "Only a buyer or an administrator can edit a proposal."
+
+msgid "This is under the minimum order of the supplier. The smallest quantity in whole packs is %(nearest)s."
+msgstr "This is under the minimum order of the supplier. The smallest quantity in whole packs is %(nearest)s."
+
+msgid "The supplier sells whole packs only. The nearest quantity is %(nearest)s."
+msgstr "The supplier sells whole packs only. The nearest quantity is %(nearest)s."
+
+msgid "The supplier sells whole packs only. The nearest quantities are %(lower)s and %(upper)s."
+msgstr "The supplier sells whole packs only. The nearest quantities are %(lower)s and %(upper)s."
+
+msgid "The supplier does not accept some of the quantities. Nothing was changed."
+msgstr "The supplier does not accept some of the quantities. Nothing was changed."
+
+msgid "An order keeps at least one item. If you need none of them, ask an approver to reject the proposal."
+msgstr "An order keeps at least one item. If you need none of them, ask an approver to reject the proposal."
+
+msgid "The proposal does not have some of these lines."
+msgstr "The proposal does not have some of these lines."
+
+msgid "Change or remove at least one line."
+msgstr "Change or remove at least one line."
+
+msgid "Name each line only once."
+msgstr "Name each line only once."
+
 msgid "This purchase order is not approved, so it cannot be printed or marked as ordered."
 msgstr "This purchase order is not approved, so it cannot be printed or marked as ordered."
 
