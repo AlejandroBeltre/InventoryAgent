@@ -2,20 +2,22 @@ import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { isApiError } from "../api/errors";
-import { approveProposal, cancelProposal, rejectProposal } from "../api/proposals";
+import { approveProposal, cancelProposal, markOrdered, rejectProposal } from "../api/proposals";
 import type { CancelRequest, ProposalDetail } from "../api/types";
 import { useToast } from "../components/toastContext";
 import { useFailure, type FailureState } from "../components/useFailure";
 import { formatNumber } from "../i18n/format";
 import { useLanguage } from "../i18n/useLanguage";
 
-export type Verdict = "approve" | "reject" | "cancel";
+export type Verdict = "approve" | "reject" | "cancel" | "place";
 
-const NO_TEXTS: Readonly<Record<Verdict, string>> = { approve: "", reject: "", cancel: "" };
-const TOASTS = { approve: "proposal.approved_toast", reject: "proposal.rejected_toast", cancel: "proposal.cancelled_toast" } as const;
+const NO_TEXTS: Readonly<Record<Verdict, string>> = { approve: "", reject: "", cancel: "", place: "" };
+const TOASTS = { approve: "proposal.approved_toast", reject: "proposal.rejected_toast", cancel: "proposal.cancelled_toast", place: "proposal.placed_toast" } as const;
 
 /** The API's limit (backend/proposals/models.py REASON_LENGTH), in characters as Python counts them. */
 export const REASON_LENGTH = 1000;
+/** The same for the order reference (REFERENCE_LENGTH). */
+export const REFERENCE_LENGTH = 100;
 
 /** Something else is stored than the screen shows. The reader asks for it, so that they notice. */
 export const OUTDATED_CODES: ReadonlySet<string> = new Set(["proposal_changed", "risk_changed"]);
@@ -47,8 +49,10 @@ export interface Decision {
 }
 
 /**
- * Approve, reject or cancel what is on the screen: the request names the hash of the contents, to
- * approve the revision of the checks, and to cancel the state. The server decides whether it counts; nothing here does.
+ * Approve, reject, cancel or mark as ordered what is on the screen: the request names the hash of the
+ * contents, to approve the revision of the checks, and to cancel the state. "place" records that a
+ * person placed the approved order with the supplier: its text is the order reference, and it needs
+ * no code. The server decides whether it counts; nothing here does.
  */
 export function useDecision(proposal: ProposalDetail, reload: () => void): Decision {
   const { t } = useTranslation();
@@ -102,7 +106,7 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
   };
 
   // The approved text of this code speaks of approving and rejecting.
-  const error = failed === "cancel" && failure.error?.code === "proposal_changed" ? { ...failure.error, text: t("err.proposal_changed_cancel") } : failure.error;
+  const error = (failed === "cancel" || failed === "place") && failure.error?.code === "proposal_changed" ? { ...failure.error, text: t(`err.proposal_changed_${failed}`) } : failure.error;
 
   return {
     verdict,
@@ -129,7 +133,8 @@ export function useDecision(proposal: ProposalDetail, reload: () => void): Decis
         return;
       }
       const length = [...text.trim()].length;
-      const found = length === 0 ? t("val.required") : length > REASON_LENGTH ? t("val.max_length", { max: formatNumber(REASON_LENGTH, language) }) : null;
+      const max = verdict === "place" ? REFERENCE_LENGTH : REASON_LENGTH;
+      const found = length === 0 ? t("val.required") : length > max ? t("val.max_length", { max: formatNumber(max, language) }) : null;
       setProblem(found);
       if (found === null) {
         void send(verdict);
@@ -162,6 +167,8 @@ function request(proposal: ProposalDetail, verdict: Verdict, text: string): Prom
     case "cancel":
       // The API offers it in these two states only, and refuses any other.
       return cancelProposal(id, { reason: text, content_hash, state: state as CancelRequest["state"] });
+    case "place":
+      return markOrdered(id, { order_reference: text, content_hash });
   }
 }
 
@@ -171,6 +178,6 @@ function fieldMessage(error: unknown): string | null {
     return null;
   }
   const errors = error.body["errors"] as Record<string, { message?: unknown }[] | undefined> | undefined;
-  const message = (errors?.["reason"] ?? errors?.["justification"])?.[0]?.message;
+  const message = (errors?.["reason"] ?? errors?.["justification"] ?? errors?.["order_reference"])?.[0]?.message;
   return typeof message === "string" ? message : null;
 }
