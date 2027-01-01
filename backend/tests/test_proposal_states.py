@@ -460,13 +460,17 @@ def test_every_caller_that_changes_a_state_is_listed() -> None:
     # Only decisions.py approves, and views.py has the endpoints that call it (S5-03). The
     # serializers ask it who may decide. Only it edits as well: views.py knows the errors (S5-16).
     assert approving == {"proposals/decisions.py", "proposals/views.py"}
+    # connectors/requisitions.py asks the same as documents.py, and only reads (S6-06).
     assert deciding == {
+        "connectors/requisitions.py",
         "proposals/documents.py",
         "proposals/serializers.py",
         "proposals/views.py",
     }
     documents = (BACKEND / "proposals/documents.py").read_text(encoding="utf-8")
     assert "from .decisions import Refused, one_decision, pdf_refusal\n" in documents
+    requisitions = (BACKEND / "connectors/requisitions.py").read_text(encoding="utf-8")
+    assert "from proposals.decisions import pdf_refusal\n" in requisitions
     assert editing == {f"proposals/{name}.py" for name in ("decisions", "views")}
     assert editors == {"proposals/edits.py", "proposals/decisions.py"}
     views = (BACKEND / "proposals/views.py").read_text(encoding="utf-8")
