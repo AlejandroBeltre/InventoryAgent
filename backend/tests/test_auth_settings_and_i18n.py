@@ -206,6 +206,7 @@ TRANSLATED_SOURCES = [
     *sorted((BACKEND / "forecasts").glob("*.py")),
     *sorted((BACKEND / "proposals").glob("*.py")),
     *sorted((BACKEND / "alerts").glob("*.py")),
+    *sorted((BACKEND / "audit").glob("*.py")),
     BACKEND / "tenants" / "middleware.py",
 ]
 GETTEXT_NAMES = {"gettext", "gettext_lazy", "_", "ngettext"}

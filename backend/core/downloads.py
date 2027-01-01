@@ -18,8 +18,8 @@ CSV_TYPE = "text/csv"
 BOM = "\ufeff"  # Excel reads a CSV as UTF-8 only with it
 
 _PLAIN_NUMBER = r"-?[0-9]+(\.[0-9]+)?"
-_JSON_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
-_JSON_FORMULA_START = re.compile(r"((?:^|[;,])[\s']*)([=+\-@])")
+_JSON_STRING = r'"((?:[^"\\]|\\.)*)"'
+_JSON_FORMULA_START = r"((?:^|[;,])[\s']*)([=+\-@])"
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -65,11 +65,11 @@ def spreadsheet_safe_json(value: Any) -> str:
         text = match[1]
         if re.fullmatch(_PLAIN_NUMBER, text):
             return match[0]
-        safe = _JSON_FORMULA_START.sub(lambda m: f"{m[1]}\\u{ord(m[2]):04x}", text)
+        safe = re.sub(_JSON_FORMULA_START, lambda m: f"{m[1]}\\u{ord(m[2]):04x}", text)
         return f'"{safe}"'
 
     encoded = json.dumps(value, cls=DjangoJSONEncoder, ensure_ascii=False, sort_keys=True)
-    return _JSON_STRING.sub(escape, encoded)
+    return re.sub(_JSON_STRING, escape, encoded)
 
 
 def csv_file(rows: Iterable[Sequence[Any]]) -> bytes:
