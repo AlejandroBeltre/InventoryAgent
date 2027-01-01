@@ -3,7 +3,7 @@
 * Every event of the tenant, oldest first, read in one statement: no event is left out, and none
   is half written. The file is complete before the first byte is sent, so a failure on the way is an
   error and never a shorter file that looks whole.
-* Events that belong to no tenant (`PlatformAuditEvent`) are not in it.
+* Events that belong to no tenant (the platform log, audit/README.md) are not in it.
 * The file is built on disk and the events are read in chunks, because the log only grows.
 * Who did it: the email of the actor, or nobody. A deletion or restore by support has no actor but
   a name that the operator gave and nobody checked. It has its own column and is never shown as a
