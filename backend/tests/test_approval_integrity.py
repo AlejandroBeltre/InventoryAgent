@@ -44,6 +44,7 @@ from proposals.states import ApprovalMismatch, IllegalTransition, change_state
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
+from tests.dates import today
 from tests.harness.registry import view_target
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
@@ -60,7 +61,7 @@ from tests.test_proposal_decisions import (
 )
 from tests.test_proposal_expiry import at
 from tests.test_proposal_states import a_proposal, approve_now, order_now, raw_state
-from tests.test_proposals import TODAY, forecast_run, make_item, tenant
+from tests.test_proposals import forecast_run, make_item, tenant
 from tests.test_risk_checks import bought
 
 __all__ = ["tenant"]  # the fixture
@@ -474,13 +475,13 @@ def test_the_person_is_checked_after_the_last_wait(
 def split_order(order: Proposal) -> None:
     RiskSettings.objects.update(split_amount="100.00")
     other = Item.objects.create(sku="B", name="b", stock_unit="bag")
-    bought(other, "1.0000", quantity="40.010", ordered=TODAY)
+    bought(other, "1.0000", quantity="40.010", ordered=today())
 
 
 def duplicate(order: Proposal) -> None:
     """Two that are equally similar. The engine tests show that their order does not matter."""
     for quantity in (23, 25):
-        bought(Item.objects.get(sku="A"), quantity=quantity, ordered=TODAY)
+        bought(Item.objects.get(sku="A"), quantity=quantity, ordered=today())
 
 
 def quantity(order: Proposal) -> None:
@@ -732,6 +733,25 @@ def test_only_an_ordered_or_cancelled_order_has_a_placement(
             with transaction.atomic():
                 insert("proposals_placement", **placement_of(order, world.a.users["buyer"]))
                 commit()
+
+
+@POSTGRES
+def test_every_trigger_function_has_a_fixed_search_path(db: None) -> None:
+    """Migration 0013. A function that is created or replaced later has to set it too."""
+    with connection.cursor() as cursor:
+        cursor.execute(
+            r"""
+            SELECT DISTINCT p.proname, p.proconfig
+              FROM pg_trigger t
+              JOIN pg_class c ON c.oid = t.tgrelid
+              JOIN pg_proc p ON p.oid = t.tgfoid
+             WHERE NOT t.tgisinternal AND c.relname LIKE 'proposals\_%'
+            """
+        )
+        settings = dict(cursor.fetchall())
+    assert {"proposals_approval_severity", "proposals_decision_fits_state"} <= settings.keys()
+    wrong = {n: c for n, c in settings.items() if c != ["search_path=public, pg_temp"]}
+    assert wrong == {}
 
 
 # ---- approvals from before the severity was recorded --------------------------------------------

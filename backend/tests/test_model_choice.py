@@ -26,10 +26,10 @@ from engine.forecasting import ForecastStatus, Quantiles, registry
 from engine.forecasting.models import chronos2
 from engine.selection import CANDIDATES, SEASONAL_CANDIDATES, ChoiceReason, ModelChoice
 from engine.tiers import Tier, TierResult, TierStatus
+from tests.dates import last_full_day
 from tests.harness.world import World
 from tests.test_backtests import make_request
 from tests.test_forecast_runs import (
-    CUTOFF,
     PRIVATE,
     break_model,
     counts,
@@ -46,7 +46,7 @@ def make_calibrated(tenant: Tenant, sku: str, **options: Any) -> Item:
     """An item that reaches tier 2: over a year of sales, counts and purchases."""
     item = make_item(tenant, sku, **{"weeks": 70, **options})
     with tenant_context(tenant):
-        day = CUTOFF - timedelta(days=400)
+        day = last_full_day() - timedelta(days=400)
         Purchase.objects.create(
             item=item,
             location=Location.objects.get(is_default=True),
@@ -158,7 +158,7 @@ def test_an_item_that_cannot_be_backtested_is_marked(world: World, tenant: Tenan
         StockoutPeriod.objects.create(
             item=item,
             location=Location.objects.get(is_default=True),
-            start_date=CUTOFF - timedelta(days=7 * 27),
+            start_date=last_full_day() - timedelta(days=7 * 27),
         )
     row = outcomes(world, start(world).json())["OUT"]
     assert (row["tier"], row["status"]) == (2, "OK")

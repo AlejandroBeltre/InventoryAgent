@@ -121,4 +121,6 @@ The behaviour of the forecasting engine is pinned in `engine/tests/golden/`. Whe
 
 Demo data for tests and demos: `docs/demo-data.md`.
 
+CI runs on pull requests only, and only the suites that the changes can affect: `.github/scripts/affected_suites.py` holds the rules, and a path without a rule runs everything. `CI result` is the check that `main` requires, on a branch that is up to date with `main`. Add a rule when you add a top-level folder.
+
 On Windows without `make`, run the commands inside the Makefile directly.
