@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 
 import type { CurrentUser, ProposalDetail } from "../src/api/types";
-import { APPROVED, APPROVER, BUYER, CANCELLED_BEFORE, cancelledFrom, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, placedAs, PROPOSAL, PROPOSAL_RUN, RICE_LINE, TO_PLACE } from "../src/proposals/proposalFixtures";
+import { APPROVED, APPROVER, BUYER, CANCELLED_BEFORE, cancelledFrom, CHECKS, DETAIL, EDITED, EDITED_RICE, LINE_FORECAST, OIL_LINE, placedAs, PROPOSAL, PROPOSAL_RUN, RICE_LINE, TO_PLACE } from "../src/proposals/proposalFixtures";
 
 const NOW = "2026-12-28T14:00:00Z";
 const CODE = "123456";
@@ -12,6 +12,7 @@ const ME: CurrentUser = { ...APPROVER, locale: "en", state: "active", denial_rea
 class FakeApi {
   readonly approvals: unknown[] = [];
   readonly cancellations: unknown[] = [];
+  readonly edits: unknown[] = [];
   readonly placements: unknown[] = [];
   private fresh = false;
 
@@ -54,9 +55,13 @@ class FakeApi {
       case "GET /api/proposals/1042/":
         return ok(this.proposal);
       case "GET /api/proposal-lines/":
-        return page([RICE_LINE, OIL_LINE]);
+        return page(this.proposal.revision === 2 ? [EDITED_RICE] : [RICE_LINE, OIL_LINE]);
       case "GET /api/risk-checks/":
-        return page(CHECKS);
+        return page(CHECKS.filter((check) => this.proposal.revision === 1 || check.line !== OIL_LINE.id).map((check) => ({ ...check, revision: this.proposal.revision })));
+      case "POST /api/proposals/1042/edit/":
+        this.edits.push(request.postDataJSON());
+        this.proposal = { ...EDITED, approve_refusal: "creator", reject_refusal: "creator", edit_refusal: null };
+        return ok(this.proposal);
       case "GET /api/forecasts/81/":
         return ok(LINE_FORECAST);
       case "POST /api/proposals/1042/approve/": {
@@ -172,6 +177,42 @@ test("a buyer cancels an order that was placed, with a reason and a code", async
   await expect(decision.getByRole("button")).toHaveCount(0);
   expect(api.cancellations).toEqual([{ reason: "The supplier is late", content_hash: DETAIL.content_hash, state: "ordered" }]);
 });
+
+for (const width of [1280, 360]) {
+  test(`a buyer changes a quantity and removes an item, ${String(width)} pixels wide`, async ({ page }) => {
+    const api = new FakeApi({ ...DETAIL, approve_refusal: "creator", reject_refusal: "creator", edit_refusal: null }, { ...ME, ...BUYER, role: "buyer" });
+    const fits = async (): Promise<void> => {
+      await page.evaluate(() => document.fonts.ready); // until then an icon is as wide as its name
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    };
+    await page.setViewportSize({ width, height: 800 });
+    await page.clock.setFixedTime(NOW);
+    await api.install(page);
+
+    await page.goto("/proposals/1042");
+    await page.getByRole("button", { name: "Edit order" }).click();
+    const rice = page.getByRole("group", { name: "Arroz selecto" });
+    await expect(rice.getByRole("textbox")).toBeFocused();
+    await rice.getByRole("textbox").fill("35");
+    await page.getByRole("button", { name: "Save changes" }).click();
+    await expect(page.getByRole("alert")).toContainText("The nearest quantities are 30 bags and 40 bags.");
+    await fits();
+    await rice.getByRole("button", { name: "Use 40 bags" }).click();
+    await page.getByRole("button", { name: /^Remove.*Aceite de soya$/ }).click();
+    const changes = page.getByRole("region", { name: "Your changes" });
+    await expect(changes).toContainText("$9,820.00");
+    await fits();
+    expect(api.edits).toEqual([]);
+    await changes.getByRole("button", { name: "Save changes" }).click();
+
+    await expect(page.getByRole("region", { name: "Removed from this order" })).toContainText("Aceite de soya");
+    await expect(page.getByText("Quantity changed")).toBeVisible();
+    await expect(page.locator("#main")).toBeFocused();
+    await expect(page.getByRole("region", { name: "Decision" })).toContainText(BUYER.email);
+    await fits();
+    expect(api.edits).toEqual([{ content_hash: DETAIL.content_hash, lines: [{ line: RICE_LINE.id, quantity: "40" }], remove: [OIL_LINE.id] }]);
+  });
+}
 
 test("an approver sees on a phone that an item was in a cancelled order, and nothing overflows", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 780 });
