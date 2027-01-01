@@ -3,6 +3,8 @@ import { useEffect, useRef } from "react";
 
 interface DialogProps {
   titleId: string;
+  /** Text to read out with the title, because the focus lands after it. */
+  describedById?: string | undefined;
   /** Element to focus first (default: the first control). */
   initialFocusId?: string;
   /** Session-expired: not dismissible with Esc, role alertdialog. */
@@ -14,7 +16,7 @@ interface DialogProps {
 }
 
 /** Native modal <dialog>: focus trapped by the browser, focus returns to the opener on close. */
-export function Dialog({ titleId, initialFocusId, sticky, alert, onClose, children }: DialogProps): React.JSX.Element {
+export function Dialog({ titleId, describedById, initialFocusId, sticky, alert, onClose, children }: DialogProps): React.JSX.Element {
   const ref = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
@@ -53,6 +55,7 @@ export function Dialog({ titleId, initialFocusId, sticky, alert, onClose, childr
     <dialog
       ref={ref}
       aria-labelledby={titleId}
+      aria-describedby={describedById}
       role={sticky === true || alert === true ? "alertdialog" : undefined}
       // Only the owner closes the dialog, by unmounting it, so state and DOM agree. Chromium honours
       // preventDefault on `cancel` once and closes on the next Esc, so the key is handled first.

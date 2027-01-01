@@ -29,15 +29,17 @@ from tenants.context import tenant_context
 from tenants.models import RateCurrency, Tenant
 
 from tests.auth_helpers import platform_events
+from tests.dates import last_full_day
 from tests.harness.world import World
-from tests.test_forecast_runs import CUTOFF, get, make_item, outcomes, start
+from tests.test_forecast_runs import get, make_item, outcomes, start
 from tests.test_forecast_runs import tenant as tenant
 from tests.test_holiday_covariates import set_country
 from tests.test_model_choice import make_calibrated
 
 HEADER = "KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE"
 NAME = "exchange_rate_usd"
-RECENT = CUTOFF - timedelta(days=3)
+# A day more or less makes no difference: it only has to be recent, and the same in all of a test.
+RECENT = last_full_day() - timedelta(days=3)
 DAYS = (date(2026, 12, 1), date(2026, 12, 28))  # asked for since, and today
 
 
@@ -299,7 +301,7 @@ def test_a_run_offers_the_rate_to_the_items_with_a_backtest(world: World, tenant
     make_item(tenant, "YOUNG")
     set_rate(tenant.slug, "--currency", "USD")
     set_country(tenant.slug, "DO")
-    store_rates(CUTOFF)
+    store_rates(last_full_day())
     with tenant_context(tenant):
         for sale in Sale.objects.filter(item=item):
             sunday = sale.date + timedelta(days=6)
@@ -336,7 +338,7 @@ def test_a_run_without_recent_rates_says_so_and_goes_on(
     make_calibrated(tenant, "YEAR")
     set_rate(tenant.slug, "--currency", "USD")
     if days_old is not None:
-        store_rates(CUTOFF - timedelta(days=days_old))
+        store_rates(last_full_day() - timedelta(days=days_old))
     run = start(world).json()
     assert (run["status"], run["exchange_rate_status"]) == ("succeeded", "unavailable")
     assert outcomes(world, run)["YEAR"]["covariates"] == []
