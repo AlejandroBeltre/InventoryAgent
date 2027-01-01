@@ -55,7 +55,7 @@ select.input.autow { width: auto; }
 .banner { display: flex; gap: var(--sp-3); padding: var(--sp-3) var(--sp-4); border-radius: var(--radius-md); border: 1px solid; margin-bottom: var(--sp-4); }
 .banner .ico { font-weight: 700; }
 .banner h3 { font-size: var(--fs-md); margin: 0 0 2px; }
-.banner p { margin: 0; color: var(--text); }
+.banner p { margin: 0; color: var(--text); overflow-wrap: anywhere; }
 .banner-danger { background: var(--danger-subtle); border-color: var(--danger); } .banner-danger .ico, .banner-danger h3 { color: var(--danger); }
 .banner-warning { background: var(--warning-subtle); border-color: var(--warning); } .banner-warning .ico, .banner-warning h3 { color: var(--warning); }
 .banner-success { background: var(--success-subtle); border-color: var(--success); } .banner-success .ico, .banner-success h3 { color: var(--success); }
@@ -303,7 +303,7 @@ tr.nodata td:first-child { box-shadow: inset 4px 0 0 var(--danger); }
 .review .decision { margin-top: 0; }
 .decision .banner { margin: var(--sp-4) 0 0; font-size: var(--fs-sm); }
 .decision .facts dd { overflow-wrap: anywhere; } .decision .big { font-size: var(--fs-lg); }
-.decision .actions .btn { flex: 1; }
+.decision .actions .btn { flex: 1; } .decision .actions.stacked .btn { flex: 1 1 100%; }
 .flags { list-style: none; margin: 0 0 var(--sp-3); padding: 0; display: grid; gap: var(--sp-2); }
 .flags li { padding: var(--sp-3); border: 1px solid; border-radius: var(--radius-md); } .flags p { margin: 0; } .flags p + p { margin-top: var(--sp-1); font-size: var(--fs-sm); }
 .flag-high, .flag-failed { background: var(--danger-subtle); border-color: var(--danger) !important; }

@@ -16,21 +16,23 @@ interface DecisionCardProps {
   /** A newer version is on its way, so nothing can be decided on this one. */
   loading: boolean;
   onDecide: (verdict: Verdict) => void;
+  /** The button that downloads the order, where the API has a PDF of it. */
+  pdf: React.ReactNode;
 }
 
 /** The facts of the order, and the decision: to take, taken, or why this member cannot take it. */
-export function DecisionCard({ proposal, state, loading, onDecide }: DecisionCardProps): React.JSX.Element {
+export function DecisionCard({ proposal, state, loading, onDecide, pdf }: DecisionCardProps): React.JSX.Element {
   const { t } = useTranslation();
   const { language } = useLanguage();
   const online = useOnline();
-  const { approve_refusal: approveRefusal, reject_refusal: rejectRefusal, cancel_refusal: cancelRefusal } = proposal;
-  const offered: Verdict[] = [...(approveRefusal === null ? ["approve" as const] : []), ...(rejectRefusal === null ? ["reject" as const] : []), ...(cancelRefusal === null ? ["cancel" as const] : [])];
+  const { approve_refusal: approveRefusal, reject_refusal: rejectRefusal, cancel_refusal: cancelRefusal, mark_ordered_refusal: placeRefusal, pdf_refusal: pdfRefusal } = proposal;
+  const released = state === "approved" || state === "ordered";
   const off = !online || loading;
   const button = (verdict: Verdict): React.JSX.Element => (
     <button
       key={verdict}
       type="button"
-      className={verdict === "approve" ? "btn btn-primary" : "btn"}
+      className={verdict === "approve" || verdict === "place" ? "btn btn-primary" : "btn"}
       aria-disabled={off ? true : undefined}
       onClick={() => {
         if (!off) {
@@ -71,10 +73,43 @@ export function DecisionCard({ proposal, state, loading, onDecide }: DecisionCar
           </>
         ) : null}
         <Taken proposal={proposal} />
+        <Placed placement={proposal.placement} />
       </dl>
       <Limits proposal={proposal} />
-      {offered.length === 0 ? null : <div className="actions">{offered.map(button)}</div>}
+      {released && pdfRefusal === "proposal_inactive" ? (
+        <Banner kind="warning">
+          <p>{t("proposal.place_inactive")}</p>
+        </Banner>
+      ) : null}
+      {[approveRefusal, rejectRefusal, cancelRefusal, placeRefusal, pdfRefusal].includes(null) ? (
+        <div className={released ? "actions stacked" : "actions"}>
+          {approveRefusal === null ? button("approve") : null}
+          {rejectRefusal === null ? button("reject") : null}
+          {placeRefusal === null ? button("place") : null}
+          {pdfRefusal === null ? pdf : null}
+          {cancelRefusal === null ? button("cancel") : null}
+        </div>
+      ) : null}
     </section>
+  );
+}
+
+/** Under which reference it was placed. It stays after a cancellation: the buyer needs it to talk to the supplier. */
+function Placed({ placement }: Pick<ProposalDetail, "placement">): React.JSX.Element | null {
+  const { t } = useTranslation();
+  const { language } = useLanguage();
+  if (placement === null) {
+    return null;
+  }
+  return (
+    <>
+      <dt>{t("proposal.reference")}</dt>
+      <dd>{placement.order_reference}</dd>
+      <dt>{t("proposal.placed_by")}</dt>
+      <dd>{placement.placed_by.email}</dd>
+      <dt>{t("proposal.placed_on")}</dt>
+      <dd>{formatDateTime(placement.placed_at, language)}</dd>
+    </>
   );
 }
 

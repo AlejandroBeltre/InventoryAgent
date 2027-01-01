@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Request } from "@playwright/test";
 
 import type { CurrentUser, ProposalDetail } from "../src/api/types";
-import { APPROVED, APPROVER, BUYER, CANCELLED_BEFORE, cancelledFrom, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, PROPOSAL, PROPOSAL_RUN, RICE_LINE } from "../src/proposals/proposalFixtures";
+import { APPROVED, APPROVER, BUYER, CANCELLED_BEFORE, cancelledFrom, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, placedAs, PROPOSAL, PROPOSAL_RUN, RICE_LINE, TO_PLACE } from "../src/proposals/proposalFixtures";
 
 const NOW = "2026-12-28T14:00:00Z";
 const CODE = "123456";
@@ -12,6 +12,7 @@ const ME: CurrentUser = { ...APPROVER, locale: "en", state: "active", denial_rea
 class FakeApi {
   readonly approvals: unknown[] = [];
   readonly cancellations: unknown[] = [];
+  readonly placements: unknown[] = [];
   private fresh = false;
 
   constructor(
@@ -21,6 +22,9 @@ class FakeApi {
 
   async install(page: Page): Promise<void> {
     await page.route("**/api/**", (route) => {
+      if (new URL(route.request().url()).pathname === "/api/proposals/1042/pdf/") {
+        return route.fulfill({ status: 200, contentType: "application/pdf", body: "%PDF-1.7" });
+      }
       const { status, body } = this.answer(route.request());
       return route.fulfill({ status, json: body });
     });
@@ -78,6 +82,12 @@ class FakeApi {
         const body = request.postDataJSON() as { reason: string; state: "approved" | "ordered" };
         this.cancellations.push(body);
         this.proposal = cancelledFrom(body.state, body.reason, NOW);
+        return ok(this.proposal);
+      }
+      case "POST /api/proposals/1042/mark-ordered/": {
+        const body = request.postDataJSON() as { order_reference: string };
+        this.placements.push(body);
+        this.proposal = placedAs(body.order_reference, NOW);
         return ok(this.proposal);
       }
       default:
@@ -172,5 +182,31 @@ test("an approver sees on a phone that an item was in a cancelled order, and not
   await expect(note).toContainText("it may still arrive");
   await expect(note.getByRole("link", { name: "Proposal 1035" })).toBeVisible();
   await page.evaluate(() => document.fonts.ready); // until then an icon is as wide as its name
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("a buyer downloads an approved order on a phone and marks it as ordered", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 780 });
+  const api = new FakeApi(TO_PLACE, { ...ME, ...BUYER, role: "buyer" });
+  await page.clock.setFixedTime(NOW);
+  await api.install(page);
+  await page.goto("/proposals/1042");
+  const decision = page.getByRole("region", { name: "Decision" });
+  const saving = page.waitForEvent("download");
+  await decision.getByRole("button", { name: "Download PDF" }).click();
+  expect((await saving).suggestedFilename()).toBe("purchase-order-1042.pdf");
+
+  await decision.getByRole("button", { name: "Mark as ordered" }).click();
+  const question = page.getByRole("dialog", { name: "Mark this order as ordered?" });
+  await expect(question.getByRole("textbox")).toBeFocused();
+  const reference = "R".repeat(100);
+  await question.getByRole("textbox").fill(reference);
+  await page.keyboard.press("Enter");
+
+  await expect(page.locator("dialog")).toHaveCount(0);
+  await expect(page.getByText(`Reference: ${reference}.`)).toBeVisible();
+  await expect(decision.getByRole("button")).toHaveCount(2);
+  expect(api.placements).toEqual([{ order_reference: reference, content_hash: DETAIL.content_hash }]);
+  await page.evaluate(() => document.fonts.ready);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
