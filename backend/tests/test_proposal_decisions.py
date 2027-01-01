@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from importlib import import_module
 from typing import Any
@@ -26,6 +26,7 @@ from proposals import decisions, services
 from proposals.contents import content_hash
 from proposals.decisions import Refusal, Refused, approve_proposal, reject_proposal
 from proposals.edits import LineEdit, edit_proposal
+from proposals.messages import risk_message
 from proposals.models import (
     Approval,
     DirectWriteForbidden,
@@ -35,7 +36,7 @@ from proposals.models import (
     RiskCheck,
     State,
 )
-from proposals.risk import risk_severity, with_risk
+from proposals.risk import earlier_high_risks, risk_severity, with_risk
 from tenants.context import tenant_context
 from tenants.models import Tenant
 
@@ -777,17 +778,87 @@ def test_other_numbers_of_a_check_that_is_not_high_do_not_stop_an_approval(
 def test_an_order_whose_high_risk_is_gone_takes_the_normal_path_once_seen(
     world: World, tenant: Tenant, risky: Proposal
 ) -> None:
-    """A default that the owner has not confirmed. The earlier outcome stays stored."""
+    """Owner decision 2026-12-28: the approver sees that it was high risk and why, and a normal
+    approval is enough."""
     approver = world.a.users["approver"]
+    assert detail(risky, approver)["earlier_high_risks"] == []  # it is high risk now
     with tenant_context(tenant):
         cap(None)
     assert answer(decide("approve", risky, approver)) == (409, "risk_changed")
+    (was,) = detail(risky, approver)["earlier_high_risks"]
+    with tenant_context(tenant):
+        checks = RiskCheck.objects.filter(kind="BUDGET_CAP")
+        before, after = checks.get(revision=1), checks.get(revision=2)
+        assert datetime.fromisoformat(was.pop("found_at")) == before.created_at
+        cleared = datetime.fromisoformat(was.pop("cleared_at"))
+        assert before.created_at < cleared <= after.created_at
+    assert was == {
+        "id": before.pk,
+        "kind": "BUDGET_CAP",
+        "item_name": None,
+        "message": risk_message(before.reason, before.numbers),
+        "edited_by": None,
+    }
+    assert "60 of 1)" in was["message"]
     response = decide("approve", risky, approver)
     assert response.status_code == 200, response.content
     approval = response.json()["approval"]
     assert (approval["revision"], approval["risk_severity"]) == (2, "MEDIUM")
+    assert len(response.json()["earlier_high_risks"]) == 1  # also afterwards
     with tenant_context(tenant):
         assert RiskCheck.objects.get(kind="BUDGET_CAP", revision=1).severity == "HIGH"
+
+
+def test_an_earlier_high_risk_is_shown_once_and_only_while_none_is_left(
+    world: World, tenant: Tenant, risky: Proposal
+) -> None:
+    approver = world.a.users["approver"]
+
+    def look_again(amount: str | None) -> list[dict[str, Any]]:
+        with tenant_context(tenant):
+            cap(amount)
+        assert answer(decide("approve", risky, approver)) == (409, "risk_changed")
+        shown: list[dict[str, Any]] = detail(risky, approver)["earlier_high_risks"]
+        return shown
+
+    def found(revision: int) -> datetime:
+        with tenant_context(tenant):
+            check: RiskCheck = RiskCheck.objects.get(kind="BUDGET_CAP", revision=revision)
+            return check.created_at
+
+    assert look_again("2.00") == []  # high for other numbers
+    (was,) = look_again(None)
+    assert "60 of 2)" in was["message"]
+    assert datetime.fromisoformat(was["found_at"]) == found(1)  # since then, not since revision 2
+    assert look_again("3.00") == []  # high again
+    (was,) = look_again(None)
+    assert datetime.fromisoformat(was["found_at"]) == found(4)  # it had gone in between
+    with tenant_context(tenant):
+        # The last time that it was high counts, with its numbers.
+        last = RiskCheck.objects.get(kind="BUDGET_CAP", revision=4)
+        assert was["message"] == risk_message(last.reason, last.numbers)
+        assert "60 of 3)" in was["message"]
+    with_viewer = detail(risky, world.a.users["viewer"])
+    assert with_viewer["earlier_high_risks"] == [was]
+    with tenant_context(tenant):
+        read = with_risk(Proposal.objects.all()).get(pk=risky.pk)
+        assert len(earlier_high_risks(read)) == 1
+    with tenant_context(world.b.tenant):
+        assert earlier_high_risks(read) == []  # nothing of another organisation
+
+
+def test_an_order_that_was_never_high_risk_has_no_earlier_flag(
+    world: World, tenant: Tenant, order: Proposal
+) -> None:
+    approver = world.a.users["approver"]
+    with tenant_context(tenant):
+        checks = RiskCheck.objects.filter(proposal=order)
+        assert not checks.filter(severity="HIGH").exists()
+        line = order.lines.first()
+        assert line is not None
+        edit_proposal(order.pk, actor=approver, lines={line.pk: LineEdit(quantity=Decimal(36))})
+    assert detail(order, approver)["revision"] == 2
+    assert detail(order, approver)["earlier_high_risks"] == []
 
 
 @pytest.mark.parametrize(
