@@ -22,8 +22,9 @@ from tenants.models import Tenant
 
 from engine.calendar_covariates import public_holidays
 from engine.selection import CANDIDATES
+from tests.dates import last_full_day
 from tests.harness.world import World
-from tests.test_forecast_runs import CUTOFF, counts, make_item, outcomes, start
+from tests.test_forecast_runs import counts, make_item, outcomes, start
 from tests.test_forecast_runs import tenant as tenant
 from tests.test_model_choice import make_calibrated
 
@@ -44,7 +45,7 @@ def events(tenant: Tenant) -> list[AuditEvent]:
 def sell_more_on_holidays(tenant: Tenant, item: Item) -> None:
     with tenant_context(tenant):
         sales = Sale.objects.filter(item=item)
-        free = public_holidays("DO", CUTOFF - timedelta(days=800), CUTOFF)
+        free = public_holidays("DO", last_full_day() - timedelta(days=800), last_full_day())
         for sale in sales:
             week = {sale.date + timedelta(days=i) for i in range(7)}  # every sale is on a Monday
             Sale.objects.filter(pk=sale.pk).update(quantity=20 + 60 * len(week & free))

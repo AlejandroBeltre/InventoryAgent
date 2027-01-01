@@ -24,6 +24,7 @@ from tenants.context import tenant_context
 from tenants.models import Tenant
 
 from engine.risk import DEFAULT_THRESHOLDS, RULES_VERSION, RiskReason
+from tests.dates import today
 from tests.harness.world import World
 from tests.test_proposal_states import (
     approve_now,
@@ -34,7 +35,6 @@ from tests.test_proposal_states import (
 )
 from tests.test_proposals import (
     PRIVATE,
-    TODAY,
     add_forecast,
     at,
     forecast_run,
@@ -46,7 +46,10 @@ from tests.test_proposals import (
 )
 
 __all__ = ["tenant"]  # the fixture
-OLD = TODAY - timedelta(days=100)
+
+
+def old() -> date:
+    return today() - timedelta(days=100)
 
 
 def bought(
@@ -54,11 +57,12 @@ def bought(
     cost: str = "2.5000",
     *,
     supplier: str = "Main",
-    ordered: date = OLD,
+    ordered: date | None = None,
     quantity: Any = 24,
     times: int = 1,
 ) -> None:
     """Purchases that were received at once, long before the last count unless `ordered` says so."""
+    ordered = ordered or old()
     for _ in range(times):
         Purchase.objects.create(
             supplier=Supplier.objects.get_or_create(name=supplier)[0],
@@ -117,7 +121,7 @@ def test_a_suspicious_order_is_flagged_with_its_numbers_in_words(
         # Dated in the future by mistake: it is not stock on order, nor a past purchase from Main.
         Purchase.objects.create(
             supplier=Supplier.objects.get(name="Main"),
-            ordered_date=TODAY + timedelta(days=1),
+            ordered_date=today() + timedelta(days=1),
             quantity=24,
             unit_cost="0",
             **at(item),
@@ -186,7 +190,7 @@ def test_a_check_without_its_data_says_so(world: World, tenant: Tenant) -> None:
 def test_which_purchases_are_the_price_history(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
         item, other = make_item("A"), Item.objects.create(sku="B", name="b", stock_unit="unit")
-        first_day = TODAY - timedelta(days=364)
+        first_day = today() - timedelta(days=364)
         bought(item, "2.0000", ordered=first_day)
         bought(item, "3.0000", supplier="Other")
         bought(item, "9.0000", ordered=first_day - timedelta(days=1))  # too old
@@ -243,9 +247,9 @@ def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
                     first.pk, State(state), actor=world.a.users["approver"], details={"reason": "x"}
                 )
         # Generated long ago: only the day of the approval counts.
-        ProposalRun.objects.update(as_of=OLD)
+        ProposalRun.objects.update(as_of=old())
         # So much is sold that the same quantity is needed again, although the first is on order.
-        Sale.objects.create(date=TODAY, quantity=5, **at(item))
+        Sale.objects.create(date=today(), quantity=5, **at(item))
         item.supplier_parts.update(moq=24)
         PolicySettings.objects.filter(category=None).update(review_period_days=21)
         second = new_generation(world)
@@ -253,12 +257,12 @@ def test_only_an_earlier_proposal_with_an_approval_is_a_duplicate(
     assert found["reason"] == reason
     if reason == "SAME_ORDER_AGAIN":
         assert found["numbers"]["other_quantity"] == "24.000"
-        assert found["numbers"]["other_date"] == TODAY.isoformat()
+        assert found["numbers"]["other_date"] == today().isoformat()
     assert outcomes(world, proposal=first.pk)["DUPLICATE"]["reason"] == "NO_DUPLICATE"
 
 
 def test_an_approved_order_stays_a_fact_until_it_is_ordered(world: World, tenant: Tenant) -> None:
-    later = TODAY + timedelta(days=30)
+    later = today() + timedelta(days=30)
     with tenant_context(tenant):
         item = make_item("A")
         generate(world)
@@ -271,7 +275,7 @@ def test_an_approved_order_stays_a_fact_until_it_is_ordered(world: World, tenant
         approver = world.a.users["approver"]
         assert orders() == []
         approve_now(first, approver)
-        assert orders() == [(first.supplier_id, TODAY, Decimal(24), True)]
+        assert orders() == [(first.supplier_id, today(), Decimal(24), True)]
         order_now(first, approver)
         assert orders() == []
 
@@ -321,7 +325,7 @@ def test_another_tenants_purchases_and_proposals_are_never_facts(
     with tenant_context(world.b.tenant):
         theirs = Item.objects.create(sku="A", name="name A", stock_unit="bag")
         bought(theirs, "0.0100", times=3)
-        bought(theirs, "0.0100", ordered=TODAY)
+        bought(theirs, "0.0100", ordered=today())
     with tenant_context(tenant):
         make_item("A")
         assert not Purchase.objects.exists()
