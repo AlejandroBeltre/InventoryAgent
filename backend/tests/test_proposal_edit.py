@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -31,12 +31,14 @@ from tests.test_proposal_decisions import (
     POSTGRES,
     answer,
     body_for,
+    cap,
     change_member,
     decide,
     detail,
     post,
 )
 from tests.test_proposal_expiry import at
+from tests.test_proposal_states import a_proposal
 from tests.test_proposals import forecast_run, get, make_item, tenant
 
 __all__ = ["order", "tenant"]  # fixtures. The order: 24 of A and of B from Main, 12 in a box
@@ -128,6 +130,44 @@ def test_everyone_in_the_team_sees_who_edited_it(
     assert edit(order, buyer, remove=[a]).status_code == 200
     shown = detail(order, world.a.users["viewer"])
     assert shown["last_edit"]["edited_by"] == {"id": buyer.pk, "email": buyer.email}
+
+
+def test_the_approver_sees_a_high_risk_that_an_edit_removed(
+    world: World, tenant: Tenant, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Owner decision 2026-12-28. One flag went with its item, one with the lower total."""
+    buyer, approver = world.a.users["buyer"], world.a.users["approver"]
+    enable_mfa(approver)
+    with tenant_context(tenant):
+        cap("59.99")
+        make_item("B")
+        with monkeypatch.context() as patch:
+            patch.setattr("proposals.risk.check_duplicate", None)  # crashes, so it is high
+            order = a_proposal(world)
+    a, b = ids(order)
+    assert detail(order, approver)["risk_severity"] == "HIGH"
+    assert edit(order, buyer, lines=quantity(a, "12"), remove=[b]).status_code == 200
+    shown = detail(order, approver)
+    assert (shown["risk_severity"], shown["approve_refusal"]) == ("MEDIUM", None)
+    with tenant_context(tenant):
+        names = {pk: ProposalLine.objects.get(pk=pk).item_name for pk in (a, b)}
+        edited_at = ProposalEdit.objects.get().edited_at
+    flags = {(row["kind"], row["item_name"]) for row in shown["earlier_high_risks"]}
+    assert flags == {("BUDGET_CAP", None), ("DUPLICATE", names[a]), ("DUPLICATE", names[b])}
+    for row in shown["earlier_high_risks"]:
+        assert row["edited_by"] == {"id": buyer.pk, "email": buyer.email}
+        assert datetime.fromisoformat(row["cleared_at"]) >= edited_at
+    # The checks run again after the edit: the flags still name it, not the re-check.
+    with tenant_context(tenant):
+        cap("1.00")
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    assert detail(order, approver)["earlier_high_risks"] == []  # high risk now
+    with tenant_context(tenant):
+        cap(None)
+    assert answer(decide("approve", order, approver)) == (409, "risk_changed")
+    rows = {row["kind"]: row["edited_by"] for row in detail(order, approver)["earlier_high_risks"]}
+    assert rows["BUDGET_CAP"] is None
+    assert rows["DUPLICATE"] == {"id": buyer.pk, "email": buyer.email}
 
 
 def test_the_proposed_quantity_stays_after_an_edit(

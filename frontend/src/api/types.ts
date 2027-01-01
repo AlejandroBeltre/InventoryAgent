@@ -82,6 +82,7 @@ export type TierReport = Schemas["TierReport"];
 
 export type ProposalRun = Schemas["ProposalRun"];
 export type Proposal = Schemas["Proposal"];
+export type EarlierHighRisk = Schemas["EarlierHighRisk"];
 export type ProposalDetail = Schemas["ProposalDetail"];
 export type ProposalLine = Schemas["ProposalLine"];
 export type ItemPlan = Schemas["ItemPlan"];
@@ -89,6 +90,9 @@ export type RiskCheck = Schemas["RiskCheck"];
 export type RejectRequest = Schemas["RejectRequest"];
 export type ApproveRequest = Schemas["ApproveRequest"];
 export type CancelRequest = Schemas["CancelRequest"];
+export type EditRequest = Schemas["EditRequest"];
+export type RemovedLine = Schemas["RemovedLine"];
+export type MarkOrderedRequest = Schemas["MarkOrderedRequest"];
 export type RecentCancellation = Schemas["RecentCancellation"];
 
 export type CountSource = Schemas["SourceEnum"];

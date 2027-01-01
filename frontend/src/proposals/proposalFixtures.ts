@@ -38,13 +38,14 @@ export const DETAIL: ProposalDetail = {
   approval: null,
   cancellation: null,
   cancel_refusal: "proposal_not_approved",
-  edit_refusal: null,
+  edit_refusal: "role", // as an approver reads it
   last_edit: null,
   removed_lines: [],
   placement: null,
   mark_ordered_refusal: "proposal_not_approved",
   pdf_refusal: "proposal_not_approved",
   recent_cancellations: [],
+  earlier_high_risks: [],
   rejection: null,
   approve_refusal: null,
   reject_refusal: null,
@@ -160,6 +161,18 @@ export const APPROVED: ProposalDetail = {
   approval: { id: 1, approved_by: APPROVER, approved_at: APPROVED_AT, reason: "Needed", justification: "", revision: 1, risk_severity: null, content_hash: "v1:abc", voided_at: null, voided_by: null },
 };
 
+/** The same order as a buyer sees it, who can print it and mark it as ordered. */
+export const TO_PLACE: ProposalDetail = { ...APPROVED, mark_ordered_refusal: null, pdf_refusal: null };
+
+/** The same order, after a buyer placed it with the supplier. */
+export const placedAs = (reference: string, at = "2026-12-28T15:00:00Z"): ProposalDetail => ({
+  ...TO_PLACE,
+  state: "ordered",
+  state_changed_at: at,
+  mark_ordered_refusal: "proposal_already_ordered",
+  placement: { order_reference: reference, placed_by: BUYER, placed_at: at },
+});
+
 /** The same order, after a buyer cancelled it. */
 export function cancelledFrom(from: "approved" | "ordered", reason: string, at = "2026-12-28T15:00:00Z"): ProposalDetail {
   const approval = APPROVED.approval && { ...APPROVED.approval, voided_at: at, voided_by: BUYER };
@@ -246,3 +259,20 @@ export const UNPLANNED: ItemPlan[] = [
   { ...PLAN, id: 503, item: 4, item_sku: "HAR-010", item_name: "Harina de trigo", status: "INSUFFICIENT_DATA", reason: "NO_FORECAST", message: "There is no forecast for this item.", numbers: null },
   { ...PLAN, id: 504, item: 5, item_sku: "SAL-001", item_name: "Sal fina", status: "NO_ORDER", reason: "ENOUGH_STOCK", message: "Stock and open orders cover the demand." },
 ];
+
+const EDITED_AT = "2026-12-28T15:20:00Z";
+/** A buyer ordered more rice, and took the oil out. */
+export const EDITED: ProposalDetail = {
+  ...DETAIL,
+  revision: 2,
+  content_hash: "v1:def",
+  line_count: 1,
+  total: "9820.00",
+  risk_severity: null,
+  medium_risk_checks: 0,
+  unchecked_risk_checks: 0,
+  editors: [BUYER],
+  last_edit: { edited_by: BUYER, edited_at: EDITED_AT },
+  removed_lines: [{ id: OIL_LINE.id, item: OIL_LINE.item, item_sku: OIL_LINE.item_sku, item_name: OIL_LINE.item_name, stock_unit: OIL_LINE.stock_unit, proposed_quantity: "46.000", removed_at: EDITED_AT }],
+};
+export const EDITED_RICE: ProposalLine = { ...RICE_LINE, proposal_revision: 2, quantity: "40.000", amount: "9820.00" };
