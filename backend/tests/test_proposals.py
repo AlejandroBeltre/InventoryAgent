@@ -38,6 +38,7 @@ from tenants.context import tenant_context
 from tenants.models import Tenant
 
 from engine.policy import PolicyReason
+from tests.dates import last_full_day, this_monday, today
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
@@ -46,10 +47,6 @@ from tests.test_forecast_runs import start
 from tests.test_model_choice import make_calibrated
 
 PRIVATE = "Client's 12.5 units"  # in an exception, never in a log
-TODAY = timezone.now().date()
-CUTOFF = TODAY - timedelta(days=1)
-MONDAY = TODAY - timedelta(days=TODAY.weekday())
-COUNTED = MONDAY - timedelta(days=10)
 
 
 @pytest.fixture
@@ -62,11 +59,11 @@ def tenant(world: World) -> Tenant:
     return tenant
 
 
-def forecast_run(user: Any, cutoff: date = CUTOFF) -> ForecastRun:
+def forecast_run(user: Any, cutoff: date | None = None) -> ForecastRun:
     now = timezone.now()
     run: ForecastRun = ForecastRun.objects.create(
         status="succeeded",
-        data_cutoff=cutoff,
+        data_cutoff=cutoff or last_full_day(),
         review_period_days=7,
         created_by=user,
         created_at=now,
@@ -87,8 +84,11 @@ def part(item: Item, supplier: str = "Main", **fields: Any) -> SupplierPart:
     return made
 
 
-def add_forecast(item: Item, *, first: date = MONDAY, weeks: int = 4, **fields: Any) -> Forecast:
+def add_forecast(
+    item: Item, *, first: date | None = None, weeks: int = 4, **fields: Any
+) -> Forecast:
     """10 a week, certain: low, median and high are the same, so the totals are easy to follow."""
+    first = first or this_monday()
     periods = [
         {
             "week_start": (first + timedelta(weeks=i)).isoformat(),
@@ -115,7 +115,7 @@ def add_forecast(item: Item, *, first: date = MONDAY, weeks: int = 4, **fields: 
         run=ForecastRun.objects.latest("id"),
         item=item,
         location=Location.objects.get(is_default=True),
-        data_cutoff=CUTOFF,
+        data_cutoff=last_full_day(),
         tier_needs=[],
         **values,
     )
@@ -149,8 +149,12 @@ def at(item: Item) -> dict[str, Any]:
     return {"item": item, "location": Location.objects.get(is_default=True)}
 
 
-def count(item: Item, level: Any, day: date = COUNTED) -> None:
-    StockRecord.objects.create(as_of_date=day, on_hand=level, **at(item))
+def day_of_count() -> date:
+    return this_monday() - timedelta(days=10)
+
+
+def count(item: Item, level: Any, day: date | None = None) -> None:
+    StockRecord.objects.create(as_of_date=day or day_of_count(), on_hand=level, **at(item))
 
 
 def buy(item: Item, quantity: Any, ordered: date, received: date | None = None) -> None:
@@ -198,7 +202,7 @@ def test_each_supplier_gets_one_draft_order_with_its_lines(world: World, tenant:
     run = response.json()
     names = ("total_items", "order_items", "no_order_items", "insufficient_items", "failed_items")
     assert [run[name] for name in names] == [4, 3, 1, 0, 0]
-    assert run["as_of"] == TODAY.isoformat()
+    assert run["as_of"] == today().isoformat()
 
     assert len(get(world, "itemplan", ordered="true")) == 3
     assert len(get(world, "itemplan", ordered="false")) == 1
@@ -227,8 +231,8 @@ def test_each_supplier_gets_one_draft_order_with_its_lines(world: World, tenant:
         "service_level": "0.950",
         "review_period_days": 7,
         "on_hand": "5.000",
-        "count_date": COUNTED.isoformat(),
-        "stock_date": TODAY.isoformat(),
+        "count_date": day_of_count().isoformat(),
+        "stock_date": today().isoformat(),
         "on_order": "0.000",
         "oldest_open_order": None,
         "on_order_approved": "0.000",
@@ -247,8 +251,8 @@ def test_each_supplier_gets_one_draft_order_with_its_lines(world: World, tenant:
         "horizon_weeks": 2,
     }
     assert plan.numbers == {
-        "demand_from": MONDAY.isoformat(),
-        "demand_to": (MONDAY + timedelta(days=13)).isoformat(),
+        "demand_from": this_monday().isoformat(),
+        "demand_to": (this_monday() + timedelta(days=13)).isoformat(),
         "missing_sales_weeks": 0,
         "expected_demand": "20.000",
         "reorder_point": "20.000",
@@ -308,8 +312,10 @@ def test_an_item_without_an_order_says_why(
 ) -> None:
     real = forecast_services.stored_result
     with tenant_context(tenant):
-        zero = [{"week_start": MONDAY.isoformat(), "low": "0", "median": "0", "high": "0"}] * 2
-        zero[1] = {**zero[0], "week_start": (MONDAY + timedelta(days=7)).isoformat()}
+        zero = [
+            {"week_start": this_monday().isoformat(), "low": "0", "median": "0", "high": "0"}
+        ] * 2
+        zero[1] = {**zero[0], "week_start": (this_monday() + timedelta(days=7)).isoformat()}
         items = {
             "ENOUGH_STOCK": make_item("1", stock=20),
             "NO_DEMAND_EXPECTED": make_item("2", stock=0, periods=zero, horizon_weeks=2),
@@ -323,7 +329,7 @@ def test_an_item_without_an_order_says_why(
             "CALCULATION_FAILED": make_item("9"),
             "NOT_IN_RUN": Item.objects.create(sku="10", name="new", stock_unit="unit"),
         }
-        Sale.objects.create(date=CUTOFF, quantity=2, **at(items["NEGATIVE_STOCK"]))
+        Sale.objects.create(date=last_full_day(), quantity=2, **at(items["NEGATIVE_STOCK"]))
         broken = items["CALCULATION_FAILED"].pk
 
     def result(forecast: Forecast) -> Any:
@@ -358,7 +364,7 @@ def test_an_item_whose_data_stopped_has_no_plan_until_new_data_arrives(
 ) -> None:
     """From the imported records to the plan. SOLD keeps the sales of the client up to date."""
     make_calibrated(tenant, "SOLD")
-    limit = CUTOFF - timedelta(days=35)
+    limit = last_full_day() - timedelta(days=35)
     stopped = {
         1: make_history(tenant, "TIER 1", silent=6),
         2: make_calibrated(tenant, "TIER 2", silent=6),
@@ -388,8 +394,8 @@ def test_an_item_whose_data_stopped_has_no_plan_until_new_data_arrives(
         assert english[edge.pk]["status"] in ("ORDER", "NO_ORDER")
 
         # A new count or a new sale, and a new forecast run, bring the plan back.
-        count(stopped[2], 0, CUTOFF)
-        Sale.objects.create(date=CUTOFF, quantity=3, **at(stopped[3]))
+        count(stopped[2], 0, last_full_day())
+        Sale.objects.create(date=last_full_day(), quantity=3, **at(stopped[3]))
     assert start(world).status_code == 202
     run = generate(world).json()
     after = {row["item"]: row for row in get(world, "itemplan", run=run["id"])}
@@ -460,7 +466,7 @@ def test_two_requests_at_the_same_moment_propose_once(
 def test_without_a_usable_forecast_run_nothing_is_proposed(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
         # Run on Sunday, the day before this week: its first week to plan for is over.
-        forecast_run(world.a.users["buyer"], MONDAY - timedelta(days=2))
+        forecast_run(world.a.users["buyer"], this_monday() - timedelta(days=2))
         assert refused(generate(world)) == "forecast_run_outdated"
         ForecastRun.objects.update(status="failed", error_code="run_failed")
         assert refused(generate(world)) == "no_forecast_run"
@@ -549,55 +555,56 @@ def test_the_stock_is_the_last_count_with_every_later_movement(tenant: Tenant) -
         item, never, bare = (
             Item.objects.create(sku=s, name=s, stock_unit="unit") for s in ("A", "NEVER", "BARE")
         )
-        count(item, 999, COUNTED - 30 * day)
+        count(item, 999, day_of_count() - 30 * day)
         count(item, "50.500")
-        count(item, 999, TODAY + day)  # after the day asked for
-        count(bare, 3, COUNTED - 90 * day)
+        count(item, 999, today() + day)  # after the day asked for
+        count(bare, 3, day_of_count() - 90 * day)
         for on, quantity in (
-            (COUNTED, 100),
-            (COUNTED + day, 4),
-            (TODAY, "1.250"),
-            (TODAY + day, 9),
+            (day_of_count(), 100),
+            (day_of_count() + day, 4),
+            (today(), "1.250"),
+            (today() + day, 9),
         ):
             Sale.objects.create(date=on, quantity=quantity, **at(item))
-        StockAdjustment.objects.create(date=TODAY, delta=-2, reason="damage", **at(item))
-        buy(item, 100, COUNTED - 9 * day, COUNTED)  # already in the count
-        buy(item, 10, COUNTED - 9 * day, COUNTED + day)
-        buy(item, 7, COUNTED - 9 * day, TODAY + day)
-        buy(item, 6, TODAY)
-        buy(item, 100, TODAY + day)
+        StockAdjustment.objects.create(date=today(), delta=-2, reason="damage", **at(item))
+        buy(item, 100, day_of_count() - 9 * day, day_of_count())  # already in the count
+        buy(item, 10, day_of_count() - 9 * day, day_of_count() + day)
+        buy(item, 7, day_of_count() - 9 * day, today() + day)
+        buy(item, 6, today())
+        buy(item, 100, today() + day)
         elsewhere = Location.objects.create(code="B", name="B")
-        Sale.objects.create(date=TODAY, quantity=40, item=item, location=elsewhere)
+        Sale.objects.create(date=today(), quantity=40, item=item, location=elsewhere)
         found = read_positions(
-            [item.pk, never.pk, bare.pk], location_id=at(item)["location"].pk, as_of=TODAY
+            [item.pk, never.pk, bare.pk], location_id=at(item)["location"].pk, as_of=today()
         )
     # 50.5 - 4 - 1.25 - 2 + 10
     assert found[item.pk] == StockPosition(
-        Decimal("53.250"), COUNTED, Decimal("13.000"), COUNTED - 9 * day
+        Decimal("53.250"), day_of_count(), Decimal("13.000"), day_of_count() - 9 * day
     )
     assert found[never.pk] == StockPosition()
-    assert found[bare.pk] == StockPosition(Decimal(3), COUNTED - 90 * day)
+    assert found[bare.pk] == StockPosition(Decimal(3), day_of_count() - 90 * day)
 
 
 @pytest.mark.parametrize(
     ("counted", "stock_date", "weeks", "needed"),
     [
-        (COUNTED - timedelta(days=30), MONDAY - timedelta(days=15), 2, "40.000"),
-        (MONDAY - timedelta(days=8), MONDAY - timedelta(days=8), 1, "30.000"),
-        (MONDAY - timedelta(days=1), MONDAY - timedelta(days=1), 0, "20.000"),
+        (40, 15, 2, "40.000"),  # days before this Monday
+        (8, 8, 1, "30.000"),
+        (1, 1, 0, "20.000"),
     ],
 )
 def test_weeks_without_imported_sales_count_unless_the_stock_is_newer(
-    world: World, tenant: Tenant, counted: date, stock_date: date, weeks: int, needed: str
+    world: World, tenant: Tenant, counted: int, stock_date: int, weeks: int, needed: str
 ) -> None:
     """The forecast starts two weeks before this one, because the sales after that are missing."""
     with tenant_context(tenant):
-        item = make_item("A", stock=None, first=MONDAY - timedelta(weeks=2))
-        count(item, 5, counted)
+        item = make_item("A", stock=None, first=this_monday() - timedelta(weeks=2))
+        count(item, 5, this_monday() - timedelta(days=counted))
     generate(world)
     with tenant_context(tenant):
         plan, line = plan_of(item), ProposalLine.objects.get()
-    assert plan.inputs["stock_date"] == stock_date.isoformat()
+    expected = this_monday() - timedelta(days=stock_date)
+    assert plan.inputs["stock_date"] == expected.isoformat()
     assert (plan.numbers["missing_sales_weeks"], plan.numbers["reorder_point"]) == (weeks, needed)
     assert ("not imported" in line.explanation["en"]) == (weeks > 0)
 
@@ -634,7 +641,7 @@ def test_the_explanation_has_the_stored_numbers_in_both_languages(
     with tenant_context(tenant):
         item = make_item("A", tier_status="INCONSISTENT_STOCK")
         SupplierPart.objects.update(moq="1200.500")
-        buy(item, "2.500", CUTOFF)
+        buy(item, "2.500", last_full_day())
     generate(world)
     (english,), (spanish,) = get(world, "proposalline"), get(world, "proposalline", "es")
     assert english["explanation"].startswith("Order 1,212 bags (101 × 12). The forecast expects")
@@ -676,8 +683,8 @@ def test_a_confident_exact_order_has_no_extra_sentences(world: World, tenant: Te
 
 
 def make_manual_item(sku: str, *, low: int = 10, high: int = 40, **fields: Any) -> Item:
-    """An item at tier 0 with a rule, last seen in the data on COUNTED."""
-    values = {**TIER_0, "last_data_date": COUNTED, **fields}
+    """An item at tier 0 with a rule, last seen in the data when it was counted."""
+    values = {**TIER_0, "last_data_date": day_of_count(), **fields}
     item = make_item(sku, **values)
     Item.objects.filter(pk=item.pk).update(min_stock=low, max_stock=high)
     return item
@@ -686,7 +693,7 @@ def make_manual_item(sku: str, *, low: int = 10, high: int = 40, **fields: Any) 
 def test_a_tier_0_item_with_a_rule_is_proposed_and_labelled(world: World, tenant: Tenant) -> None:
     with tenant_context(tenant):
         ruled, bare = make_manual_item("RULE"), make_item("BARE", **TIER_0)
-        buy(ruled, 2, CUTOFF)
+        buy(ruled, 2, last_full_day())
     run = generate(world).json()
     assert (run["order_items"], run["insufficient_items"]) == (1, 1)
     (line,), (spanish,) = get(world, "proposalline"), get(world, "proposalline", "es")
@@ -699,7 +706,7 @@ def test_a_tier_0_item_with_a_rule_is_proposed_and_labelled(world: World, tenant
         "min-max-1",
     )
     assert (plan["inputs"]["min_stock"], plan["inputs"]["max_stock"]) == ("10.000", "40.000")
-    assert plan["inputs"]["last_data_date"] == COUNTED.isoformat()
+    assert plan["inputs"]["last_data_date"] == day_of_count().isoformat()
     assert plan["numbers"] == {
         "demand_from": None,
         "demand_to": None,
@@ -732,7 +739,7 @@ def test_a_tier_0_item_with_a_rule_is_proposed_and_labelled(world: World, tenant
 
 
 def test_a_rule_without_an_order_says_why(world: World, tenant: Tenant) -> None:
-    old = CUTOFF - timedelta(days=36)
+    old = last_full_day() - timedelta(days=36)
     with tenant_context(tenant):
         items = {
             "ENOUGH_STOCK": make_manual_item("1", stock=10),
@@ -741,13 +748,13 @@ def test_a_rule_without_an_order_says_why(world: World, tenant: Tenant) -> None:
             "NEGATIVE_STOCK": make_manual_item("4", stock=1),
             "STOCK_OUTDATED": make_manual_item("5", stock=None, last_data_date=old),
         }
-        Sale.objects.create(date=CUTOFF, quantity=2, **at(items["NEGATIVE_STOCK"]))
+        Sale.objects.create(date=last_full_day(), quantity=2, **at(items["NEGATIVE_STOCK"]))
         count(items["STOCK_OUTDATED"], 1, old)
         # An old count is good while sales still arrive, and so is one made after the forecast.
-        sold = make_manual_item("6", stock=None, last_data_date=CUTOFF)
+        sold = make_manual_item("6", stock=None, last_data_date=last_full_day())
         count(sold, 1, old)
         recounted = make_manual_item("7", stock=None, last_data_date=old)
-        count(recounted, 1, TODAY)
+        count(recounted, 1, today())
     generate(world)
     plans = {row["item"]: row for row in get(world, "itemplan")}
     assert {reason: plans[item.pk]["reason"] for reason, item in items.items()} == {

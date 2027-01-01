@@ -6,11 +6,13 @@ import type { ProposalDetail, RiskCheck, Role } from "../api/types";
 import { api, button, open, page, queryOf } from "../data/dataTestKit";
 import { apiError, json, mfaStatus, type Handler } from "../test/fetchMock";
 import { copy, type Key } from "../test/render";
-import { APPROVED, APPROVER, BUYER, cancelledFrom, CANCELLED_BEFORE, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, OVER_BUDGET, PROPOSAL, PROPOSAL_RUN, RICE_LINE, UNPLANNED } from "./proposalFixtures";
+import { APPROVED, APPROVER, BUYER, cancelledFrom, CANCELLED_BEFORE, CHECKS, DETAIL, LINE_FORECAST, OIL_LINE, OVER_BUDGET, PROPOSAL, placedAs, PROPOSAL_RUN, RICE_LINE, TO_PLACE, UNPLANNED } from "./proposalFixtures";
 
 const APPROVE = "POST /api/proposals/1042/approve/";
 const REJECT = "POST /api/proposals/1042/reject/";
 const CANCEL = "POST /api/proposals/1042/cancel/";
+const PLACE = "POST /api/proposals/1042/mark-ordered/";
+const PDF = "GET /api/proposals/1042/pdf/";
 const READ = "GET /api/proposals/1042/";
 const GENERATE = "POST /api/proposal-runs/";
 const NO_RUNS = { "GET /api/proposal-runs/": () => page([]) };
@@ -615,6 +617,148 @@ describe("cancel an approved or ordered order", () => {
     expect(opener).toHaveAttribute("aria-disabled", "true");
     await u.click(opener);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("print an approved order and mark it as ordered", () => {
+  const submit = (): HTMLElement => within(dialog()).getByRole("button", { name: text("proposal.place") });
+  const names = async (): Promise<(string | null)[]> =>
+    within(await card())
+      .queryAllByRole("button")
+      .map((each) => (each.lastChild as Text).textContent);
+
+  test("a buyer marks it with its reference: no code, what was on the screen, and then the record", async () => {
+    const { calls, count } = server("buyer", { [READ]: [() => json(200, TO_PLACE), () => json(200, placedAs("CTD-11824"))], [PLACE]: () => json(200, {}) });
+    const u = await open("/proposals/1042");
+    await screen.findByRole("button", { name: text("proposal.place") });
+    expect(await names()).toEqual([text("proposal.place"), text("proposal.download_pdf"), text("proposal.cancel")]);
+    await u.click(button("proposal.place"));
+    expect(reason()).toHaveFocus();
+    expect(dialog()).toHaveAccessibleDescription(`${text("proposal.place_note")} ${text("proposal.place_final")}`);
+    expect(within(dialog()).queryByRole("button", { name: text("common.cancel") })).toBeNull();
+    await u.click(submit());
+    expect(dialog()).toHaveTextContent(text("val.required"));
+    fireEvent.change(reason(), { target: { value: "x".repeat(101) } });
+    await u.click(submit());
+    expect(dialog()).toHaveTextContent("100");
+    expect(count(PLACE)).toBe(0);
+    fireEvent.change(reason(), { target: { value: " CTD-11824 " } });
+    await u.keyboard("{Enter}");
+
+    expect(await screen.findByText("The order was placed with the supplier. Reference: CTD-11824.")).toBeInTheDocument();
+    const region = await card();
+    expect(region).toHaveTextContent(`Order referenceCTD-11824Marked as ordered by${BUYER.email}Marked as ordered on`);
+    expect(await names()).toEqual([text("proposal.download_pdf"), text("proposal.cancel")]);
+    expect(screen.getByText(text("proposal.placed_toast"))).toBeInTheDocument();
+    expect(document.getElementById("main")).toHaveFocus();
+    expect(bodies(calls, PLACE)).toEqual([{ order_reference: "CTD-11824", content_hash: "v1:abc" }]);
+  });
+
+  test("not yet: nothing is sent and the reference is kept", async () => {
+    const { count } = server("admin", { [READ]: () => json(200, TO_PLACE) });
+    const u = await open("/proposals/1042");
+    const opener = await screen.findByRole("button", { name: text("proposal.place") });
+    await u.click(opener);
+    await u.type(reason(), "A-1");
+    await u.click(button("proposal.place_later"));
+    expect(opener).toHaveFocus();
+    await u.click(opener);
+    expect(reason()).toHaveValue("A-1");
+    expect(count(PLACE)).toBe(0);
+  });
+
+  test("a colleague was first: the API's words, and the page shows their reference", async () => {
+    server("buyer", { [READ]: [() => json(200, TO_PLACE), () => json(200, placedAs("MC-55018"))], [PLACE]: () => apiError(409, "proposal_already_ordered", "This purchase order is already marked as ordered.") });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.place") }));
+    await u.type(reason(), "A-1");
+    await u.click(submit());
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("This purchase order is already marked as ordered.");
+    expect(alert).toHaveTextContent("Error code: proposal_already_ordered");
+    expect(await screen.findByText("MC-55018")).toBeInTheDocument();
+    expect(screen.queryByText(text("proposal.placed_toast"))).toBeNull();
+  });
+
+  test("changed meanwhile: it is not sent again until the person saw the current version", async () => {
+    const { count } = server("buyer", { [READ]: () => json(200, TO_PLACE), [PLACE]: () => apiError(409, "proposal_changed") });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.place") }));
+    await u.type(reason(), "A-1");
+    await u.click(submit());
+    expect(await screen.findByRole("alert")).toHaveTextContent(text("err.proposal_changed_place"));
+    expect([count(PLACE), count(READ)]).toEqual([1, 1]);
+    await u.click(button("proposal.reload"));
+    await waitFor(() => {
+      expect(count(READ)).toBe(2);
+    });
+    expect(count(PLACE)).toBe(1);
+  });
+
+  test("what the API says about the reference is shown on the field", async () => {
+    server("buyer", { [READ]: () => json(200, TO_PLACE), [PLACE]: () => json(400, { code: "invalid_request", detail: "Invalid.", errors: { order_reference: [{ code: "invalid", message: "Not a valid string." }] } }) });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.place") }));
+    await u.type(reason(), "A-1");
+    await u.click(submit());
+    expect(await within(dialog()).findByText("Not a valid string.")).toBeInTheDocument();
+    expect(reason()).toHaveFocus();
+  });
+
+  test.each([
+    ["en", "purchase-order-1042.pdf"],
+    ["es", "orden-de-compra-1042.pdf"],
+  ] as const)("a viewer only downloads it, in the language of the app: %s", async (language, name) => {
+    const { calls, count } = server("viewer", { [READ]: () => json(200, { ...TO_PLACE, mark_ordered_refusal: "role", cancel_refusal: "role" }), [PDF]: () => new Response("%PDF") });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => undefined }));
+    const saved: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.download);
+    });
+    const u = await open("/proposals/1042", language);
+    await u.click(await screen.findByRole("button", { name: copy(language, "proposal.download_pdf") }));
+    await waitFor(() => {
+      expect(saved).toEqual([name]);
+    });
+    expect(count(PDF)).toBe(1);
+    expect(calls.find((call) => call.path.endsWith("/pdf/"))?.headers.get("Accept-Language")).toBe(language);
+    expect(within(screen.getByRole("region", { name: copy(language, "proposal.decision_title") })).getAllByRole("button")).toHaveLength(1);
+  });
+
+  test("a PDF that fails says why, and the page shows the current state", async () => {
+    const inactive = { ...TO_PLACE, mark_ordered_refusal: "proposal_inactive", pdf_refusal: "proposal_inactive" } as const;
+    const { count } = server("buyer", { [READ]: [() => json(200, TO_PLACE), () => json(200, inactive)], [PDF]: [() => apiError(503, "order_pdf_unavailable", "The PDF could not be stored or read."), () => apiError(409, "proposal_inactive", "The supplier was deactivated.")] });
+    const u = await open("/proposals/1042");
+    await u.click(await screen.findByRole("button", { name: text("proposal.download_pdf") }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Error code: order_pdf_unavailable");
+    expect(alert).toHaveFocus();
+    expect(count(READ)).toBe(1);
+    await u.click(button("proposal.download_pdf"));
+    expect(await screen.findByText("The supplier was deactivated.")).toBeInTheDocument();
+    expect(await screen.findByText(text("proposal.place_inactive"))).toBeInTheDocument();
+    expect(await names()).toEqual([text("proposal.cancel")]);
+  });
+
+  test("the reference stays after a cancellation, and there is no PDF", async () => {
+    const { placement } = placedAs("CTD-11824");
+    server("buyer", { [READ]: () => json(200, { ...cancelledFrom("ordered", "Late"), placement }) });
+    await open("/proposals/1042");
+    expect(await card()).toHaveTextContent("Order referenceCTD-11824");
+    expect(await names()).toEqual([]);
+  });
+
+  test("offline neither does anything", async () => {
+    const { count } = server("buyer", { [READ]: () => json(200, TO_PLACE) });
+    const u = await open("/proposals/1042");
+    await screen.findByRole("button", { name: text("proposal.place") });
+    act(() => {
+      setOnline(false);
+    });
+    await u.click(button("proposal.place"));
+    await u.click(button("proposal.download_pdf"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(count(PDF)).toBe(0);
   });
 });
 

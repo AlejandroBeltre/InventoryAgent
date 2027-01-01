@@ -17,6 +17,7 @@ import { formatDate, formatDay, formatNumber } from "../i18n/format";
 import { unitWord } from "../i18n/units";
 import { useLanguage } from "../i18n/useLanguage";
 import { LoadFailedBanner, LoadingState } from "../shell/States";
+import { sameQuantity } from "./editRules";
 import { SeverityBadge, Total, UnitCost } from "./parts";
 import type { Flag } from "./risk";
 
@@ -28,15 +29,20 @@ interface ProposalLinesProps {
   flags: readonly Flag[];
   currency: CurrencyCode | null;
   cancellations: readonly RecentCancellation[];
+  /** Beside the heading. */
+  action: React.ReactNode;
 }
 
 /** The items of the order. One shows its reasoning at a time, first the first one with a flag. */
-export function ProposalLines({ lines, flags, currency, cancellations }: ProposalLinesProps): React.JSX.Element {
+export function ProposalLines({ lines, flags, currency, cancellations, action }: ProposalLinesProps): React.JSX.Element {
   const { t } = useTranslation();
   const [open, setOpen] = useState<number | null>(() => (lines.find((line) => flags.some((flag) => flag.line === line.id)) ?? lines[0])?.id ?? null);
   return (
     <section className="card" aria-labelledby="lines-title">
-      <h2 id="lines-title">{t("proposal.lines_title")}</h2>
+      <div className="cardhead">
+        <h2 id="lines-title">{t("proposal.lines_title")}</h2>
+        {action}
+      </div>
       <ul className="lines">
         {lines.map((line) => (
           <Line
@@ -67,6 +73,8 @@ interface LineProps {
 
 function Line({ line, flags, currency, cancellations, open, onToggle }: LineProps): React.JSX.Element {
   const { t } = useTranslation();
+  const { language } = useLanguage();
+  const proposed = proposedBefore(line);
   const bodyId = `reasoning-${String(line.id)}`;
   return (
     <li className="line">
@@ -77,6 +85,7 @@ function Line({ line, flags, currency, cancellations, open, onToggle }: LineProp
             <span className="mono">{line.item_sku}</span>{" "}
             <span className="pills">
               <PlanBadges line={line} />
+              {proposed === null ? null : <Badge kind="info" text={t("proposal.edited_quantity")} />}
               {flags.map((flag) => (
                 <SeverityBadge key={flag.key} severity={flag.severity} />
               ))}
@@ -90,6 +99,7 @@ function Line({ line, flags, currency, cancellations, open, onToggle }: LineProp
               <b>
                 <QuantityCell value={line.quantity} unit={line.stock_unit} />
               </b>
+              {proposed === null ? null : <span className="sub">{t("proposal.edit_proposed", { quantity: quantityText(t, language, proposed, line.stock_unit) })}</span>}
             </dd>
           </div>
           <div>
@@ -117,6 +127,12 @@ function Line({ line, flags, currency, cancellations, open, onToggle }: LineProp
       </div>
     </li>
   );
+}
+
+/** What the system proposed, when a person changed the quantity since. Null when it is still that. */
+function proposedBefore({ quantity, plan }: ProposalLine): string | null {
+  const proposed = plan.numbers?.quantity;
+  return proposed === undefined || sameQuantity(proposed, quantity) ? null : proposed;
 }
 
 /** The item was in orders that a person cancelled not long ago. Information, and no risk flag. */
@@ -184,10 +200,16 @@ function PlanBadges({ line: { plan } }: { line: ProposalLine }): React.JSX.Eleme
 function Reasoning({ line }: { line: ProposalLine }): React.JSX.Element {
   const { t } = useTranslation();
   const { inputs, formula_version: formula, source, forecast } = line.plan;
+  const { language } = useLanguage();
   const lead = inputs.lead_time_days ?? NOTHING;
   return (
     <>
       <h4>{t("proposal.why_quantity")}</h4>
+      {proposedBefore(line) === null ? null : (
+        <p>
+          <b>{t("proposal.edited_reasoning", { quantity: quantityText(t, language, line.quantity, line.stock_unit) })}</b>
+        </p>
+      )}
       <Calculation line={line} />
       <p className="explain">{line.explanation}</p>
       {source === "forecast" && forecast !== null ? <LineForecast id={forecast} unit={line.stock_unit} /> : null}

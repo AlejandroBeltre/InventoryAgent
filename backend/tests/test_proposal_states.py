@@ -40,10 +40,10 @@ from tenants.exceptions import TenantContextMissing
 from tenants.models import Tenant
 
 from engine.risk import RiskSeverity
+from tests.dates import today
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
 from tests.test_proposals import (
-    TODAY,
     add_forecast,
     buy,
     count,
@@ -180,7 +180,7 @@ def move(world: World, proposal: Proposal, state: State) -> Proposal:
 
 def on_order(item: Item) -> tuple[Decimal, Any]:
     location = Location.objects.get(is_default=True)
-    position: StockPosition = read_positions([item.pk], location_id=location.pk, as_of=TODAY)[
+    position: StockPosition = read_positions([item.pk], location_id=location.pk, as_of=today())[
         item.pk
     ]
     return position.on_order, position.oldest_open_order
@@ -638,7 +638,7 @@ def test_only_an_approved_or_ordered_proposal_is_on_order(
     with tenant_context(tenant):
         a_proposal(world, state)
         counts = state in ("approved", "ordered")
-        expected = (Decimal("24.000"), TODAY) if counts else (Decimal(0), None)
+        expected = (Decimal("24.000"), today()) if counts else (Decimal(0), None)
         assert on_order(Item.objects.get(sku="A")) == expected
 
 
@@ -647,15 +647,15 @@ def test_a_purchase_takes_the_place_of_the_approved_line(world: World, tenant: T
         a_proposal(world, State.ORDERED)
         item = Item.objects.get(sku="A")
         other = make_item("OTHER")
-        buy(other, 5, TODAY)  # another item
-        buy(item, 7, TODAY - 9 * DAY)  # ordered before the approval, and still open
-        assert on_order(item) == (Decimal("31.000"), TODAY - 9 * DAY)
+        buy(other, 5, today())  # another item
+        buy(item, 7, today() - 9 * DAY)  # ordered before the approval, and still open
+        assert on_order(item) == (Decimal("31.000"), today() - 9 * DAY)
         # The supplier sends less, and it was the evening before in the local time zone.
-        buy(item, 20, TODAY - DAY)
-        assert on_order(item) == (Decimal("27.000"), TODAY - 9 * DAY)
+        buy(item, 20, today() - DAY)
+        assert on_order(item) == (Decimal("27.000"), today() - 9 * DAY)
         # Received: it is in the stock on hand, and the line stays settled.
-        item.purchases.filter(quantity=20).update(received_date=TODAY)
-        assert on_order(item) == (Decimal("7.000"), TODAY - 9 * DAY)
+        item.purchases.filter(quantity=20).update(received_date=today())
+        assert on_order(item) == (Decimal("7.000"), today() - 9 * DAY)
 
 
 def test_the_purchases_are_read_once(world: World, tenant: Tenant) -> None:
@@ -683,9 +683,9 @@ def test_a_purchase_from_another_supplier_settles_nothing(world: World, tenant: 
     with tenant_context(tenant):
         a_proposal(world, State.APPROVED)
         item = Item.objects.get(sku="A")
-        buy(item, 3, TODAY)
+        buy(item, 3, today())
         item.purchases.update(supplier=Supplier.objects.create(name="Other"))
-        assert on_order(item) == (Decimal("27.000"), TODAY)
+        assert on_order(item) == (Decimal("27.000"), today())
 
 
 def test_one_purchase_settles_one_approved_order(world: World, tenant: Tenant) -> None:
@@ -696,16 +696,16 @@ def test_one_purchase_settles_one_approved_order(world: World, tenant: Tenant) -
         first = Proposal.objects.get()
         forecast_run(buyer)
         add_forecast(item, weeks=9)
-        count(item, 0, TODAY)
+        count(item, 0, today())
         item.supplier_parts.update(lead_time_days=40)
         services.generate(buyer)
         second = Proposal.objects.exclude(pk=first.pk).get()
         quantity = second.lines.get().quantity
         move(world, second, State.APPROVED)
         assert on_order(item)[0] == 24 + quantity
-        buy(item, 24, TODAY)
+        buy(item, 24, today())
         assert on_order(item)[0] == 24 + quantity  # the purchase, and the second order
-        buy(item, quantity, TODAY)
+        buy(item, quantity, today())
         assert on_order(item)[0] == 24 + quantity
 
 

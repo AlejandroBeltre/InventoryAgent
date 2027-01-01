@@ -36,14 +36,12 @@ from tenants.models import Tenant
 from engine import weekly
 from engine.forecasting import registry
 from engine.stockouts import SeriesKey, SkuStockHistory
+from tests.dates import last_full_day, this_monday, today
 from tests.harness.routes import enumerate_routes
 from tests.harness.world import PASSWORD, World
 from tests.membership_helpers import member
 
 PRIVATE = "Client's 12.5 units"  # in an exception, never in a log
-TODAY = timezone.now().date()
-CUTOFF = TODAY - timedelta(days=1)
-MONDAY = TODAY - timedelta(days=TODAY.weekday())  # of the first week that is not over
 
 
 @pytest.fixture
@@ -69,7 +67,9 @@ def make_item(
     with tenant_context(tenant):
         item: Item = Item.objects.create(sku=sku, name=sku, stock_unit="unit")
         at = {"item": item, "location": Location.objects.get(is_default=True)}
-        days = [MONDAY - timedelta(days=7 * back) for back in range(weeks + silent, silent, -1)]
+        days = [
+            this_monday() - timedelta(days=7 * back) for back in range(weeks + silent, silent, -1)
+        ]
         Sale.objects.bulk_create(
             Sale(date=day, quantity=3 + i % 4, **at)
             for i, day in enumerate(days[: weeks - behind])
@@ -142,7 +142,7 @@ def test_a_run_forecasts_every_active_item(world: World, tenant: Tenant) -> None
     assert (run["status"], run["error"], run["data_cutoff"]) == (
         "succeeded",
         None,
-        CUTOFF.isoformat(),
+        last_full_day().isoformat(),
     )
     assert counts(run) == (3, 2, 1, 0)
     assert run["started_at"] and run["finished_at"]
@@ -152,7 +152,7 @@ def test_a_run_forecasts_every_active_item(world: World, tenant: Tenant) -> None
     assert (steady["status"], steady["message"], steady["tier"]) == ("OK", "", 1)
     assert (steady["model_name"], steady["horizon_weeks"]) == ("naive", 2)
     assert [p["week_start"] for p in steady["periods"]] == [
-        (MONDAY + timedelta(days=7 * i)).isoformat() for i in range(2)
+        (this_monday() + timedelta(days=7 * i)).isoformat() for i in range(2)
     ]
     assert rows["RARE"]["model_name"] == "tsb"
     new = rows["NEW"]
@@ -321,7 +321,7 @@ def test_a_second_run_is_refused_until_the_first_ends(
         first = ForecastRun.objects.get()
         with pytest.raises(IntegrityError), transaction.atomic():  # also in the database
             ForecastRun.objects.create(
-                data_cutoff=CUTOFF,
+                data_cutoff=last_full_day(),
                 review_period_days=7,
                 created_by=first.created_by,
                 created_at=timezone.now(),
@@ -500,12 +500,12 @@ def test_a_run_starts_after_the_last_imported_week_and_names_the_missing_ones(
     make_item(tenant, "LATE", behind=2)
     make_item(tenant, "QUIET", behind=5)  # sold nothing in the last 3 imported weeks
     run = start(world).json()
-    first = MONDAY - timedelta(days=14)
+    first = this_monday() - timedelta(days=14)
     missing = run["missing_sales"]
     assert run["status"] == "succeeded"
     assert (missing["first_day"], missing["last_day"], missing["weeks"]) == (
         first.isoformat(),
-        (MONDAY - timedelta(days=1)).isoformat(),
+        (this_monday() - timedelta(days=1)).isoformat(),
         2,
     )
     rows = outcomes(world, run)
@@ -515,7 +515,7 @@ def test_a_run_starts_after_the_last_imported_week_and_names_the_missing_ones(
         assert [p["week_start"] for p in row["periods"]] == [
             (first + timedelta(days=7 * i)).isoformat() for i in range(4)
         ]
-        assert row["data_cutoff"] == CUTOFF.isoformat()
+        assert row["data_cutoff"] == last_full_day().isoformat()
     with tenant_context(tenant):
         for stored in Forecast.objects.select_related("item"):
             assert stored_result(stored).missing_weeks == 2
@@ -537,7 +537,10 @@ def test_one_item_with_sales_makes_a_week_imported(
     run = start(world).json()
     assert run["missing_sales"] is None
     quiet = outcomes(world, run)["QUIET"]
-    assert (quiet["horizon_weeks"], quiet["periods"][0]["week_start"]) == (2, MONDAY.isoformat())
+    assert (quiet["horizon_weeks"], quiet["periods"][0]["week_start"]) == (
+        2,
+        this_monday().isoformat(),
+    )
     with tenant_context(tenant):
         sold = Forecast.objects.get(item__sku="QUIET").inputs["sold"]
         assert [Decimal(value) for value in sold[-2:]] == [0, 0]
@@ -561,8 +564,8 @@ def test_the_backtest_and_the_covariates_cover_the_missing_weeks_too(
             item=item,
             location=Location.objects.get(is_default=True),
             supplier=Supplier.objects.get(name="Main"),
-            ordered_date=MONDAY - timedelta(days=7 * 80),
-            received_date=MONDAY - timedelta(days=7 * 79),
+            ordered_date=this_monday() - timedelta(days=7 * 80),
+            received_date=this_monday() - timedelta(days=7 * 79),
             quantity=1,
             unit_cost=1,
         )
@@ -581,7 +584,7 @@ def test_the_backtest_and_the_covariates_cover_the_missing_weeks_too(
 def test_a_client_without_any_sale_has_no_missing_weeks(world: World, tenant: Tenant) -> None:
     make_item(tenant, "NEW", weeks=0)
     with tenant_context(tenant):
-        Sale.objects.update(date=TODAY)  # after the cutoff
+        Sale.objects.update(date=today())  # after the cutoff
     run = start(world).json()
     assert (run["status"], run["missing_sales"], counts(run)) == ("succeeded", None, (1, 0, 1, 0))
 
@@ -660,7 +663,7 @@ def test_the_lead_time_is_the_longest_that_an_order_can_have(tenant: Tenant) -> 
 
     def lead_time() -> int | None:
         location = Location.objects.get(is_default=True)
-        found = histories.read_records([item.pk], location_id=location.pk, cutoff=CUTOFF)
+        found = histories.read_records([item.pk], location_id=location.pk, cutoff=last_full_day())
         return found[item.pk].lead_time_days
 
     with tenant_context(tenant):
@@ -732,7 +735,7 @@ def test_only_a_failure_can_lack_a_tier(tenant: Tenant, change: dict[str, Any]) 
         "status": "FAILED",
     }
     with tenant_context(tenant):
-        values |= {"item": item, "location": Location.objects.get(), "data_cutoff": CUTOFF}
+        values |= {"item": item, "location": Location.objects.get(), "data_cutoff": last_full_day()}
         Forecast.objects.create(**values)
         with pytest.raises(IntegrityError), transaction.atomic():
             Forecast.objects.create(**values | change)
