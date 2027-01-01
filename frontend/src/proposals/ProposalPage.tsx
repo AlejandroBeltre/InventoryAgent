@@ -139,7 +139,7 @@ function ProposalView({ contents, loading, reload }: ProposalViewProps): React.J
       {draft === null ? (
         <div className="review">
           <div>
-            <RiskChecks risk={risk} />
+            <RiskChecks risk={risk} earlier={proposal.earlier_high_risks} />
             <ProposalLines
               key={proposal.revision}
               lines={lines}

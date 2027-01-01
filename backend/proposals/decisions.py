@@ -27,8 +27,9 @@ To approve or reject, it then checks, in this order:
    check that failed included. Rejecting one needs neither.
 
 The risk that counts is the one at the moment of the approval. An order whose high risk is gone by
-then takes the normal path, after the person has seen the new outcome. The owner has not confirmed
-that default. The earlier outcome stays stored under its revision.
+then takes the normal path, after the person has seen the new outcome. The earlier outcome stays
+stored under its revision, and the approver sees that the order was high risk before and why
+(owner decision 2026-12-28, S5-17: `risk.earlier_high_risks`).
 
 CANCELLING (S5-14, owner decisions 2026-12-28) is for a proposal that is approved or ordered. A
 buyer or an admin may do it, also the one who created it, with a fresh MFA proof and a reason. The
