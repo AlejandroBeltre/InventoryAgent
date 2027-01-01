@@ -161,6 +161,9 @@ REST_FRAMEWORK = {
     # JSON only: no form or multipart bodies, so a cross-site HTML form cannot POST to the API
     # without a CORS preflight.
     "DEFAULT_PARSER_CLASSES": ["accounts.parsers.StrictJSONParser"],
+    # JSON only here too. DRF's default adds its browsable HTML pages, which describe every view to
+    # anyone who opens the address in a browser.
+    "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
     # S2-25: OpenAPI 3 schema (drf-spectacular) with the project's error body and parameters.
     "DEFAULT_SCHEMA_CLASS": "core.openapi.ProjectAutoSchema",
 }
