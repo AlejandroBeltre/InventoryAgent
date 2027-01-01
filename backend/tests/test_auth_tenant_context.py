@@ -256,6 +256,9 @@ def test_every_routed_drf_view_uses_the_tenant_mixin_and_a_pinned_permission() -
     # S2-30: the member list, administrators only.
     (permission,) = seen.pop("members:member-list")
     assert issubclass(permission, HasAction) and permission.action is Action.MANAGE_USERS
+    # S6-05: the audit log export, administrators only.
+    (permission,) = seen.pop("audit:export")
+    assert issubclass(permission, HasAction) and permission.action is Action.VIEW_AUDIT_LOG
     assert {k: v for k, v in seen.items()} == {k: [v] for k, v in expected.items()}
 
 

@@ -1234,3 +1234,40 @@ msgstr "Page %(number)s of %(count)s"
 
 msgid "The ordered date must be from the approval of the purchase order on, and not after its cancellation."
 msgstr "The ordered date must be from the approval of the purchase order on, and not after its cancellation."
+
+# S6-05: audit log export
+msgid "Event number"
+msgstr "Event number"
+
+msgid "Date and time (UTC)"
+msgstr "Date and time (UTC)"
+
+msgid "Event"
+msgstr "Event"
+
+msgid "Done by"
+msgstr "Done by"
+
+msgid "User number"
+msgstr "User number"
+
+msgid "Support operator (name not verified)"
+msgstr "Support operator (name not verified)"
+
+msgid "Record type"
+msgstr "Record type"
+
+msgid "Record number"
+msgstr "Record number"
+
+msgid "Group"
+msgstr "Group"
+
+msgid "Details (JSON)"
+msgstr "Details (JSON)"
+
+msgid "System or not signed in"
+msgstr "System or not signed in"
+
+msgid "Support"
+msgstr "Support"

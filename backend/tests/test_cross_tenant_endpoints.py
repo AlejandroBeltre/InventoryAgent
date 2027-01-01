@@ -30,7 +30,8 @@ def test_endpoint_is_cross_tenant_safe(endpoint: Endpoint, world: World) -> None
 
 
 # Production lists that return every row in one response. Keep this list short.
-UNPAGINATED_LISTS: frozenset[str] = frozenset()
+# S6-05: the audit log export is one file with every event; its queryset has no slice or limit.
+UNPAGINATED_LISTS: frozenset[str] = frozenset({"audit:export"})
 
 
 def test_the_unpaginated_production_lists_are_pinned() -> None:

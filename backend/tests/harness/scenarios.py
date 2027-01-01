@@ -13,6 +13,8 @@ bad payload cannot make the checks vacuous. List endpoints also get a differenti
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 from typing import Any
 from urllib.parse import urlencode
@@ -89,11 +91,26 @@ def send(
             )
         else:
             response = client.generic(method, url, **extra)
+        if response.streaming:
+            response = _buffered(response)
     except Exception as exc:
         raise AssertionError(
             f"{method} {url} raised {type(exc).__name__}: {exc} (must return a clean denial)"
         ) from exc
     return response
+
+
+def _buffered(response: Any) -> Any:
+    """A streamed file as a plain response, with the same status, headers and cookies, so that
+    every check below reads its whole body."""
+    plain = HttpResponse(
+        b"".join(response.streaming_content),
+        status=response.status_code,
+        reason=response.reason_phrase,
+        headers=dict(response.items()),
+    )
+    plain.cookies = response.cookies
+    return plain
 
 
 def _body(response: Response) -> str:
@@ -405,6 +422,10 @@ def differential_requests(
 def _list_body(response: HttpResponse, who: str) -> tuple[Any, list[Any]]:
     """The decoded body of a list response and the rows in it; fails if there are none to read."""
     assert response.status_code == 200, f"{who}: own list gave {response.status_code}"
+    if response["Content-Type"].startswith("text/csv"):  # one row per line under the header
+        text = bytes(response.content).decode("utf-8-sig")
+        listed = list(csv.reader(io.StringIO(text)))[1:]
+        return listed, listed
     data = json.loads(bytes(response.content))
     rows = data.get("results") if isinstance(data, dict) else data
     assert isinstance(rows, list), f"{who}: cannot read a row count from the list body"
@@ -581,11 +602,15 @@ def assert_list_counts_own(
     response = send(client, "GET", list_url)
     if response.status_code != 200:
         return  # a role that may not list is covered by the denial checks
+    expected = own_count(endpoint, actor)
+    if response["Content-Type"].startswith("text/csv"):
+        _, listed = _list_body(response, who)
+        assert len(listed) == expected, f"{who}: {len(listed)} lines, caller owns {expected}"
+        return
     try:
         data = json.loads(_body(response))
     except ValueError:
         return
-    expected = own_count(endpoint, actor)
     if isinstance(data, list):
         assert len(data) == expected, f"{who}: list has {len(data)} rows, caller owns {expected}"
     elif isinstance(data, dict):
