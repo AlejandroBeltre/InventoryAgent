@@ -78,6 +78,28 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+  /api/audit-events/csv/:
+    get:
+      operationId: audit_events_csv_retrieve
+      description: |-
+        Every audit event of the organisation, oldest first, with headers in the caller's
+        language.
+      tags:
+      - audit-events
+      security:
+      - jwtAuth: []
+      responses:
+        '200':
+          content:
+            text/csv:
+              schema:
+                type: string
+                format: binary
+          description: ''
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
   /api/auth/login/:
     post:
       operationId: auth_login_create

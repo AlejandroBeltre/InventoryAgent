@@ -17,8 +17,11 @@ from accounts import views as auth_views
 from accounts.models import Membership, MfaEnrolmentLink, User
 from accounts.roles import Role
 from alerts.models import Alert, Code
+from audit.models import AuditEvent
+from audit.services import record_event
 from catalog import views as catalog_views
 from catalog.models import Category, Item, Location, Supplier, SupplierPart
+from django.db import transaction
 from django.utils import timezone
 from forecasts.models import Forecast, ForecastRun
 from history.models import Purchase, Sale, StockAdjustment, StockoutPeriod, StockRecord
@@ -1348,5 +1351,32 @@ REGISTRY.register(
             "answered exactly like a missing one, are in tests/test_order_pdf.py."
         ),
         no_foreign_keys_reason=_NO_IDS_IN_BODY,
+    )
+)
+
+
+# ---- S6-05: the audit log export ----------------------------------------------------------------
+
+
+def _seed_audit_event(tenant: Tenant) -> AuditEvent:
+    with transaction.atomic():
+        return record_event(
+            event_type="harness.seeded",
+            actor=None,
+            payload={"name": f"secret-event-{tenant.slug}-{_fresh()}"},
+        )
+
+
+REGISTRY.register(
+    Endpoint(
+        url_name="audit:export",
+        kind="list",
+        model=AuditEvent,
+        seed=_seed_audit_event,
+        marker=lambda o: o.payload["name"],
+        writable=False,
+        read_only_reason="The audit log is written only by record_event, never through the API.",
+        unpaginated_reason="A file with the whole log: one CSV line for each event.",
+        reader_roles=frozenset({Role.ADMIN}),
     )
 )

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 import re
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from django.core.serializers.json import DjangoJSONEncoder
 from django.http import HttpResponse
 from rest_framework.negotiation import BaseContentNegotiation
 from rest_framework.request import Request
@@ -16,6 +18,8 @@ CSV_TYPE = "text/csv"
 BOM = "\ufeff"  # Excel reads a CSV as UTF-8 only with it
 
 _PLAIN_NUMBER = r"-?[0-9]+(\.[0-9]+)?"
+_JSON_STRING = re.compile(r'"((?:[^"\\]|\\.)*)"')
+_JSON_FORMULA_START = re.compile(r"((?:^|[;,])[\s']*)([=+\-@])")
 _FORMULA_STARTS = ("=", "+", "-", "@", "\t", "\r")
 
 
@@ -31,12 +35,16 @@ class AnyAcceptNegotiation(BaseContentNegotiation):
         return renderers[0], renderers[0].media_type
 
 
+def file_headers(name: str) -> dict[str, str]:
+    return {
+        "Content-Disposition": f'attachment; filename="{name}"',
+        "X-Content-Type-Options": "nosniff",
+        "Cache-Control": "no-store",
+    }
+
+
 def file_response(content: bytes, content_type: str, name: str) -> HttpResponse:
-    response = HttpResponse(content, content_type=content_type)
-    response["Content-Disposition"] = f'attachment; filename="{name}"'
-    response["X-Content-Type-Options"] = "nosniff"
-    response["Cache-Control"] = "no-store"
-    return response
+    return HttpResponse(content, content_type=content_type, headers=file_headers(name))
 
 
 def spreadsheet_safe(text: str) -> str:
@@ -46,6 +54,22 @@ def spreadsheet_safe(text: str) -> str:
         text = "'" + text
     # Excel may split the file at ";" (the list separator in Spanish), whatever the quotes say.
     return re.sub(r"([;,\t][\s\"']*)([=+\-@])", r"\1'\2", text)
+
+
+def spreadsheet_safe_json(value: Any) -> str:
+    """JSON for a cell. Where a spreadsheet could read a formula inside a text, the character is
+    written as its JSON escape (`=` becomes `\\u003d`), so the cell still parses to exactly
+    `value`. An apostrophe, as in `spreadsheet_safe`, would change the data."""
+
+    def escape(match: re.Match[str]) -> str:
+        text = match[1]
+        if re.fullmatch(_PLAIN_NUMBER, text):
+            return match[0]
+        safe = _JSON_FORMULA_START.sub(lambda m: f"{m[1]}\\u{ord(m[2]):04x}", text)
+        return f'"{safe}"'
+
+    encoded = json.dumps(value, cls=DjangoJSONEncoder, ensure_ascii=False, sort_keys=True)
+    return _JSON_STRING.sub(escape, encoded)
 
 
 def csv_file(rows: Iterable[Sequence[Any]]) -> bytes:
