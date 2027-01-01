@@ -40,6 +40,7 @@ MATRIX: dict[Action, dict[Role, bool]] = {
     Action.MANAGE_USERS: {A: True, B: False, P: False, V: False},
     Action.MANAGE_APPROVAL_FLAGS: {A: True, B: False, P: False, V: False},
     Action.MANAGE_SETTINGS: {A: True, B: False, P: False, V: False},
+    Action.VIEW_AUDIT_LOG: {A: True, B: False, P: False, V: False},
 }
 CASES = [(r, a, ok) for a, row in MATRIX.items() for r, ok in row.items()]
 

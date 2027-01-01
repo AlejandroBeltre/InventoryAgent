@@ -33,6 +33,7 @@ class Action(StrEnum):
     # own admin-only action, so holding MANAGE_USERS alone cannot hand out risky approval.
     MANAGE_APPROVAL_FLAGS = "manage_approval_flags"
     MANAGE_SETTINGS = "manage_settings"  # tenant and policy configuration
+    VIEW_AUDIT_LOG = "view_audit_log"  # read and export the whole audit log (FR-A5, FR-G4)
 
 
 ROLE_ACTIONS: dict[Role, frozenset[Action]] = {
@@ -57,6 +58,7 @@ ROLE_ACTIONS: dict[Role, frozenset[Action]] = {
             Action.MANAGE_USERS,
             Action.MANAGE_APPROVAL_FLAGS,
             Action.MANAGE_SETTINGS,
+            Action.VIEW_AUDIT_LOG,
         }
     ),
 }

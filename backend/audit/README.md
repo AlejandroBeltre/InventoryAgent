@@ -215,6 +215,20 @@ SELECT is needed because the insert uses `RETURNING id` and the platform read pa
    data can never be erased.
 
 
+## Reading the tenant log: the CSV export (S6-05)
+
+`GET /api/audit-events/csv/` (`audit/export.py`) gives an administrator every event of their own
+tenant, oldest first. It is complete before the first byte is sent: a failure is an error, never a
+shorter file. Platform events are not in it. An event without an actor reads "System or not signed
+in", except one with `declared_operator` in its payload (support deletions), which reads "Support"
+and has the declared name in a column of its own, marked as not verified. Texts that a spreadsheet
+could run as a formula are defused: with an apostrophe in plain cells, and with a JSON escape in the
+payload, which still parses to the same value.
+
+A new payload key called `declared_operator` would change who an event is shown as: only
+`support/services.py` may write it. `tests/test_audit_export.py` runs the full flow (import to
+ordered) and fails if a step is missing from the file: extend it with each new step of the flow.
+
 ## Payload allowlist (S2-01, the hard gate for the first caller)
 
 `audit/payloads.py` holds `PAYLOAD_KEYS`: event type -> the EXACT set of payload keys. `record_platform_event`
